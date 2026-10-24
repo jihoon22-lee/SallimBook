@@ -137,3 +137,77 @@ uv run --project services/api python scripts/test_web_auth.py --insurance
 브라우저 **158 passed**, JVM `InsurancePolicyTest` 16·`InsuranceEventPolicyTest` 16·`AuthPolicyTest` 12 통과,
 `pnpm api:generate` 후 생성 client 변경 없음, 실제 HTTPS 보험 흐름 종료 코드 0.
 Android 실기기에서 새 목록·청구 필드 표시는 확인하지 않았다(미실행).
+
+## Issue #141 · 비로그인 가족
+
+`test_household_people.py`는 같은 이름의 별도 가족, 멱등 재시도와 최초 버전 참조,
+가계 격리·외부 cursor, 계정 행 보호·두 슬롯 유지, version 충돌, 보관/복구,
+가족 환자/피보험자·계약자 경계, 구 클라이언트 변경 거부, 보관 후 기존 사건 재개방,
+감사 페이지 SQL 필터와 cursor 모드, 0018 기존 revision 보존·비활성 구성원 backfill,
+가족 생성 후 downgrade 거부를 검사한다.
+`household-people.spec.ts`는 웹과 native bridge 모의에서 등록 응답 유실 후 같은 키 재시도,
+충돌 시 입력 보존, 보관/복구, 환자/피보험자 선택과 계약자 제한을 검사한다.
+`HouseholdPeoplePolicyTest`는 이름 있는 명령·필드 제한·version/키·응답 가계/중복/cursor와
+계정/가족 구분을 검증한다. 구 APK 감사 제약은 [ADR](../adr/household-people.md)에 기록한다.
+검사 목록은 실제 실행 통과를 뜻하지 않는다. 실행 결과는 PR에 기록한다.
+
+## 전체 청구 작업과 기존 수령 연결 (#153, 2026-10-25)
+
+R-13/R-14/R-15/R-18/R-19. `/insurance/claims`는 모든 페이지의 청구를 읽고 추가 서류를
+우선 표시한다. 접수일·상태·사건·계약·환자·실제 수령 여부·정렬 조건은 URL에 남는다.
+청구 접수일이 없는 항목은 날짜 조건에서 제외하며 수령 기록이 있어도 지급 완료로
+해석하지 않는다. 요청·결정 금액과 실제 수령·반환·순수령을 각각 표시한다.
+
+`ClaimListItem`에 `received_krw`·`returned_krw`·`net_received_krw`를 추가했다. 상세와
+같은 서버 계산으로 활성 입금의 해당 청구 배분과 활성 반환만 집계한다. DB migration은
+없다. 생성 OpenAPI/TS와 Android 응답 허용 필드·차액 검증을 함께 갱신한다. 이전 Android
+앱의 응답 projection은 추가 필드를 제외하며, 새 목록 기능은 업데이트한 앱에서 사용한다.
+
+청구 상세 → 이미 받은 보험금 연결에서 같은 사건의 활성 원본과 해당 사건 배분만 찾는다.
+원본 총액과 선택 배분액을 구분하고 기존 계약·다른 청구의 연결도 확인한다. 선택 후 명시적
+확인과 정정 사유를 입력해 기존 `linkPayoutAllocation`을 호출한다. 배분 ID·버전과 같은
+요청의 멱등키를 유지하며 409에서는 최신 연결을 비교한 뒤 다시 확인한다. 입금 원본·다른
+사건 배분·실제 입금일·금액은 바꾸지 않는다.
+
+청구 근거 선택은 의료기관·실제 지불일·영수증 참고와 선택 지불금 합계를 표시한다. 합계는
+환불·보장 조건을 계산한 청구액이 아니며 청구액에 자동 복사하지 않는다. 사건·계약 선택에
+가족과 사건 시작일 문맥을 추가한다. 사건 목록만으로 진료 원문을 노출하지 않는다.
+
+검증 시나리오는 `claim-workbench.spec.ts`, `insurance-https.spec.ts`,
+`test_claim_detail_counts_only_its_own_allocations_and_returns`,
+`claimListKeepsExactMoneyAndRejectsMissingOrMismatchedAmounts`에 연결한다. 기존 입금을
+다른 사건과 나눈 상태에서 연결·충돌·응답 유실 재전송을 검사하고, 추가 서류와 가족·날짜
+조건을 여러 페이지에 걸쳐 확인한다. 공통 URL 필터는 이전 탐색의 늦은 완료가 새 조건을
+덮지 않도록 마지막 요청을 추적하며, 뒤로/앞으로 탐색은 실제 URL 조건을 복원한다.
+실행 결과와 CI/Android 계측 결과는 PR에 기록한다.
+
+
+## 진료 연속 입력·계약별 비용 연결·오등록 삭제 (#155, 2026-10-25)
+
+R-13/R-14/R-15/R-18/R-19. 진료 저장 후 같은 부모의 다음 진료를 입력하고,
+선택 진료의 같은 단계 기록으로 이동한다. 의료기관·종류는 계승하되 새 이름·날짜·메모는
+확인한다. 비용 입력은 진료의 기관을 기본값으로 쓰며 직접 수정한 기관을 덮지 않는다.
+진료일 제안은 명시적으로 선택해야 실제 지불일에 들어가며 저장 전에는 지출을 만들지 않는다.
+
+의료비 목록의 계약별 청구 연결 필터는 서버에서 페이지를 나누기 전에 적용한다.
+초안·철회 포함 현재 근거 연결 여부와 실제 지급 완료를 구분한다. 계약 목록에는
+피보험자, 납입 종료, 계약 만기와 보장 종료가 별도로 표시된다.
+
+계약·사건 삭제는 확인 후 가계·version·참조를 검사한다. 수정된 기록과
+비활성 보장/보험료/문서 연결, 철회 청구, 무효 지급도 보존한다.
+`0020_insurance_misregistration`과 준비 상태 점검의 요구 revision을 함께 변경했다.
+[삭제 설계](../adr/insurance-misregistration.md)의 생성 스냅샷 예외를 제외하고
+사건 이력 UPDATE/DELETE 금지와 금전 원본 보존은 유지한다.
+
+검증 위치:
+
+- `insurance-core.spec.ts`: 연속 형제 진료·순서·기관 계승, 기간 구분, 삭제 확인과 참조 거부.
+- `insurance-events.spec.ts`: 기관 수동 변경 보존, 날짜 제안의 명시적 적용, 계약별 비용 필터와 URL 복원.
+- `insurance-native-ui.spec.ts`, `insurance-native-bridge.spec.ts`: 이름 있는 삭제 명령·강한 버전, 웹 HTTP 우회 없음.
+- `test_insurance_core.py`, `test_insurance_storage.py`: 가계/버전/참조/감사, 최초 스냅샷의 제한 삭제와 수정 기록 직접 SQL 삭제 차단.
+- `test_insurance_events.py`: 복수 계약·철회 청구·무효 지급 보존, 필터가 의료비 원본 합계를 늘리지 않음.
+- `InsurancePolicyTest`, `InsuranceEventPolicyTest`: 삭제 204 응답·허용 경로·강한 버전·계약 UUID/boolean query wire.
+- `insurance-https.spec.ts`: 실제 API/DB에서 오등록 삭제, 연속 진료, 기관 계승, 계약별 연결 필터와 기존 합계/청구/수령/정정 흐름.
+
+실행 결과와 원격 CI·Android 계측 결과는 PR에 기록한다. 브라우저 native 모의와
+Kotlin 정책 검증을 실기기 사용 시험으로 표현하지 않는다.

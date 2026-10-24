@@ -139,6 +139,15 @@ class FixedCostPolicyTest {
         }
         request(FinanceOperation.CREATE_RECURRING_RULE, write(create() + mapOf("economic_type" to "loan", "loan_asset_id" to ruleId)))
     }
+    @Test fun variablePaymentCanBeConfirmedWhileItsExpectedAmountAndDifferenceStayUnknown() {
+        val op = FinanceOperation.GET_OBLIGATION
+        val r = request(op, mapOf("obligationId" to obligationId))
+        val paid = obligation() + mapOf("amount_mode" to "variable", "expected_amount_krw" to null, "difference_krw" to null)
+        assertEquals(paid, FinancePolicy.response(op, r, 200, paid))
+        val voided = paid + mapOf("status" to "unpaid", "actual_amount_krw" to "0", "consumption_krw" to "0")
+        assertEquals(voided, FinancePolicy.response(op, r, 200, voided))
+        bad(AuthCode.ACCESS_DENIED) { FinancePolicy.response(op, r, 200, paid + mapOf("difference_krw" to "0")) }
+    }
     @Test fun generationIsBoundedToAnInclusive366DayWindowAnd2000ImmutableReferences() {
         val args = write(mapOf("start_date" to "2024-01-01", "end_date" to "2024-12-31"))
         val r = request(FinanceOperation.GENERATE_OBLIGATIONS, args)
@@ -260,5 +269,56 @@ class FixedCostPolicyTest {
         val safe = AuthPolicy.safeError(422, mapOf("error" to mapOf("code" to "INVALID_PAYMENT_SPLIT", "message" to "synthetic secret")), ruleId)!!
         assertEquals("INVALID_PAYMENT_SPLIT", (safe["error"] as Map<*, *>)["code"])
         assertFalse(safe.toString().contains("synthetic"))
+    }
+
+    @Test fun overdueReadNeedsNoMonthAndRejectsTodayOrResolvedRowsAndUnexpectedFilters() {
+        val op=FinanceOperation.LIST_OVERDUE_OBLIGATIONS
+        val prepared=request(op,mapOf("query" to mapOf("limit" to 2)))
+        assertEquals("/api/v1/obligations/overdue?limit=2",prepared.path)
+        assertTrue(FinancePolicy.metadataHttpAllowed("GET",prepared.path,null,null,null))
+        bad { request(op,mapOf("query" to mapOf("month" to "2026-01"))) }
+        val unpaid=obligation()+mapOf("status" to "unpaid","actual_amount_krw" to "0","difference_krw" to "-33000","consumption_krw" to "0")
+        val value=mapOf("as_of" to "2026-02-01","items" to listOf(unpaid),"next_cursor" to null)
+        assertEquals(value,FinancePolicy.response(op,prepared,200,value))
+        for(patch in listOf(mapOf("status" to "paid"),mapOf("scheduled_date" to "2026-02-01"),mapOf("scheduled_date" to "2026-02-02"),mapOf("skipped" to true),mapOf("manually_completed" to true),mapOf("schedule_state" to "superseded")))
+            bad(AuthCode.ACCESS_DENIED) { FinancePolicy.response(op,prepared,200,value+mapOf("items" to listOf(unpaid+patch))) }
+    }
+
+    private fun switchInput() = mapOf<String, Any?>("source_kind" to "account", "source_id" to memberId,
+        "target_kind" to "card", "target_id" to paymentId, "effective_on" to "2026-02-01")
+    private fun switchRow() = mapOf<String, Any?>("id" to ruleId, "version" to 1, "title" to "합성 변경",
+        "periods" to listOf(version() + mapOf("account_id" to memberId)), "unchanged_period_count" to 1,
+        "update_occurrence_count" to 3, "preserved_past_count" to 1, "preserved_paid_count" to 2,
+        "preserved_manual_count" to 1, "blocked_reason" to null, "preview_digest" to "a".repeat(64))
+    @Test fun methodSwitchPreviewAndWriteUseFixedPathsAndDistinctHeaderRequirements() {
+        val preview = request(FinanceOperation.PREVIEW_PAYMENT_SWITCH, mapOf("input" to switchInput(), "query" to mapOf("limit" to 200)))
+        assertEquals("/api/v1/payment-switch/preview?limit=200", preview.path)
+        assertNull(preview.idempotencyKey); assertNull(preview.ifMatch)
+        assertTrue(FinancePolicy.metadataHttpAllowed(preview.method, preview.path, preview.body, null, null))
+        val apply = request(FinanceOperation.APPLY_PAYMENT_SWITCH, mutation("ruleId", ruleId,
+            switchInput() + mapOf("preview_digest" to "a".repeat(64), "reason" to "합성 연결 정리")))
+        assertEquals("/api/v1/payment-switch/rules/$ruleId", apply.path)
+        assertTrue(FinancePolicy.metadataHttpAllowed(apply.method, apply.path, apply.body, apply.ifMatch, apply.idempotencyKey))
+        assertFalse(FinancePolicy.metadataHttpAllowed(apply.method, apply.path, apply.body, null, apply.idempotencyKey))
+        assertFalse(FinancePolicy.metadataHttpAllowed(preview.method, preview.path, preview.body, null, "unexpected"))
+        FinancePolicy.response(FinanceOperation.APPLY_PAYMENT_SWITCH, apply, 200, mapOf("id" to ruleId, "version" to 2))
+        bad(AuthCode.ACCESS_DENIED) { FinancePolicy.response(FinanceOperation.APPLY_PAYMENT_SWITCH, apply, 200, mapOf("id" to paymentId, "version" to 2)) }
+    }
+    @Test fun methodSwitchRejectsForgedFieldsDatesMethodsAndIdenticalTarget() {
+        for (extra in listOf(mapOf("cvc" to "123"), mapOf("effective_on" to "2026-02-30"), mapOf("effective_on" to "0000-01-01"),
+            mapOf("target_kind" to "cash"), mapOf("target_kind" to "account", "target_id" to memberId), mapOf("expected_amount_krw" to "999"))) {
+            bad { request(FinanceOperation.PREVIEW_PAYMENT_SWITCH, mapOf("input" to switchInput() + extra)) }
+        }
+        bad { request(FinanceOperation.APPLY_PAYMENT_SWITCH, mutation("ruleId", ruleId, switchInput() + mapOf("preview_digest" to "A".repeat(64), "reason" to "합성"))) }
+    }
+    @Test fun methodSwitchResponseBindsSourcePeriodAndPreservationCounts() {
+        val req = request(FinanceOperation.PREVIEW_PAYMENT_SWITCH, mapOf("input" to switchInput()))
+        val page = mapOf("items" to listOf(switchRow()), "next_cursor" to null)
+        FinancePolicy.response(FinanceOperation.PREVIEW_PAYMENT_SWITCH, req, 200, page)
+        for (extra in listOf(mapOf("preserved_paid_count" to -1), mapOf("preview_digest" to "forged"),
+            mapOf("periods" to listOf(version() + mapOf("account_id" to paymentId))),
+            mapOf("periods" to listOf(version() + mapOf("account_id" to memberId, "effective_until" to "2026-02-01"))))) {
+            bad(AuthCode.ACCESS_DENIED) { FinancePolicy.response(FinanceOperation.PREVIEW_PAYMENT_SWITCH, req, 200, mapOf("items" to listOf(switchRow() + extra), "next_cursor" to null)) }
+        }
     }
 }

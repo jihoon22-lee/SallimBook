@@ -1,3 +1,6 @@
+import { formatSeoulDateTime } from "../../shared/format";
+import { RecordActor } from "../../shared/RecordActor";
+import { IncomeInsuranceLinks } from "../finance/RelatedRecords";
 import { FilterPanel, TaskNotice, TaskPanel } from "../../shared/TaskLayout";
 import { useCallback, useRef, useState } from "react";
 import type { components } from "@sallimbook/api-client";
@@ -21,7 +24,7 @@ import type { Income, IncomeQuery } from "./model";
 import { IncomeEditor } from "./IncomeEditor";
 import { IncomeCommand } from "./IncomeCommands";
 import { RetryFailed, retriesCombined } from "../../shared/RetryFailed";
-import { formatSeoulDateTime } from "../../shared/format";
+
 function useIncomeSummary() {
   const api = useIncomeApi();
   const { month } = useMonth();
@@ -54,16 +57,16 @@ function IncomeSummaryView({
           수입 요약 다시 확인
         </button>
       )}
-      {data && !summary.loading && !summary.error && (
+      {data && !summary.error && (
         <>
           <dl className="metric-strip">
             <div className="metric-primary">
-              <dt>등록 유입 순액</dt>
-              <dd>{formatKrw(data.totals.net_inflow_krw)}</dd>
-            </div>
-            <div>
               <dt>근로·부수입 순액</dt>
               <dd>{formatKrw(data.totals.earned_net_krw)}</dd>
+            </div>
+            <div>
+              <dt>등록 유입 순액</dt>
+              <dd>{formatKrw(data.totals.net_inflow_krw)}</dd>
             </div>
             <div>
               <dt>보험금 순유입</dt>
@@ -234,6 +237,7 @@ function IncomeList() {
     { error: members.error, retry: members.retry },
   ];
   const combined = retriesCombined(failures);
+  const reloadIncome = () => Promise.all([summary.reload(), list.reload()]);
   return (
     <>
       <MonthPicker />
@@ -292,7 +296,7 @@ function IncomeList() {
           </div>
         </div>
         <div className="form-actions">
-          <button onClick={() => void list.reload()} disabled={list.loading}>
+          <button onClick={() => void reloadIncome()} disabled={list.loading || summary.loading}>
             수입 목록 다시 확인
           </button>
           <button className="secondary-button" onClick={reset}>
@@ -300,6 +304,12 @@ function IncomeList() {
           </button>
         </div>
       </FilterPanel>
+      {summary.checkedAt && list.checkedAt && (
+        <p className="muted" role="status">
+          마지막 확인 ·{" "}
+          {formatSeoulDateTime(new Date(Math.min(summary.checkedAt, list.checkedAt)).toISOString())}
+        </p>
+      )}
       {!combined && <MemberLoadError error={members.error} retry={members.retry} />}
       {!combined && <CashflowError error={list.error} />}
       {list.error && !combined && (
@@ -381,7 +391,9 @@ function IncomeHistory({ id }: { id: string }) {
               {row.date_precision === "month" ? "월합계" : dateLabel(row.occurred_on)}
             </p>
             {row.reason && <p>사유: {row.reason}</p>}
-            <p>{formatSeoulDateTime(row.updated_at)} · 서울</p>
+            <p>
+              <RecordActor memberId={row.updated_by_member_id} at={row.updated_at} />
+            </p>
           </li>
         ))}
       </ol>
@@ -420,7 +432,7 @@ function IncomeDetail({ id, edit }: { id: string; edit: boolean }) {
           현재 수입 기록을 불러오고 있어요.
         </p>
       )}
-      {row && !resource.error && !resource.loading && (
+      {row && !resource.error && (
         <>
           <section className="card">
             <h2>{incomeKinds[row.kind as keyof typeof incomeKinds]}</h2>
@@ -429,16 +441,12 @@ function IncomeDetail({ id, edit }: { id: string; edit: boolean }) {
               members={members.members}
               accounts={accounts.data ?? []}
             />
+            <RecordActor memberId={row.updated_by_member_id} at={row.updated_at} />
             {row.note && <p>메모: {row.note}</p>}
             {row.reason && <p>변경 사유: {row.reason}</p>}
             {row.reverses_id && <Link to={`/income/${row.reverses_id}`}>반환 원본 수입 확인</Link>}
             <RecordedMoneyNotice />
-            {row.kind.startsWith("insurance") && (
-              <p>
-                보험 영역의 실제 수령·반환 기록을 그대로 보여줘요.{" "}
-                <Link to="/insurance/cases">보험 사건에서 관리</Link>
-              </p>
-            )}
+            {row.kind.startsWith("insurance") && <IncomeInsuranceLinks recordId={row.id} />}
             {!edit && (
               <div className="form-actions">
                 {row.editable &&

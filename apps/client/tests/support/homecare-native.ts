@@ -1,3 +1,4 @@
+import { householdPeople } from "./finance";
 import type { Page } from "@playwright/test";
 import { members } from "./finance";
 import { homeComparison } from "./homecare";
@@ -5,6 +6,34 @@ import type { mockHomecare } from "./homecare";
 type State = Awaited<ReturnType<typeof mockHomecare>>;
 type Args = Record<string, any>;
 const mapping: Record<string, { method: string; path: string; fields: Record<string, string> }> = {
+  getPurchasePlan: { method: "GET", path: "/api/v1/homecare/purchase-plan", fields: {} },
+  listConsumableOrders: { method: "GET", path: "/api/v1/consumable-orders", fields: {} },
+  createConsumableOrder: { method: "POST", path: "/api/v1/consumable-orders", fields: {} },
+  getConsumableOrder: {
+    method: "GET",
+    path: "/api/v1/consumable-orders/{order_id}",
+    fields: { order_id: "orderId" },
+  },
+  updateConsumableOrder: {
+    method: "PATCH",
+    path: "/api/v1/consumable-orders/{order_id}",
+    fields: { order_id: "orderId" },
+  },
+  submitConsumableOrder: {
+    method: "POST",
+    path: "/api/v1/consumable-orders/{order_id}/submit",
+    fields: { order_id: "orderId" },
+  },
+  receiveConsumableOrder: {
+    method: "POST",
+    path: "/api/v1/consumable-orders/{order_id}/receive",
+    fields: { order_id: "orderId" },
+  },
+  cancelConsumableOrder: {
+    method: "POST",
+    path: "/api/v1/consumable-orders/{order_id}/cancel",
+    fields: { order_id: "orderId" },
+  },
   listApplianceConsumables: {
     method: "GET",
     path: "/api/v1/appliance-consumables",
@@ -168,6 +197,9 @@ const mapping: Record<string, { method: string; path: string; fields: Record<str
     path: "/api/v1/homecare/status",
     fields: {},
   },
+  listOverdueObligations: { method: "GET", path: "/api/v1/obligations/overdue", fields: {} },
+  listMedicalExpenses: { method: "GET", path: "/api/v1/insurance/medical-expenses", fields: {} },
+  getAssetTrends: { method: "GET", path: "/api/v1/asset-trends", fields: {} },
   incomeSummary: {
     method: "GET",
     path: "/api/v1/income/summary",
@@ -206,10 +238,14 @@ export async function mockNativeHomecare(page: Page, state: State) {
     calls.push({ method, args });
     if (method === "getSession")
       return { ok: true, value: { available: true, authenticated: true } };
+    if (method === "listHouseholdPeople")
+      return metadata({ items: householdPeople, next_cursor: null });
     if (method === "request") return metadata(args.path === "/api/v1/me" ? members[0] : members);
     if (control.failure && (!control.method || control.method === method))
       return { ok: false, code: control.failure };
     if (method === "getAssetComparison") return metadata(homeComparison(args.query.to));
+    if (method === "getAssetTrends")
+      return metadata(state.trendResponse(new URLSearchParams(args.query)));
     const route = mapping[method];
     if (!route) return { ok: false, code: "INVALID_REQUEST" };
     let path = route.path;
@@ -246,7 +282,7 @@ export async function mockNativeHomecare(page: Page, state: State) {
           PluginHeaders: [
             {
               name: "SallimBookAuth",
-              methods: [...methods, "getSession", "request"]
+              methods: [...methods, "listHouseholdPeople", "getSession", "request"]
                 .map((name) => ({ name, rtype: "promise" }))
                 .concat([
                   { name: "addListener", rtype: "callback" },

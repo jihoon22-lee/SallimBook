@@ -1,7 +1,7 @@
 import type { components } from "@sallimbook/api-client";
 import type { ApiErrorCode } from "../../platform/api";
 import { isDateOnly, isUuid, todaySeoul } from "../finance/dates";
-import { parseKrw } from "../assets/months/model";
+import { monthEnd, parseKrw } from "../assets/months/model";
 export type Rule = components["schemas"]["RuleResponse"];
 export type RuleTerms = components["schemas"]["RuleVersionResponse"];
 export type Obligation = components["schemas"]["ObligationResponse"];
@@ -30,12 +30,23 @@ export const economicTypes = {
 };
 export const frequencies = { monthly: "월 주기", annual: "연 주기", days: "일수 주기" };
 export const obligationStates = {
-  unpaid: "미납",
+  unpaid: "납부 확인 전",
   partial: "일부 납부",
   paid: "납부 확인",
   skipped: "건너뜀",
   superseded: "다른 규칙으로 대체",
 };
+/** A missing record is not proof of a delinquent payment. */
+export function obligationStatusLabel(row: Obligation, asOf = todaySeoul()): string {
+  if (row.status === "unpaid")
+    return row.scheduled_date > asOf
+      ? "납부 예정"
+      : row.scheduled_date === asOf
+        ? "오늘 예정 · 납부 확인 전"
+        : "예정일 지남 · 확인 필요";
+  if (row.status === "paid" && row.expected_amount_krw === null) return "납부 확인 · 예정액 미정";
+  return obligationStates[row.status];
+}
 export type RuleDraft = {
   title: string;
   category: string;
@@ -222,6 +233,17 @@ export function preserveRuleChanges(
       Object.entries(draft).filter(([key, value]) => previous[key as keyof RuleDraft] !== value),
     ),
   };
+}
+/** Request window only; the server decides which occurrences belong to the rule. */
+export function preparationWindow(effectiveFrom: string, today = todaySeoul()) {
+  const first = `${today.slice(0, 7)}-01`;
+  const start_date = effectiveFrom > first ? effectiveFrom : first;
+  const index = Number(start_date.slice(0, 4)) * 12 + Number(start_date.slice(5, 7)) - 1 + 11;
+  const lastMonth =
+    index >= 10000 * 12
+      ? "9999-12"
+      : `${String(Math.floor(index / 12)).padStart(4, "0")}-${String((index % 12) + 1).padStart(2, "0")}`;
+  return { start_date, end_date: monthEnd(lastMonth) };
 }
 export function generationValid(start: string, end: string): boolean {
   return (

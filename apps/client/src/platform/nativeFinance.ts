@@ -70,6 +70,13 @@ function metadataOnly(input: NativeAccountCreate | NativeAccountPatch): void {
 
 /** Tokenless, generated-schema metadata operations. No URL, bearer token or raw body API. */
 export const nativeFinance = {
+  listHouseholdPeople: (options: Parameters<SallimBookAuth["listHouseholdPeople"]>[0]) =>
+    metadata(() => plugin.listHouseholdPeople(options)),
+  createHouseholdPerson: (options: Parameters<SallimBookAuth["createHouseholdPerson"]>[0]) =>
+    metadata(() => plugin.createHouseholdPerson(options)),
+  updateHouseholdPerson: (options: Parameters<SallimBookAuth["updateHouseholdPerson"]>[0]) =>
+    metadata(() => plugin.updateHouseholdPerson(options)),
+
   deleteAppliance: (options: Parameters<SallimBookAuth["deleteAppliance"]>[0]) =>
     metadata(() => plugin.deleteAppliance(options)),
   deleteConsumable: (options: Parameters<SallimBookAuth["deleteConsumable"]>[0]) =>
@@ -138,6 +145,22 @@ export const nativeFinance = {
     metadata(() => plugin.getStockMovement(options)),
   cancelStockMovement: (options: Parameters<SallimBookAuth["cancelStockMovement"]>[0]) =>
     metadata(() => plugin.cancelStockMovement(options)),
+  getPurchasePlan: (options: Parameters<SallimBookAuth["getPurchasePlan"]>[0]) =>
+    metadata(() => plugin.getPurchasePlan(options)),
+  listConsumableOrders: (options: Parameters<SallimBookAuth["listConsumableOrders"]>[0]) =>
+    metadata(() => plugin.listConsumableOrders(options)),
+  createConsumableOrder: (options: Parameters<SallimBookAuth["createConsumableOrder"]>[0]) =>
+    metadata(() => plugin.createConsumableOrder(options)),
+  getConsumableOrder: (options: Parameters<SallimBookAuth["getConsumableOrder"]>[0]) =>
+    metadata(() => plugin.getConsumableOrder(options)),
+  updateConsumableOrder: (options: Parameters<SallimBookAuth["updateConsumableOrder"]>[0]) =>
+    metadata(() => plugin.updateConsumableOrder(options)),
+  submitConsumableOrder: (options: Parameters<SallimBookAuth["submitConsumableOrder"]>[0]) =>
+    metadata(() => plugin.submitConsumableOrder(options)),
+  receiveConsumableOrder: (options: Parameters<SallimBookAuth["receiveConsumableOrder"]>[0]) =>
+    metadata(() => plugin.receiveConsumableOrder(options)),
+  cancelConsumableOrder: (options: Parameters<SallimBookAuth["cancelConsumableOrder"]>[0]) =>
+    metadata(() => plugin.cancelConsumableOrder(options)),
   getHomecareStatus: (options: Parameters<SallimBookAuth["getHomecareStatus"]>[0]) =>
     metadata(() => plugin.getHomecareStatus(options)),
   listAssets: (query: NativeAssetQuery = {}) => metadata(() => plugin.listAssets({ query })),
@@ -188,6 +211,11 @@ export const nativeFinance = {
   incomeDuplicateCandidates: (
     options: Parameters<SallimBookAuth["incomeDuplicateCandidates"]>[0],
   ) => metadata(() => plugin.incomeDuplicateCandidates(options)),
+  getIncomeInsuranceSource: (options: Parameters<SallimBookAuth["getIncomeInsuranceSource"]>[0]) =>
+    metadata(() => plugin.getIncomeInsuranceSource(options)),
+  getRecurringRuleInsuranceLink: (
+    options: Parameters<SallimBookAuth["getRecurringRuleInsuranceLink"]>[0],
+  ) => metadata(() => plugin.getRecurringRuleInsuranceLink(options)),
   getIncome: (options: Parameters<SallimBookAuth["getIncome"]>[0]) =>
     metadata(() => plugin.getIncome(options)),
   incomeHistory: (options: Parameters<SallimBookAuth["incomeHistory"]>[0]) =>
@@ -218,6 +246,8 @@ export const nativeFinance = {
     metadata(() => plugin.getAssetComparison(options)),
   getAssetTrends: (options: Parameters<SallimBookAuth["getAssetTrends"]>[0]) =>
     metadata(() => plugin.getAssetTrends(options)),
+  listOverdueObligations: (options: Parameters<SallimBookAuth["listOverdueObligations"]>[0]) =>
+    metadata(() => plugin.listOverdueObligations(options)),
   listObligations: (options: Parameters<SallimBookAuth["listObligations"]>[0]) =>
     metadata(() => plugin.listObligations(options)),
   generateObligations: (options: Parameters<SallimBookAuth["generateObligations"]>[0]) =>
@@ -257,6 +287,10 @@ export const nativeFinance = {
     metadata(() => plugin.deleteRecurringRule(options)),
   voidFixedSettlement: (options: Parameters<SallimBookAuth["voidFixedSettlement"]>[0]) =>
     metadata(() => plugin.voidFixedSettlement(options)),
+  previewPaymentSwitch: (options: Parameters<SallimBookAuth["previewPaymentSwitch"]>[0]) =>
+    metadata(() => plugin.previewPaymentSwitch(options)),
+  applyPaymentSwitch: (options: Parameters<SallimBookAuth["applyPaymentSwitch"]>[0]) =>
+    metadata(() => plugin.applyPaymentSwitch(options)),
   getCardPaymentLinks: (options: Parameters<SallimBookAuth["getCardPaymentLinks"]>[0]) =>
     metadata(() => plugin.getCardPaymentLinks(options)),
   getAccountPaymentLinks: (options: Parameters<SallimBookAuth["getAccountPaymentLinks"]>[0]) =>
@@ -343,6 +377,10 @@ export const nativeFinance = {
     metadata(() => plugin.listMedicalNodes(options)),
   createMedicalNode: (options: Parameters<SallimBookAuth["createMedicalNode"]>[0]) =>
     metadata(() => plugin.createMedicalNode(options)),
+  deleteInsuranceCase: (options: Parameters<SallimBookAuth["deleteInsuranceCase"]>[0]) =>
+    metadata(() => plugin.deleteInsuranceCase(options)),
+  deleteInsurancePolicy: (options: Parameters<SallimBookAuth["deleteInsurancePolicy"]>[0]) =>
+    metadata(() => plugin.deleteInsurancePolicy(options)),
   deleteMedicalNode: (options: Parameters<SallimBookAuth["deleteMedicalNode"]>[0]) =>
     metadata(() => plugin.deleteMedicalNode(options)),
   getMedicalNode: (options: Parameters<SallimBookAuth["getMedicalNode"]>[0]) =>

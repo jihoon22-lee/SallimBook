@@ -65,7 +65,7 @@ internal object InsuranceEventPolicy {
         FinanceOperation.GET_INSURANCE_CLAIM to Route("GET", "/api/v1/insurance/claims/{claimId}", "", "ClaimResponse", mapOf(), false, false, 200),
         FinanceOperation.UPDATE_INSURANCE_CLAIM to Route("PATCH", "/api/v1/insurance/claims/{claimId}", "ClaimPatch", "ClaimResponse", mapOf(), true, false, 200),
         FinanceOperation.INSURANCE_CLAIM_HISTORY to Route("GET", "/api/v1/insurance/claims/{claimId}/history", "", "ClaimHistoryResponse", mapOf("cursor" to nullable(integer(1L, 9007199254740991L)), "limit" to integer(1L, 200L)), false, false, 200),
-        FinanceOperation.LIST_MEDICAL_EXPENSES to Route("GET", "/api/v1/insurance/medical-expenses", "", "ExpenseListResponse", mapOf("case_id" to nullable(id), "node_id" to nullable(id), "state" to nullable(choice("active", "void")), "cursor" to nullable(id), "limit" to integer(1L, 200L)), false, false, 200),
+        FinanceOperation.LIST_MEDICAL_EXPENSES to Route("GET", "/api/v1/insurance/medical-expenses", "", "ExpenseListResponse", mapOf("case_id" to nullable(id), "node_id" to nullable(id), "claim_policy_id" to nullable(id), "claimed" to nullable(bool), "unclaimed_any_policy" to bool, "state" to nullable(choice("active", "void")), "cursor" to nullable(id), "limit" to integer(1L, 200L)), false, false, 200),
         FinanceOperation.CREATE_MEDICAL_EXPENSE to Route("POST", "/api/v1/insurance/medical-expenses", "ExpenseCreate", "EventReference", mapOf(), false, true, 201),
         FinanceOperation.GET_MEDICAL_EXPENSE to Route("GET", "/api/v1/insurance/medical-expenses/{resourceId}", "", "ExpenseResponse", mapOf(), false, false, 200),
         FinanceOperation.CORRECT_MEDICAL_EXPENSE to Route("POST", "/api/v1/insurance/medical-expenses/{resourceId}/correct", "ExpenseCorrection", "EventReference", mapOf(), true, true, 201),
@@ -211,6 +211,9 @@ internal object InsuranceEventPolicy {
             "expense_count" to integer(0L, 9007199254740991L),
             "household_id" to id,
             "id" to id,
+            "net_received_krw" to pattern("^(0|[1-9][0-9]{0,19})\$"),
+            "received_krw" to pattern("^(0|[1-9][0-9]{0,19})\$"),
+            "returned_krw" to pattern("^(0|[1-9][0-9]{0,19})\$"),
             "policy_id" to id,
             "requested_krw" to nullable(pattern("^(0|[1-9][0-9]{0,19})\$")),
             "submitted_on" to nullable(date),
@@ -527,7 +530,7 @@ internal object InsuranceEventPolicy {
         if (schema == "BenefitSummary") {
             if (money(row["received_krw"]) - money(row["returned_krw"]) != money(row["net_received_krw"])) invalid()
         }
-        if (schema == "ClaimResponse" && money(row["received_krw"]) - money(row["returned_krw"]) != money(row["net_received_krw"])) invalid()
+        if (schema in setOf("ClaimResponse", "ClaimListItem") && money(row["received_krw"]) - money(row["returned_krw"]) != money(row["net_received_krw"])) invalid()
         if (schema in setOf("CaseSummaryResponse", "NodeSummaryResponse")) {
             if (money(row["medical_paid_krw"]) - money(row["medical_refunded_krw"]) != money(row["net_medical_krw"])) invalid()
         }
@@ -560,7 +563,7 @@ internal object InsuranceEventPolicy {
             raw.split('&').forEach { part ->
                 val pair = part.split('=', limit = 2)
                 if (pair.size != 2 || pair[0] in values) invalid()
-                values[pair[0]] = if (pair[0] == "limit" || pair[0] == "cursor" && route.output.endsWith("HistoryResponse")) pair[1].toLongOrNull() ?: invalid() else pair[1]
+                values[pair[0]] = if (pair[0] in setOf("claimed", "unclaimed_any_policy")) when (pair[1]) { "true" -> true; "false" -> false; else -> invalid() } else if (pair[0] == "limit" || pair[0] == "cursor" && route.output.endsWith("HistoryResponse")) pair[1].toLongOrNull() ?: invalid() else pair[1]
             }
         }
         return query(route, values)

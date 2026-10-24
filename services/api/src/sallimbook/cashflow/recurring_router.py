@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, Query, Response
 
 from sallimbook.cashflow import recurring_service as service
+from sallimbook.cashflow import related_service
 from sallimbook.cashflow.recurring_schemas import (
     FixedSummaryResponse,
     GenerateObligations,
@@ -14,6 +15,7 @@ from sallimbook.cashflow.recurring_schemas import (
     ObligationListResponse,
     ObligationReschedule,
     ObligationResponse,
+    OverdueObligationListResponse,
     RuleChange,
     RuleCreate,
     RuleEnd,
@@ -23,6 +25,8 @@ from sallimbook.cashflow.recurring_schemas import (
     SettlementListResponse,
     SettlementResponse,
 )
+from sallimbook.cashflow.related_schemas import RuleInsuranceLink
+from sallimbook.core.name_search import NameQuery
 from sallimbook.core.types import YearMonth
 from sallimbook.identity.dependencies import PrincipalDependency, SessionDependency
 
@@ -41,10 +45,11 @@ def _etag(response, result):
 def rules(
     principal: PrincipalDependency,
     session: SessionDependency,
+    q: NameQuery = None,
     cursor: UUID | None = None,
     limit: Limit = 50,
 ):
-    return service.list_rules(session, principal, cursor=cursor, limit=limit)
+    return service.list_rules(session, principal, q=q, cursor=cursor, limit=limit)
 
 
 @router.post(
@@ -156,6 +161,22 @@ def obligations(
 )
 def summary(principal: PrincipalDependency, session: SessionDependency, month: YearMonth):
     return service.summary(session, principal, month)
+
+
+@router.get(
+    "/obligations/overdue",
+    response_model=OverdueObligationListResponse,
+    operation_id="listOverdueObligations",
+)
+def overdue_obligations(
+    principal: PrincipalDependency,
+    session: SessionDependency,
+    response: Response,
+    cursor: UUID | None = None,
+    limit: Limit = 50,
+):
+    response.headers["Cache-Control"] = "no-store"
+    return service.list_overdue_obligations(session, principal, cursor=cursor, limit=limit)
 
 
 @router.get(
@@ -334,3 +355,12 @@ for _route in router.routes:
                 "schema": {"type": "string"},
             }
         _route.responses[_status] = {"headers": _headers}
+
+
+@router.get(
+    "/recurring-rules/{rule_id}/insurance-link",
+    response_model=RuleInsuranceLink,
+    operation_id="getRecurringRuleInsuranceLink",
+)
+def insurance_link(rule_id: UUID, principal: PrincipalDependency, session: SessionDependency):
+    return related_service.rule_insurance(session, principal, rule_id)

@@ -601,6 +601,70 @@ class TestInsuranceEventFixtures:
 
 @pytest.mark.database
 class TestInsuranceEventCorrections:
+    def test_expense_claim_filter_is_policy_scoped_and_preserves_one_original(self, app, actors):
+        actor, _, foreign = actors
+        with TestClient(app) as client:
+            case = new_case(client, actor)
+            policy, second, hidden = (
+                new_policy(client, actor),
+                new_policy(client, actor),
+                new_policy(client, foreign),
+            )
+            node = new_node(client, actor, case)
+            cited, other = (
+                new_expense(client, actor, case, node),
+                new_expense(client, actor, case, node),
+            )
+            for state in ("draft", "withdrawn"):
+                create_metadata(
+                    client,
+                    actor,
+                    "/claims",
+                    {
+                        "case_id": case["id"],
+                        "policy_id": policy["id"],
+                        "expense_ids": [cited["id"]],
+                        "claim_state": state,
+                    },
+                )
+            path = f"/medical-expenses?case_id={case['id']}&claim_policy_id={policy['id']}"
+            assert [r["id"] for r in read(client, actor, path + "&claimed=true")["items"]] == [
+                cited["id"]
+            ]
+            assert [r["id"] for r in read(client, actor, path + "&claimed=false")["items"]] == [
+                other["id"]
+            ]
+            second_path = f"/medical-expenses?case_id={case['id']}&claim_policy_id={second['id']}"
+            assert read(client, actor, second_path + "&claimed=true")["items"] == []
+            assert len(read(client, actor, second_path + "&claimed=false")["items"]) == 2
+            create_metadata(
+                client,
+                actor,
+                "/claims",
+                {"case_id": case["id"], "policy_id": second["id"], "expense_ids": [cited["id"]]},
+            )
+            assert read(client, actor, f"/cases/{case['id']}/summary")["medical_paid_krw"] == "200"
+            assert (
+                client.get(
+                    f"{BASE}/medical-expenses?claimed=false", headers=actor.headers
+                ).status_code
+                == 422
+            )
+            assert (
+                client.get(
+                    f"{BASE}/medical-expenses?claim_policy_id={hidden['id']}&claimed=false",
+                    headers=actor.headers,
+                ).status_code
+                == 404
+            )
+            assert (
+                client.get(
+                    f"{BASE}/medical-expenses?claim_policy_id={policy['id']}&claimed=true",
+                    headers=foreign.headers,
+                ).status_code
+                == 404
+            )
+
     def test_claims_can_be_listed_by_cited_expense(self, app, actors):
         actor, _, foreign = actors
         with TestClient(app) as client:
@@ -1408,7 +1472,7 @@ class TestInsuranceEventBoundaries:
             claimed = api_pages(client, actor, BASE + "/claims", case_id=case["id"])
             assert ids(claimed) == pairs(claims[::-1])
 
-    def test_claim_detail_counts_only_its_own_allocations_and_returns(self, app, actors):
+    def test_claim_detail_counts_only_its_own_allocations_and_returns(self, app, actors, db_engine):
         actor = actors[0]
         with TestClient(app) as client:
             case, other, policy = (
@@ -1448,7 +1512,49 @@ class TestInsuranceEventBoundaries:
                 "550",
             )
             listed = read(client, actor, f"/claims?case_id={case['id']}")["items"][0]
-            assert "received_krw" not in listed
+            assert (listed["received_krw"], listed["returned_krw"], listed["net_received_krw"]) == (
+                "600",
+                "50",
+                "550",
+            )
+            assert "expense_ids" not in listed
+
+            # Adding claims does not multiply reads or spread one deposit across claims.
+            for target in (case, other):
+                create_metadata(
+                    client,
+                    actor,
+                    "/claims",
+                    {
+                        "case_id": target["id"],
+                        "policy_id": policy["id"],
+                        "claim_state": "documents_required",
+                    },
+                )
+
+            def counted(limit):
+                queries = []
+
+                def capture(conn, cursor, statement, *args):
+                    if statement.startswith("SELECT"):
+                        queries.append(statement)
+
+                event.listen(db_engine, "before_cursor_execute", capture)
+                try:
+                    items = read(client, actor, f"/claims?limit={limit}")["items"]
+                finally:
+                    event.remove(db_engine, "before_cursor_execute", capture)
+                return items, len(queries)
+
+            all_claims, many = counted(50)
+            _, one = counted(1)
+            assert many == one
+            assert len(all_claims) == 3
+            assert sum(int(row["received_krw"]) for row in all_claims) == 600
+            assert sum(int(row["returned_krw"]) for row in all_claims) == 50
+            tasks = read(client, actor, "/claims?claim_state=documents_required")["items"]
+            assert len(tasks) == 2
+            assert all(row["received_krw"] == "0" for row in tasks)
 
     def test_case_list_shows_each_case_net_burden_with_constant_queries(
         self, app, actors, db_engine
@@ -1916,3 +2022,112 @@ class TestInsuranceEventBoundaries:
                 month_service.get_month(session, actor.principal, "2026-01").model_dump(mode="json")
                 == before
             )
+
+
+@pytest.mark.database
+@pytest.mark.parametrize("reference", ["claim", "payout"])
+def test_even_withdrawn_claims_and_void_payouts_keep_case_and_policy(app, actors, reference):
+    actor = actors[0]
+    with TestClient(app) as client:
+        case, policy = new_case(client, actor), new_policy(client, actor)
+        if reference == "claim":
+            create_metadata(
+                client,
+                actor,
+                "/claims",
+                {"case_id": case["id"], "policy_id": policy["id"], "claim_state": "withdrawn"},
+            )
+        else:
+            payout = money(
+                client,
+                actor,
+                "/payouts",
+                payout_payload(allocations=[allocation(case["id"], policy_id=policy["id"])]),
+            )
+            money(
+                client,
+                actor,
+                f"/payouts/{payout['id']}/void",
+                {"reason": "합성 오등록"},
+                version=1,
+                status=200,
+            )
+        for kind, row in (("cases", case), ("policies", policy)):
+            response = client.delete(
+                f"{BASE}/{kind}/{row['id']}", headers={**actor.headers, "If-Match": '"1"'}
+            )
+            assert response.status_code == 409, response.text
+            assert read(client, actor, f"/{kind}/{row['id']}")["version"] == 1
+
+
+@pytest.mark.database
+def test_income_insurance_source_keeps_all_cases_and_return_origin(app, actors):
+    actor, spouse, outsider = actors
+    with TestClient(app) as client:
+        cases = [new_case(client, actor), new_case(client, actor)]
+        payout = new_payout(
+            client, actor, [allocation(cases[0]["id"], "100"), allocation(cases[1]["id"], "200")]
+        )
+        path = f"/api/v1/income/{payout['cash']['id']}/insurance-source"
+        for member in (actor, spouse):
+            result = client.get(path, headers=member.headers)
+            assert result.status_code == 200
+            body = result.json()
+            assert body["payout_id"] == payout["id"]
+            assert body["return_id"] is None
+            assert {row["case_id"] for row in body["allocations"]} == {row["id"] for row in cases}
+            assert sum(int(row["amount_krw"]) for row in body["allocations"]) == 300
+            assert {row["case_title"] for row in body["allocations"]} == {
+                row["title"] for row in cases
+            }
+        assert client.get(path, headers=outsider.headers).status_code == 404
+        assert client.get(path).status_code == 401
+        returned = money(
+            client,
+            actor,
+            f"/payouts/{payout['id']}/returns",
+            actual("20", original_allocation_id=payout["allocations"][0]["id"], reason="합성 반환"),
+            version=payout["version"],
+        )
+        returned = read(client, actor, f"/returns/{returned['id']}")
+        payout_after_return = read(client, actor, f"/payouts/{payout['id']}")
+        result = client.get(
+            f"/api/v1/income/{returned['cash']['id']}/insurance-source", headers=actor.headers
+        ).json()
+        assert result["return_id"] == returned["id"]
+        assert result["payout_id"] == payout["id"]
+        assert result["original_allocation_id"] == returned["original_allocation_id"]
+        assert len(result["allocations"]) == 2
+        assert read(client, actor, f"/payouts/{payout['id']}") == payout_after_return
+        assert payout_after_return["cash"] == payout["cash"]
+
+
+@pytest.mark.database
+def test_recurring_rule_insurance_reverse_link_keeps_ended_link(app, actors):
+    actor, spouse, outsider = actors
+    with TestClient(app) as client:
+        rule = post_rule(client, actor)
+        path = f"/api/v1/recurring-rules/{rule['id']}/insurance-link"
+        assert client.get(path, headers=actor.headers).json() == {
+            "rule_id": rule["id"],
+            "link": None,
+        }
+        policy = new_policy(client, actor)
+        link = create_metadata(
+            client, actor, f"/policies/{policy['id']}/premium-links", {"rule_id": rule["id"]}
+        )
+        result = client.get(path, headers=spouse.headers)
+        assert result.status_code == 200
+        assert result.json()["link"]["product_name"] == policy["product_name"]
+        assert result.json()["link"]["policy_id"] == policy["id"]
+        assert result.json()["link"]["active"] is True
+        response = client.patch(
+            BASE + f"/policies/{policy['id']}/premium-links/{link['id']}",
+            headers=actor.headers | {"If-Match": '"1"'},
+            json={"active": False},
+        )
+        assert response.status_code == 200
+        ended = client.get(path, headers=actor.headers).json()["link"]
+        assert ended["active"] is False and ended["ended_at"] is not None
+        assert client.get(path, headers=outsider.headers).status_code == 404
+        assert client.get(path).status_code == 401

@@ -3,7 +3,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Header, Query, Request, Response
 
-from sallimbook.identity.dependencies import PrincipalDependency, SessionDependency
+from sallimbook.core.name_search import NameQuery
+from sallimbook.identity.dependencies import (
+    PeopleCapability,
+    PrincipalDependency,
+    SessionDependency,
+)
 from sallimbook.insurance import service
 from sallimbook.insurance.schemas import (
     CaseHistoryResponse,
@@ -63,6 +68,7 @@ def create_policy(
     payload: PolicyCreate,
     principal: PrincipalDependency,
     session: SessionDependency,
+    people_supported: PeopleCapability,
     request: Request,
     response: Response,
 ):
@@ -72,6 +78,7 @@ def create_policy(
         payload,
         request.app.state.settings.field_encryption_key_file,
         request_id=request.state.request_id,
+        people_supported=people_supported,
     )
     return _etag(response, result, f"/api/v1/insurance/policies/{result.id}")
 
@@ -83,6 +90,7 @@ def list_policies(
     status: PolicyStatus | None = None,
     insured_member_id: UUID | None = None,
     policyholder_member_id: UUID | None = None,
+    q: NameQuery = None,
     cursor: UUID | None = None,
     limit: Limit = 50,
 ):
@@ -92,6 +100,7 @@ def list_policies(
         status=status,
         insured_member_id=insured_member_id,
         policyholder_member_id=policyholder_member_id,
+        q=q,
         cursor=cursor,
         limit=limit,
     )
@@ -120,6 +129,7 @@ def update_policy(
     payload: PolicyPatch,
     principal: PrincipalDependency,
     session: SessionDependency,
+    people_supported: PeopleCapability,
     request: Request,
     response: Response,
     if_match: IfMatch,
@@ -134,6 +144,7 @@ def update_policy(
             if_match,
             request.app.state.settings.field_encryption_key_file,
             request_id=request.state.request_id,
+            people_supported=people_supported,
         ),
     )
 
@@ -282,9 +293,15 @@ def create_case(
     payload: CaseInput,
     principal: PrincipalDependency,
     session: SessionDependency,
+    people_supported: PeopleCapability,
     response: Response,
 ):
-    result = service.create_case(session, principal, payload)
+    result = service.create_case(
+        session,
+        principal,
+        payload,
+        people_supported=people_supported,
+    )
     return _etag(response, result, f"/api/v1/insurance/cases/{result.id}")
 
 
@@ -295,6 +312,7 @@ def list_cases(
     patient_member_id: UUID | None = None,
     treatment_state: TreatmentState | None = None,
     financial_state: FinancialState | None = None,
+    q: NameQuery = None,
     cursor: UUID | None = None,
     limit: Limit = 50,
 ):
@@ -304,6 +322,7 @@ def list_cases(
         patient_member_id=patient_member_id,
         treatment_state=treatment_state,
         financial_state=financial_state,
+        q=q,
         cursor=cursor,
         limit=limit,
     )
@@ -332,10 +351,21 @@ def update_case(
     payload: CasePatch,
     principal: PrincipalDependency,
     session: SessionDependency,
+    people_supported: PeopleCapability,
     response: Response,
     if_match: IfMatch,
 ):
-    return _etag(response, service.update_case(session, principal, case_id, payload, if_match))
+    return _etag(
+        response,
+        service.update_case(
+            session,
+            principal,
+            case_id,
+            payload,
+            if_match,
+            people_supported=people_supported,
+        ),
+    )
 
 
 @router.get(
@@ -433,4 +463,20 @@ def delete_node(
     if_match: IfMatch,
 ):
     service.delete_node(session, principal, case_id, node_id, if_match)
+    return Response(status_code=204)
+
+
+@router.delete("/policies/{policy_id}", status_code=204, operation_id="deleteInsurancePolicy")
+def delete_policy(
+    policy_id: UUID, principal: PrincipalDependency, session: SessionDependency, if_match: IfMatch
+):
+    service.delete_policy(session, principal, policy_id, if_match)
+    return Response(status_code=204)
+
+
+@router.delete("/cases/{case_id}", status_code=204, operation_id="deleteInsuranceCase")
+def delete_case(
+    case_id: UUID, principal: PrincipalDependency, session: SessionDependency, if_match: IfMatch
+):
+    service.delete_case(session, principal, case_id, if_match)
     return Response(status_code=204)

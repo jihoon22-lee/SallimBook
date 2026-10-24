@@ -86,6 +86,7 @@ test("income search shows its applied scope while the household summary remains 
   await page.getByRole("combobox", { name: "수입 구성원 필터", exact: true }).selectOption(uid(2));
   await expect(page.locator(".filter-panel > summary")).toContainText("조건 1개 적용");
   await page.reload();
+  await openDisclosure(page, "수입 기록 찾기");
   await expect(page.getByRole("combobox", { name: "수입 구성원 필터", exact: true })).toHaveValue(
     uid(2),
   );
@@ -123,6 +124,7 @@ test("a card type filter remains visible as applied even without an owner or set
 }) => {
   await mockCashflow(page);
   await page.goto("/cards?type=credit");
+  await page.locator(".filter-panel > summary").click();
   await expect(page.locator(".filter-panel > summary")).toContainText("조건 1개 적용");
   await expect(page.getByRole("combobox", { name: "카드 유형 필터", exact: true })).toHaveValue(
     "credit",
@@ -136,7 +138,7 @@ test("monthly confirmation uses the compact amount row and keeps its saved owner
   const state = await mockMonths(page);
   await page.goto("/assets/months/2025-02");
   const card = page
-    .getByRole("listitem")
+    .locator(".month-value-card")
     .filter({ has: page.getByRole("heading", { name: "합성 공동 주택", exact: true }) });
   await expect(card.locator("details")).not.toHaveAttribute("open", "");
   await expect(card).toContainText("불러온 값 · 미확인");
@@ -146,7 +148,8 @@ test("monthly confirmation uses the compact amount row and keeps its saved owner
   await page.getByRole("button", { name: "금액 확인 저장", exact: true }).click();
   await expect(page.getByText("확인한 금액과 기준일을 저장했어요.", { exact: true })).toBeVisible();
   await card.locator("summary").click();
-  await expect(card.getByText("50%", { exact: true })).toBeVisible();
+  await expect(card.locator("details")).toHaveAttribute("open", "");
+  await expect(card.locator("details")).toContainText("50%");
   expect(state.writes).toHaveLength(1);
   expect(state.writes[0]!.body.unchanged).toBe(true);
 });
@@ -399,7 +402,8 @@ test("stock is the first consumable workspace and a replacement consumes one uni
   await page.getByLabel("실제 교체일", { exact: true }).fill("2025-02-28");
   await page.getByLabel("실제 교체일·사용 수량과 다음 확인일 적용 방식을 확인했어요").check();
   await page.getByRole("button", { name: "실제 교체·재고 사용 저장", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/appliance-consumables/${uid(300)}$`));
+  await expect(page).toHaveURL(new RegExp(`/consumables/${uid(200)}$`));
+  await expect(page.getByLabel("재고 저장 결과")).toContainText("공용 재고 3 → 2개");
   expect(state.consumables[0]!.stock_quantity).toBe(2);
   expect(state.replacements).toHaveLength(2);
 });

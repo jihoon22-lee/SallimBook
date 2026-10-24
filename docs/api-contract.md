@@ -174,6 +174,12 @@ draft·confirm·reopen·carry-previous 응답은 `month`, `revision_id`, `revisi
 확정할 때 `acknowledge_non_month_end_dates`, `acknowledge_scope_change`로 표시된 차이를 명시 확인한다.
 웹과 Android의 월 입력·확정·정정·과거 조회 화면, 비교·추이·홈 요약을 같은 월 기록에 연결했다. Android는 네이티브 인증 adapter를 사용한다.
 
+Issue #147의 선택 변동 없음 확인은 기존 값 PATCH를 항목별로 순차 호출하는 클라이언트 작업이다.
+기본 선택·기준일은 비어 있으며, 포함된 미확인 금액만 명시적으로 선택한다. 각 행의 revision/value ID·If-Match와
+기준일을 고정하고 성공한 행은 재전송하지 않는다. 원자적 일괄 API가 아니므로 일부만 저장될 수 있다.
+응답 유실 뒤 같은 버전으로 재시도하면 이미 반영된 행은 409가 되어 개별 검토가 필요하다. 자동으로 최신 버전을
+채워 덮어쓰지 않는다. 저장 후 다음 항목 이동 실패는 월 GET만 재시도한다. 월 확정은 별도 명령으로 유지한다.
+
 ### 9) 자산 비교·추이 (SB-013)
 
 두 endpoint는 현재 가계의 **현재 월 revision**을 읽는다. 정정 중인 달을 과거 확정본으로 자동 대체하지 않는다.
@@ -251,13 +257,14 @@ PAN·유효기간·CVC·암호문 필드는 일반 입력에서 거부한다. �
 규칙·회차 변경 응답은 최초 `id`/`version`의 불변 참조다. 납부 응답은 해당 cash 변경본을 포함하여 재전송으로 최신 상태가 섞이지 않는다.
 월/연/N일 주기는 원래 anchor에서 계산하고 짧은 달은 그 달만 말일로 보정한다. 주말·공휴일을 자동 이동하지 않는다.
 생성 기간은 명시적으로 최대 366일이며 같은 규칙/명목일은 중복 생성하지 않는다. 실패한 생성은 rollback하고 같은 키로 재시도할 수 있다.
+웹/Android 공통 화면은 규칙 등록·변경 성공 뒤 기존 생성 명령으로 이번 달 또는 적용 시작월부터 12개월을 준비한다. 규칙 저장과 회차 준비는 별도 멱등 명령이며 준비 실패는 준비만 재전송한다. GET은 쓰기를 수행하지 않는다. 선택 납부도 각 회차의 기존 납부 API·If-Match·서로 다른 멱등키를 사용하며 여러 회차를 하나의 원자적 거래로 처리한다고 보장하지 않는다. 성공/실패를 회차별로 표시하고, 성공한 회차는 재전송하지 않는다. [입력·재시도 흐름](testing/cashflow-client.md#issue-146--예정-준비와-반복-납부-입력)을 따른다.
 규칙 변경은 새 적용일의 기간 이력을 만들고 이미 요청한 생성 기간의 미래 미납 회차를 갱신한다. 과거·실납부·수동 예외 회차를 보존한다. 최초 등록 또는 종료 API로 미래 종료일을 정한 규칙도 마지막 적용 시작일 이후·오늘 이후(오늘 포함)·원래 종료일 이전에는 금액·결제수단·주기를 변경할 수 있다. 새 변경본은 기존 종료일을 유지하며 종료 사유도 보존한다. 종료일 연장이나 재개방은 지원하지 않는다.
 아직 시작하지 않은 예정 변경이 있으면 그 시작일과 같거나 앞선 날짜의 변경·종료가 같은 요청에서 그 예정 변경을 철회(`revoked_at`)한다. 기준 날짜는 오늘 이전에 시작한 마지막 버전(없으면 첫 버전)의 시작일보다 뒤여야 한다. 철회한 버전은 규칙 응답과 결제수단 연결 조회에서 빠지고, 이미 시작한 버전과 가장 이른 활성 버전은 철회하지 않는다. 철회할 버전의 회차에 실제 납부나 수동 예외가 있으면 `OBLIGATION_HAS_PAYMENT` 409다. 철회는 규칙의 기존 update/archive 감사에 `revoked_at` 변경 필드로 남는다.
 `manual_override`는 건너뛰기·수동 완료·예정일 변경이 실제로 남아 있을 때만 true다(DB CHECK). 되돌리거나 납부를 무효로 해 예외와 유효 납부가 모두 없어지면 그 자리에서 현재 규칙을 다시 따른다(오늘 이후 회차만; 종료 뒤면 `superseded`, 금액이 바뀌었으면 현재 규칙 금액, 이력 `regenerate`). 수동 완료는 다른 유효 납부가 남아 있는 동안 납부 무효로 풀리지 않고, 마지막 유효 납부를 무효로 하면 함께 풀린다.
 `DELETE /recurring-rules/{rule_id}`는 규칙 version의 `If-Match`와 멱등키를 받아 오등록 규칙을 그 버전·회차·회차 이력·규칙 단위 생성 기록과 함께 지우고 204를 반환한다. 같은 키 재전송은 다시 204이고, 다른 키 재전송은 404다. 회차에 납부(유효·무효 모두)가 있거나, 건너뛰기·예정일 변경·수동 완료 등 처리 이력이 있거나, 회차 달이 확정한 월 기록이거나, 보험료 연결이 있으면 `409 RULE_IN_USE`("보험료로 연결됐거나 납부 기록·확정된 월이 있는 규칙은 종료만 할 수 있어요.")이며 아무것도 지우지 않는다. 다른 가계의 규칙은 404다. 규칙 `delete` 감사가 남는다. 여러 규칙을 함께 만든 생성 기록은 남고 그 안의 이 규칙 회차 항목만 빠진다.
 회차 이력의 `action`은 `ObligationHistoryAction` 9개 값(create, regenerate, reschedule, skip, unskip, complete, reopen, settle, void_settlement) 중 하나다.
 최초 등록에는 종료일/사유 한 쌍으로 과거 종료 계약도 기록할 수 있다. 기존 과거 규칙을 뒤늦게 덮어쓰지는 않는다.
-실제 납부액은 분할 기록을 합산하며 예정액과 더하지 않는다. 미확인 예정액 null과 명시적 0은 다르며 0원 cash 이벤트는 만들지 않는다.
+실제 납부액은 분할 기록을 합산하며 예정액과 더하지 않는다. 미확인 예정액 null과 명시적 0은 다르며 0원 cash 이벤트는 만들지 않는다. 예정액 null에 유효 실제 납부가 있으면 상태는 paid(납부 확인)이며 차액은 null이다. 추가 납부를 막지 않고 마지막 유효 납부를 무효로 하면 unpaid로 재계산한다. 수동 완료·건너뛰기·대체 회차가 우선한다.
 대출은 실제 원금+이자 합계를 검사하고 이자만 소비로, 연금 등 자산 이동은 소비 0으로 구분한다. 수동 납부·취소로 자산 스냅샷을 바꾸지 않는다.
 외화 통화/금액은 참고 쌍으로만 기록하며 KRW 예정액·실제 납부액과 자동 환산하지 않는다.
 규칙(계획)에는 사용 중인 계좌/카드·부채만 연결한다. 실제 금전 기록(수입·반환·고정 납부·의료비·환불·보험금·반환)은 기록 날짜(일 단위는 실제 날짜, 월합계는 그 달 1일)가 계좌 자산·카드 종료일 이하이면 종료된 수단도 연결할 수 있고, 정정은 원래 연결을 유지할 수 있다. 계좌 개설일·카드 시작일이 있으면 그보다 앞선 날짜(월합계는 월 단위 비교, 시작일 당일은 허용)는 422 `ACCOUNT_UNAVAILABLE`/`CARD_UNAVAILABLE`이며, 시작일 앞에 이미 있던 기록(시작일을 검사하기 전에 입력한 기록)은 같은 계좌·카드에 연결한 채 정정할 수 있고 날짜가 시작일 앞에 남아도 된다. 시작일 당일 이후의 기록은 정정으로 시작일 앞으로 옮길 수 없다. 월합계↔일별 정밀도 전환의 대체 기록도 같은 규칙이며, 같은 달·같은 계좌·카드의 원본이 이미 시작일 앞이었던 경우에만 시작일 앞 날짜를 유지할 수 있다. 카드 승인 예정일과 계좌의 실제 카드대금 출금을 같은 일정으로 표시하지 않는다.
@@ -493,7 +500,7 @@ pending 유효기간은 24시간이다. 연결이 모두 종료된 ready 문서�
 기존 금융 자산에 새 계좌를 연결할 때는 사용 중인 자산만 허용한다. 자산 선택 뒤 다른 기기에서 종료해도 저장 시 잠금 안에서 다시 확인하며 422 `ASSET_UNAVAILABLE`을 반환한다. 기존에 연결된 계좌의 종료 이력은 유지한다.
 의료비는 같은 사건의 진료/약국 노드에 실제 지출 하나를 연결한다. 처방 노드에는 비용을 입력할 수 없고 비용 이력이 있는 노드를 처방으로 바꾸는 것도 거부한다. 영수증 상세를 입력하면 상세 합계와 실제 지출이 같아야 한다. 총진료비·공적 부담 참고액은 실제 지출과 구별하며 상세 행을 별도 지출로 합산하지 않는다.
 
-청구는 사건 하나·계약 하나와 같은 사건의 비용 여러 개를 연결한다. 같은 비용을 여러 계약에 청구해도 의료비 원본은 하나다. 해지·만기·실효된 계약에도 새 청구와 청구 없는 직접 배분을 기록할 수 있다([ADR 0009](adr/late-insurance-records.md)). 다른 가계의 계약은 404다. `GET /claims?expense_id=`는 그 의료비를 현재 근거로 인용한 청구만 돌려주며 다른 가계의 의료비 ID는 404다. 청구 응답의 `received_krw`·`returned_krw`·`net_received_krw`는 이 청구에 연결된 활성 배분과 그 활성 반환만 합한 실제 금액이며 `net_received_krw = received_krw - returned_krw`다. 요청액·결정액·접수/심사 상태는 실제 수령이 아니다. 청구에 연결된 비용의 정정/무효는 현재 청구 근거를 사유와 함께 먼저 정정한 뒤 수행하며 과거 청구 근거는 보존한다.
+청구는 사건 하나·계약 하나와 같은 사건의 비용 여러 개를 연결한다. 같은 비용을 여러 계약에 청구해도 의료비 원본은 하나다. 해지·만기·실효된 계약에도 새 청구와 청구 없는 직접 배분을 기록할 수 있다([ADR 0009](adr/late-insurance-records.md)). 다른 가계의 계약은 404다. `GET /claims?expense_id=`는 그 의료비를 현재 근거로 인용한 청구만 돌려주며 다른 가계의 의료비 ID는 404다. 청구 목록과 상세 응답의 `received_krw`·`returned_krw`·`net_received_krw`는 이 청구에 연결된 활성 배분과 그 활성 반환만 합한 실제 금액이며 `net_received_krw = received_krw - returned_krw`다. 요청액·결정액·접수/심사 상태는 실제 수령이 아니다. 청구에 연결된 비용의 정정/무효는 현재 청구 근거를 사유와 함께 먼저 정정한 뒤 수행하며 과거 청구 근거는 보존한다.
 
 실제 보험금은 cash 원본 하나와 사건별 배분 여러 개를 같은 트랜잭션으로 저장한다. 배분 합계는 원본 수령액과 정확히 같아야 한다. 청구 없이 직접 수령을 등록할 수 있으며 나중에 청구를 연결해도 새 입금이 생기지 않는다. 기존 청구에는 계약 종료 뒤 늦게 받은 보험금도 기록할 수 있다. 사건·배분 금액·보장 성격을 잘못 입력했다면 원본 지급의 무효와 대체 지급 생성을 원자적으로 수행한다. 배분 PATCH는 계약·청구 연결만 바꾸며 typed 이력을 남긴다.
 
@@ -560,6 +567,11 @@ pending 유효기간은 24시간이다. 연결이 모두 종료된 ready 문서�
 | `/vault/rotations/{rotation_id}/wrappings/me` | GET 준비된 본인 wrapping+key check |
 | `/vault/rotations/{rotation_id}/finalize`, `/abort` | POST 전체 원자 전환/회전 중단; rotation version |
 
+공유 이력 GET은 `(created_at DESC, id DESC)` 순서의 keyset 페이지다. 같은 생성 시각은
+ID 내림차순으로 구분하며 cursor의 UUID 형식과 응답 필드는 유지한다. cursor 원본도 현재
+가계와 요청자가 발신자/수신자인 범위에서 찾고, 존재하지 않거나 범위 밖이면 404다.
+목록은 공유 이력 metadata만 반환하며 wrapping·암호문 열람 권한을 부여하지 않는다.
+
 모든 mutation은 Idempotency-Key를 요구하며 재전송 응답은 당시 `{id,version}` 참조다.
 If-Match는 표의 해당 metadata version을 사용하며 key_version이나 카드 secret revision과 다르다.
 공유·복구·rewrap·철회·회전은 최근 5분의 계정 인증 또는 목적/대상에 묶인 일회성 step-up을 요구한다.
@@ -576,7 +588,20 @@ If-Match는 표의 해당 metadata version을 사용하며 key_version이나 카
 
 ## SB-037 사용자 내보내기·감사 조회 구현 계약 (R20)
 
-`POST /api/v1/exports`는 현재 공동 가계의 JSON/CSV와 선택 문서 원본을 하나의 ZIP 응답으로 반환한다. 요청 예시는 `{"formats":["json","csv"],"document_ids":[]}`이며 각 목록은 중복을 허용하지 않는다. `formats` 생략 시 두 형식을 모두 생성한다. 임의 가계 ID, SQL, 저장 경로, 출력 파일명은 받지 않는다. 전체 운영 백업과 서버 복원은 별도 작업이다.
+`POST /api/v1/exports`는 현재 공동 가계의 JSON/CSV, 선택적 읽기용 HTML과 선택 문서 원본을 하나의 ZIP 응답으로 반환한다. 요청 예시는 `{"formats":["json","csv"],"document_ids":[]}`이며 각 목록은 중복을 허용하지 않는다. `formats` 생략 시 두 형식을 모두 생성한다. 임의 가계 ID, SQL, 저장 경로, 출력 파일명은 받지 않는다. 전체 운영 백업과 서버 복원은 별도 작업이다.
+
+P17 / #171의 선택적 `readable`은 `domains`(assets/accounts/cards/income/fixed/insurance/homecare,
+중복 없는 1~7개), `from_date`·`through_date`(선택 ISO 날짜, 양끝 포함),
+`annual_year`(선택 정수 1~9999, insurance 영역 필수)를 받는다. 역전된 기간은 422다.
+읽기용이 있으면 `formats: []`도 허용하며, 기존 생략 기본값과 JSON/CSV 내용은 유지한다.
+`readable/index.html`은 현재 이름·관계와 서울 시각으로 표시한다. 기본정보·연결은 기간과 무관하며,
+실제 금전 일자·예정일·재고 동작일은 일 범위, 일자 미상 월 기록과 월 자산값은 겹치는 월 범위를 적용한다.
+월 자산값은 현재 리비전만 표시한다. 별도 `readable/annual.html`은 상세 기간과 무관하게 선택 연도 전체의
+실제 지불/환불/수령 배분/반환을 환자별로 집계하며 보험료·연금은 별도 표시한다.
+모든 사용자 텍스트를 이스케이프하고 외부 자원·스크립트가 없는 문서를 생성한다.
+선택한 JSON/CSV는 전체 영역·전체 기간이며 문서 원본은 별도 선택이다.
+manifest의 `readable`에 읽기용 형식 버전·선택 범위·현재 이름 기준을 기록한다.
+정확한 포함 범위·정산·분류 기준은 [읽기용 내보내기 검증](testing/readable-reports.md)을 따른다.
 
 현재 세션의 5분 이내 로그인/재인증 또는 `X-Step-Up-Token`의 `data.export` 증명이 필요하다. 증명 target은 현재 `household_id`이고 사용자·세션·기기·자격증명까지 바인딩한다. 웹 쿠키 요청에는 기존 Origin/CSRF 검증이 적용된다. 먼저 증명을 소비 없이 검사하고, ZIP 준비 이후 새 트랜잭션에서 현재 권한과 선택 문서를 다시 확인한다. 성공 발급과 감사 기록에 한해 같은 트랜잭션에서 증명을 한 번 소비한다. 준비 실패 시 증명은 소비하지 않는다. 각 POST는 새 export ID와 새 스냅샷을 생성하며, 재사용 가능한 다운로드 URL이나 서버 작업 레코드를 만들지 않는다.
 
@@ -588,10 +613,148 @@ ZIP의 `manifest.json`은 형식 버전 `sallimbook-user-export-v1`, export ID, 
 
 JSON 금액은 정밀한 십진 문자열, 월은 `YYYY-MM`, 날짜는 ISO 날짜, timestamp는 UTC다. CSV는 UTF-8·CRLF·전체 셀 인용 형식이며 **모든 문자열 앞에 눈에 보이는 `text:`를 붙인다**. 금액도 문자열이므로 이 규칙을 따른다. null은 접두사가 없는 `\N`, 빈 문자열은 `text:`, 실제 문자열 `\N`은 `text:\N`이다. 숫자형 개수와 bool만 접두사 없이 출력한다. 복원 시 문자열 접두사를 정확히 한 번 제거한다. 수식 기호·탭·줄바꿈·전각 기호를 포함한 문자열도 원래 값의 첫 문자로 시작하지 않도록 한다. 다른 CSV 처리기의 임의 재가공까지 보장하지 않으며 원본 문자열 교환에는 JSON을 사용한다.
 
-기본 한도는 전체 100,000행, JSON+CSV+manifest 합산 16MiB, 선택 문서 10개/합산 40MiB, ZIP 64MiB다. 초과 시 413으로 전체 실패하며 일부 자료를 성공 응답으로 내보내지 않는다. 준비/발급 시한은 30초이며 세션·재인증·grant가 먼저 만료되면 먼저 거부한다. 전송은 최대 120초다. API 프로세스당 준비와 전송을 합쳐 한 요청만 허용하고 중복 작업은 503을 반환한다. 취소돼도 실제 동기 작업이 끝나기 전에는 슬롯을 풀지 않는다. 발급 시한은 서버에서 새 파일을 발급할 수 있는 시한이며 이미 저장된 로컬 파일을 만료·회수하지 않는다.
+기본 한도는 전체 100,000행(읽기용 출력·이름 참조·집계 행도 포함), JSON+CSV+HTML+이름 참조+manifest 합산 16MiB, 선택 문서 10개/합산 40MiB, ZIP 64MiB다. 초과 시 413으로 전체 실패하며 일부 자료를 성공 응답으로 내보내지 않는다. 준비/발급 시한은 30초이며 세션·재인증·grant가 먼저 만료되면 먼저 거부한다. 전송은 최대 120초다. API 프로세스당 준비와 전송을 합쳐 한 요청만 허용하고 중복 작업은 503을 반환한다. 취소돼도 실제 동기 작업이 끝나기 전에는 슬롯을 풀지 않는다. 발급 시한은 서버에서 새 파일을 발급할 수 있는 시한이며 이미 저장된 로컬 파일을 만료·회수하지 않는다.
 
 `GET /api/v1/audit-events`는 현재 가계의 감사 메타데이터만 반환한다. `limit` 1..200, `cursor`, `entity_type`, `entity_id`, `actor_member_id`, `action`, timezone을 포함한 `since`/`until` 필터를 지원한다. 기간은 `[since, until)`이다. 시각 내림차순·UUID 내림차순 keyset cursor에 가계/필터 바인딩을 검사한다. 삭제된 엔티티의 감사 이력도 조회할 수 있다. 응답은 ID, actor member ID, 엔티티/동작, 요청 ID, 전후 버전, UTC 시각, 알려진 변경 필드 이름만 제공한다. 원본 `safe_diff`나 전후 값은 반환하지 않으며 잘못된 메타데이터는 503으로 실패한다. 여러 HTTP 페이지 전체를 하나의 DB 스냅샷으로 보장하지 않는다.
 
 계정 보안 동작도 같은 감사 어휘(`core/audit.py`의 `AuditEntityType`·`AuditAction`, 39개·22개)로 기록한다. `registered_device/login`(로그인으로 기기 세션 시작), `registered_device/revoke`(기기 연결 해제·로그아웃·다른 기기 모두 로그아웃으로 실제 세션 폐기, 기기마다 1행), `passkey/create`·`passkey/revoke`, `invitation/create`·`invitation/accept`, `user/update`(비밀번호 변경, 바뀐 필드 이름 `password_hash`만)이다. 비밀번호·토큰·초대 코드·자격증명 원문은 기록하지 않는다.
 
 `user_export/export` 감사는 완성된 파일의 **서버 발급**을 뜻하며 클라이언트 저장 완료를 뜻하지 않는다. 선택 문서 열람 감사도 같은 요청 ID로 기록한다. 일반 audit API에는 최근 재인증을 추가로 요구하지 않지만 현재 세션·기기·활성 가계 구성원 권한은 검사한다. 이 API PR은 Android/웹 내보내기 화면, 운영 백업 스케줄과 실제 새 서버 복원 완료를 의미하지 않는다.
+
+## 가족 대상 API · Issue #141
+
+`/api/v1/household/people` GET은 로그인 구성원과 보관된 사람을 포함하는 keyset 목록이다.
+생성 시각·ID 내림차순, limit 1~200, UUID cursor이며 외부 가계 cursor는 404다.
+POST는 이름·관계(child/parent/other)만 받고 Idempotency-Key를 요구한다. 최초 결과
+`{id,version}`을 재전송에도 그대로 반환하므로 현재 상태는 GET으로 다시 읽는다.
+`/{person_id}` PATCH는 If-Match를 요구하며 이름·관계·active를 변경한다. 같은 이름을
+금지하지 않고 로그인 구성원 행의 수정이나 임의 member 연결은 허용하지 않는다.
+보관/복구와 이름 수정은 감사 대상이며 family ID로 로그인·actor·소유자 권한을 얻지 못한다.
+
+보험의 `insured_member_id`와 `patient_member_id`는 이름을 유지하되 household_people를
+참조한다. 계약자와 작성자는 계속 household_members다. `X-SallimBook-People: 1`은
+가족 선택 및 전체 감사 어휘의 지원 표시다. 없는 클라이언트가 비로그인 가족 연결을
+새로 만들거나 바꾸면 422 `PEOPLE_CLIENT_REQUIRED`다. 기존 값을 유지하는 수정은 가능하다.
+구 native 감사 목록은 0.1.9의 어휘로 SQL 필터링하며 cursor도 모드에 묶인다.
+[구버전의 표시 제한과 배포 순서](adr/household-people.md)를 함께 확인한다.
+내보내기는 household_people의 모든 가계 행과 가족 감사 이벤트를 포함한다.
+
+
+### 보험 진료 작업 보완 (#155)
+
+- `DELETE /insurance/policies/{policy_id}`, `DELETE /insurance/cases/{case_id}`:
+  필수 `If-Match`, 성공 204. 다른 가계·없는 대상 404, 버전 불일치 409.
+  최초 등록 version 1이고 참조가 없는 오등록만 삭제한다. 수정 이력 또는
+  보존된 연결이 있으면 `409 INSURANCE_POLICY_IN_USE` / `INSURANCE_CASE_IN_USE`다.
+  생성·삭제 감사는 유지한다. [삭제 결정과 migration](adr/insurance-misregistration.md)을 따른다.
+- `GET /insurance/medical-expenses`는 선택적 `claim_policy_id`(UUID), `claimed`(boolean)를 받는다.
+  `claimed`가 있으면 계약이 필수이며 없으면 422 `INVALID_INSURANCE_INPUT`다.
+  다른 가계 계약은 404다. 현재 ClaimExpense 연결에 대해 계약별 EXISTS/NOT EXISTS를
+  적용한 다음 페이지를 나눈다. 초안·철회도 현재 근거 연결로 계산한다. 필터만 적용하며
+  목록 응답이나 금액 원본을 복제하지 않는다. 같은 비용의 복수 계약/청구 연결도 한 행이다.
+  계약만 지정하고 `claimed`를 생략하면 연결 여부를 제한하지 않는다.
+
+
+### 일반 상세의 관련 기록 조회 (#158)
+
+- `GET /api/v1/income/{record_id}/insurance-source` (`getIncomeInsuranceSource`)는 현재 가계 수입 원본을 확인한 뒤 `record_id`, `payout_id`, `return_id`, `original_allocation_id`, `allocations[]`를 반환한다. 각 배분은 `id/case_id/case_title/amount_krw`이며 원래 입금의 모든 사건 배분을 보존한다. 반환 조회도 원래 입금 전체 배분과 해당 반환 대상 배분을 구분한다. 일반 수입은 원본 ID가 null이고 배분은 빈 목록이다. 무효 기록도 원본 연결을 유지한다. 읽기로 금액·버전·스냅샷을 변경하지 않는다.
+- `GET /api/v1/recurring-rules/{rule_id}/insurance-link` (`getRecurringRuleInsuranceLink`)는 `rule_id`와 nullable `link`를 반환한다. 한 규칙에 하나의 보험 계약만 연결되는 기존 DB 제약을 따른다. 연결에는 `id/policy_id/product_name/insurer/policy_status/active/ended_at`를 담아 종료된 연결도 확인한다. 보험증권 번호나 의료 메모를 포함하지 않는다.
+- 두 조회 모두 다른 가계 ID는 404, 미인증은 401이며 `Cache-Control: no-store`를 적용한다. Android도 생성 계약에 대응하는 전용 읽기 명령과 제한된 메타데이터 검증을 거친다.
+- 카드·계좌 일반 상세는 기존 `payment-links`를 서울 오늘 기준으로 끝까지 읽고 각 페이지의 digest·버전을 확인한 뒤 표시한다. 규칙 수는 적용기간별 응답의 `rule_id`를 중복 제거한 수이고 적용기간 수도 별도 표기한다. 출금·소비 합계로 재해석하지 않는다. 계좌의 수입 연결은 선택 월의 수입/반환 전체 페이지를 읽어 해당 계좌를 확인하며 무효 상태도 구분한다.
+
+### 이름 검색 (P11, #161)
+
+다음 GET 목록은 선택 쿼리 `q`를 받는다. 최대 120 Unicode code point이며 제어문자(U+0000~001F, U+007F)는
+422로 거부한다. 앞뒤 공백을 제거한 값이 비어 있으면 검색 제한이 없고, 그 외에는 대소문자를 구분하지
+않는 부분 문자열 검색이다. `%`, `_`, `\`는 SQL 와일드카드가 아닌 입력 문자 그대로 찾는다.
+
+| GET 경로 | 검색하는 일반정보 |
+|---|---|
+| `/api/v1/assets` | 자산 이름 |
+| `/api/v1/accounts` | 연결 자산 이름, 금융기관 |
+| `/api/v1/cards` | 별칭, 상품명, 카드사 |
+| `/api/v1/insurance/policies` | 상품명, 보험사 |
+| `/api/v1/insurance/cases` | 사건 이름 |
+| `/api/v1/appliances` | 이름, 모델, 제조사, 설치 장소 |
+| `/api/v1/consumables` | 이름, 규격 |
+| `/api/v1/recurring-rules` | 취소되지 않은 적용기간 이력의 규칙 이름 |
+
+가계 범위와 기존 상태·구성원·분류 조건에 AND로 결합하고, cursor 페이지를 자르기 전에 적용한다.
+응답 schema와 정렬·cursor·no-store 정책은 동일하다. 규칙 이력에 이름이 여러 번 나와도 규칙은 한 번만
+반환한다. 과거 또는 미래 적용기간의 제목으로 찾은 규칙은 상세에서 해당 기간을 확인할 수 있다.
+계좌·증권번호 원문, 카드 비밀, 진단 원문, 사용자 메모는 검색 대상이 아니다. 다른 가계 cursor는 404다.
+Android는 동일한 생성 계약을 사용하고 `q` 값만 UTF-8 form URL encoding한다. 경로의 인코딩·중복 쿼리·
+알 수 없는 필드는 기존 허용 목록에서 거부하며, 일반 목록 요청에 새 비밀 입력 경로를 만들지 않는다.
+
+### 가계 업무 최근 작업 조회 (P12, R-01/R-19)
+
+`GET /api/v1/activity-events`는 기존 `audit_events`를 읽는 가계 업무용 조회다. 새 이벤트 저장소나
+마이그레이션은 없다. `GET /audit-events`와 같은 구성원·기간·대상·작업 필터, 1..200건 제한,
+가계·조건·조회 종류에 묶인 keyset cursor, 세션/기기 재검증과 `no-store`를 적용한다.
+업무 종류를 페이지 제한 **전에** 거르고 로그인·키·보관함·비밀 열람 등 보안 기록은 제외한다.
+의료/납부 이벤트와 중복인 `cash_record`는 제외하고 수입/수입 반환만 포함한다.
+
+응답 `ActivityEventResponse`는 감사 메타데이터에 `target_name`, `target_path`를 더한다.
+현재 가계 안에서 명시한 이름 열과 연결 ID만 일괄 조회한다. 이름은 **현재 이름**이며 과거 이름의
+복제본이 아니다. 사건명은 표시하지만 진료 메모·진단 원문·금액·전체 번호·토큰은 조회하지 않는다.
+이미 삭제되었거나 연결 대상을 찾을 수 없으면 두 값이 null이고 상세 링크를 만들지 않는다.
+원본·상위 연결 모두 가계 조건으로 결합한다. `target_path`는 서버가 만드는 앱 내부 경로다.
+감사 원본 API의 메타데이터 전용 응답과 0.1.9 네이티브 호환 어휘는 바꾸지 않는다.
+
+Android는 생성 query/응답 타입과 기존 `listAuditEvents` 플러그인의 `activity: true` 선택자를
+사용한다. 네이티브가 `/api/v1/activity-events` GET 경로를 결정하고 반환 이름·내부 링크·감사
+메타데이터를 검증한다. 외부 URL·임의 경로·추가 필드·보안 작업은 거절하며 웹 HTTP로 우회하지 않는다.
+
+### 홈 확인할 일 (P13, R-03/R-08/R-15/R-17)
+
+`GET /api/v1/obligations/overdue`는 서울 오늘(`as_of`) **전** 예정일의 미납·부분 납부를
+월 제한 없이 읽는다. 활성 회차 중 건너뜀·수동 완료·대체된 회차를 제외하고, 활성 실제 납부
+합계와 예정액으로 기존 회차 상세와 같은 상태를 판단한 뒤 keyset 페이지를 제한한다.
+예정액 미정이어도 실제 납부가 있으면 완료 상태이며, 0원 예정액에 납부가 없으면 기존 상세처럼
+확인이 필요하다. `cursor`/`limit`(1..200), 예정일·생성 시각·ID 오름차순을 사용한다.
+응답은 기존 회차 목록에 `as_of`를 추가한다. 기존 월별 `/obligations?month=...` 계약은 유지한다.
+새 조회는 원본이나 별도의 완료 기록을 쓰지 않으며, 원본 납부·완료·건너뜀·재개방 후 재조회한다.
+
+`GET /api/v1/insurance/medical-expenses?state=active&unclaimed_any_policy=true`는 현재 어떤
+청구에도 연결하지 않은 활성 비용을 조회한다. 모든 상태의 청구 연결을 포함한 EXISTS 조건을
+페이지 제한 전에 적용하며 중복 청구가 비용 행을 늘리지 않는다. 이 조건은 보장 가능성이나
+청구 필요성을 판정하지 않는다. 기존 계약별 `claim_policy_id` + `claimed`는 유지하고,
+`unclaimed_any_policy=true`와 계약별 조건을 섞으면 422다. `claimed`만 단독으로 지정해도
+기존처럼 422다. 기본 `unclaimed_any_policy=false`는 기존 조회와 같다.
+
+홈의 지난달 상태·추가 서류 청구는 기존 월 추이와 청구 상태 조회를 사용한다. 각 목록의 모든
+페이지를 읽고, 기한 지난 납부 페이지 사이 `as_of`가 달라지면 다시 조회한다. 실패·누락을 0건으로
+표현하지 않는다. Android의 생성 query/응답과 고정 경로 정책을 함께 갱신한다.
+
+## P16 공용 소모품 구매 계획·주문 계약 (R-01/R-17/R-19/R-22)
+
+Issue #169. 일반 가계 권한과 원 단위 규칙을 따른다. 신규 API는 다음과 같으며 기존 재고·교체 API를 대체하지 않는다.
+
+| 동작 | 경로 | 제어 |
+|---|---|---|
+| 공용 구매 계획 조회 | `GET /api/v1/homecare/purchase-plan` | `through`(기본 서버 서울 오늘, 오늘부터 최대 365일), 이름·규격 `q`, UUID cursor, limit 1~200 |
+| 주문 목록 | `GET /api/v1/consumable-orders` | `state=open/planned/ordered/received/cancelled/all`(기본 open), `consumable_id`, 이름·규격 `q`, cursor, limit |
+| 구매 예정 생성 | `POST /api/v1/consumable-orders` | Idempotency-Key, 소모품 ID·수량·선택 단가/구매 링크/메모 |
+| 주문 상세 | `GET /api/v1/consumable-orders/{order_id}` | 현재 버전 ETag |
+| 완료 전 내용 수정 | `PATCH /api/v1/consumable-orders/{order_id}` | If-Match, 수량·선택 단가/구매 링크/메모. 대상 소모품·작성자는 변경 불가 |
+| 실제 주문 확인 | `POST /api/v1/consumable-orders/{order_id}/submit` | If-Match + Idempotency-Key, 실제 `ordered_on` |
+| 전체 실제 입고 | `POST /api/v1/consumable-orders/{order_id}/receive` | If-Match + Idempotency-Key, 실제 `received_on` + 현재 `stock_version` |
+| 예정·주문 취소 | `POST /api/v1/consumable-orders/{order_id}/cancel` | If-Match + Idempotency-Key, 취소 사유 |
+
+모든 응답은 no-store다. POST 생성은 201과 Location을, 상태 명령은 200을 반환하며 `{id, version}`은 최초 실행 당시의 불변 결과 참조다. 재전송 시 현재 주문이 더 진행돼도 최초 참조를 반환한다. 이 ETag를 현재 편집 버전이라고 간주하지 않고 GET으로 현재 상태를 확인한다. PATCH는 현재 상세를 반환한다. 날짜·수량·잘못된 필드는 422, 다른 가계의 자원·관계·cursor는 404, 버전 또는 진행 상태 충돌은 409다. 주문/입고 기록자의 ID는 인증된 구성원에서 정하며 요청으로 받지 않는다.
+
+계획은 활성 소모품별 한 행이며 필터와 SKU 페이지를 먼저 정한 뒤 각 소모품의 **모든** 활성 기기 연결·최근 취소되지 않은 교체를 합산한다. 같은 재고를 기기 수만큼 재사용하지 않는다. `demand_quantity`는 일정이 알려진 수요, `shortage_quantity`는 수요에서 실제 재고를 뺀 0 이상 값, `planned_quantity`/`ordered_quantity`는 아직 입고되지 않은 별도 수량, `additional_quantity`는 부족에서 두 진행 수량을 제외한 참고값이다. `unscheduled_link_count`가 양수이면 전체 수요가 확정된 것으로 표시하지 않는다. 계산 수량은 서버 정수이며 JS 안전 정수 상한을 둔다. 행의 `demand_sources`는 최대 20개를 보여 주고 나머지는 `additional_source_count`로 명시하지만 합계에는 전체를 사용한다. 동일 소모품의 진행 주문 건수를 함께 반환해 중복 구매 검토를 돕는다.
+
+`as_of`와 `through`를 각 페이지에 반환한다. 화면은 서울 날짜가 다른 페이지나 중복 SKU를 합치지 않고 재조회를 요구한다. 지난 기한은 오늘 한 번 확인할 대상으로 놓고 선택 기간의 이후 주기 수요는 그날 교체한다는 가정이다. 실제 과거 사용량을 생성하지 않는다. `last_receipt`는 취소되지 않은 실제 입고 중 발생일·작성 시각·ID 순으로 가장 최근 한 건이며, nullable 단가와 0원을 구분한다. 구매 링크는 사용자 클릭용 HTTPS 주소이며 서버가 가져오지 않는다.
+
+상태는 planned → ordered → received이며 planned/ordered는 사유 있는 cancelled로 바꿀 수 있다. 단일 주문의 전체 수량만 입고하므로 일부 도착한 묶음은 입고 전에 주문 수량을 나누어 기록한다. 입고는 기존 `stock_movements` receipt 생성·재고 버전 갱신과 주문 완료를 같은 트랜잭션으로 처리한다. 완료·취소 주문은 수정·삭제하지 않는다. 기존 원장에서 receipt를 취소하면 주문 상세의 `receipt_reversed_by`에 보정 원본을 표시하며 같은 주문의 재입고는 거부한다. 금융 납부·수입·자산 스냅샷은 생성하거나 가감하지 않는다.
+
+Android는 생성 OpenAPI 타입에서 파생한 명명된 bridge와 고정 경로·입력/응답 검증을 사용한다. 감사의 `consumable_order`는 현재 소모품 이름·주문 경로와 원래 변경자를 연결한다. 구형 native의 감사 vocabulary는 기존 호환 필터로 유지한다. [계산·검증 기록](testing/consumable-orders.md)을 참고한다.
+
+### P18 결제수단 일괄 변경
+
+`POST /api/v1/payment-switch/preview`는 `source_kind/source_id`, `target_kind/target_id`, `effective_on`을 받아 직접 연결 규칙의 현재·미래 기간, 변경/보존 회차 수, 제한 사유와 `preview_digest`를 반환한다. `cursor`와 `limit=1..200`을 지원하며 미리보기에는 저장 부작용이나 멱등 키가 없다. 웹 POST의 CSRF 정책과 인증/no-store는 그대로 적용한다.
+
+`POST /api/v1/payment-switch/rules/{rule_id}`는 같은 입력에 `preview_digest`, `reason`을 추가하고 `If-Match`와 `Idempotency-Key`를 요구한다. 결과는 `MutationReference`와 ETag다. 가계 잠금 안에서 전체 해당 규칙 상태와 원본·목표 버전을 재검증하여 미리보기 이후 납부/예외/조건/수단 변경은 409로 거부한다. 행별 저장이므로 한 규칙의 성공이 다른 규칙의 digest를 바꾸지 않는다. 권한은 멱등 결과 조회 전에도 검증한다.
+
+현재/미래의 금액·주기·기간·메모·부채 연결은 보존하며 결제수단만 바꾼다. 과거/납부/수동 예외 회차는 기존 조건 snapshot을 유지한다. 첫 시작일 당일/이전은 미리보기의 `INITIAL_PERIOD_START`로 제한하고 적용은 409 `RULE_PERIOD_OVERLAP`다. 사용 종료한 목표는 422, 지난 적용일은 409 `PAST_RULE_CHANGE`, 가계 밖 ID/커서는 404다. 실제 금융기관 변경이나 카드 결제계좌 변경은 수행하지 않는다. [동작·검증](testing/payment-method-switch.md).

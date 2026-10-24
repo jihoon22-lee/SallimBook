@@ -15,9 +15,17 @@ import { DeviceStatus } from "./DeviceLinks";
 import { CancelStock, StockSummary } from "./StockPages";
 import { useUnsavedChangesGuard } from "../../shared/UnsavedChanges";
 import { FormError, useSubmitAttempt } from "../../shared/formValidation";
-import { formatSeoulDateTime } from "../../shared/format";
+import { useHomecareReturn, type StockOutcome } from "./HomecareOutcome";
+import { RecordActor } from "../../shared/RecordActor";
 type Context = { link: DeviceLink; appliance: Appliance; consumable: Consumable };
-export function ReplacementEditor({ initial, saved }: { initial: Context; saved: () => void }) {
+export function ReplacementEditor({
+  initial,
+  saved,
+}: {
+  initial: Context;
+  saved: (result: StockOutcome) => void;
+}) {
+  const returnTo = useHomecareReturn();
   const [dirty, setDirty] = useState(false);
   const guard = useUnsavedChangesGuard(dirty);
   const api = useHomecareApi();
@@ -76,7 +84,7 @@ export function ReplacementEditor({ initial, saved }: { initial: Context; saved:
     );
     if (result.ok && command.mounted.current) {
       guard.release();
-      saved();
+      saved({ ...result.value, linkId: base.link.id });
     }
   }
   async function compare() {
@@ -96,7 +104,7 @@ export function ReplacementEditor({ initial, saved }: { initial: Context; saved:
       <h2>실제 교체와 재고 사용</h2>
       <StockSummary row={base.consumable} />
       <p>
-        {base.appliance.name}에서 {base.consumable.name}을 실제 사용한 수량만 차감해요. 지난 주기를
+        {base.appliance.name}에서 실제 사용한 {base.consumable.name} 수량만 차감해요. 지난 주기를
         놓쳤더라도 놓친 횟수만큼 재고를 자동 차감하지 않아요.
       </p>
       <form
@@ -213,7 +221,7 @@ export function ReplacementEditor({ initial, saved }: { initial: Context; saved:
         )}
         <FormError message={message} />
         <SaveControls
-          backTo={`/appliance-consumables/${base.link.id}`}
+          backTo={returnTo ?? `/appliance-consumables/${base.link.id}`}
           busy={command.busy}
           cancel={command.cancel}
           label="실제 교체·재고 사용 저장"
@@ -279,7 +287,9 @@ function ReplacementSummary({ row, unit }: { row: Replacement; unit: string }) {
           <dd>{row.note || "미입력"}</dd>
         </div>
       </dl>
-      <p className="muted">작성 시각 {formatSeoulDateTime(row.created_at)}</p>
+      <p className="muted">
+        <RecordActor memberId={row.created_by_member_id} at={row.created_at} label="기록자" />
+      </p>
       <p>
         <Link to={`/consumables/${row.consumable_id}/stock/${row.stock_movement_id}`}>
           연결 재고 사용 원본

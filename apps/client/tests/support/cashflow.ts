@@ -202,14 +202,19 @@ export async function mockCashflow(page: Page) {
     payments: [] as S["SettlementResponse"][],
     writes: [] as Write[],
     reads: [] as { path: string; query: URLSearchParams }[],
+    insuranceSources: new Map<string, S["IncomeInsuranceSource"]>(),
+    ruleInsuranceLinks: new Map<string, S["RuleInsuranceLink"]>(),
     incomeHistory: new Map<string, S["CashResponse"][]>(),
     obligationHistory: new Map<string, S["ObligationHistoryItem"][]>(),
     failure: "" as "" | "before" | "after",
+    failurePath: "",
     conflict: false,
+    conflictPath: "",
     withdrawalBlocked: false,
     ruleInUse: false,
     staleReceipt: false,
     pageSize: 50,
+    overdueAsOf: "2025-02-20",
     nextId: 300,
     linksRequired: false,
     linksVersion: 1,
@@ -322,8 +327,8 @@ export async function mockCashflow(page: Page) {
           ? "skipped"
           : row.manually_completed ||
               (BigInt(row.actual_amount_krw) > 0n &&
-                row.expected_amount_krw !== null &&
-                BigInt(row.actual_amount_krw) >= BigInt(row.expected_amount_krw))
+                (row.expected_amount_krw === null ||
+                  BigInt(row.actual_amount_krw) >= BigInt(row.expected_amount_krw)))
             ? "paid"
             : row.actual_amount_krw !== "0"
               ? "partial"
@@ -452,6 +457,18 @@ export async function mockCashflow(page: Page) {
       action = parts[5];
     if (method === "GET") {
       state.reads.push({ path, query });
+      if (domain === "income" && action === "insurance-source")
+        return response(
+          state.insuranceSources.get(id!) ?? {
+            record_id: id,
+            payout_id: null,
+            return_id: null,
+            original_allocation_id: null,
+            allocations: [],
+          },
+        );
+      if (domain === "recurring-rules" && action === "insurance-link")
+        return response(state.ruleInsuranceLinks.get(id!) ?? { rule_id: id, link: null });
       if (action === "payment-links")
         return response(usage(domain === "cards" ? "card" : "account", id!, query));
       if (domain === "income") {
@@ -534,6 +551,21 @@ export async function mockCashflow(page: Page) {
         return row ? response(row) : error("NOT_FOUND", 404);
       }
       if (domain === "obligations") {
+        if (id === "overdue")
+          return response({
+            as_of: state.overdueAsOf,
+            ...pageRows(
+              state.obligations.filter(
+                (row) =>
+                  row.scheduled_date < state.overdueAsOf &&
+                  ["unpaid", "partial"].includes(row.status) &&
+                  row.schedule_state === "active" &&
+                  !row.skipped &&
+                  !row.manually_completed,
+              ),
+              query,
+            ),
+          });
         if (id === "summary") {
           const expected = state.obligations.filter(
             (r) =>
@@ -599,14 +631,18 @@ export async function mockCashflow(page: Page) {
         ? structuredClone(previous.result)
         : error("IDEMPOTENCY_CONFLICT");
     }
-    if (state.failure === "before") {
+    if (state.failure === "before" && (!state.failurePath || state.failurePath === path)) {
       state.failure = "";
       return { status: 0, body: null, abort: true };
     }
     const finish = (value: Result) => {
       if (key && value.status < 300)
         receipts.set(receiptKey, { fingerprint, result: structuredClone(value) });
-      if (state.failure === "after" && value.status < 300) {
+      if (
+        state.failure === "after" &&
+        value.status < 300 &&
+        (!state.failurePath || state.failurePath === path)
+      ) {
         state.failure = "";
         return { status: 0, body: null, abort: true };
       }
@@ -686,7 +722,7 @@ export async function mockCashflow(page: Page) {
       }
       const row = state.incomes.find((r) => r.id === id);
       if (!row) return error("NOT_FOUND", 404);
-      if (state.conflict) {
+      if (state.conflict && (!state.conflictPath || state.conflictPath === path)) {
         state.conflict = false;
         row.note = "배우자 합성 메모";
         row.version++;
@@ -738,7 +774,7 @@ export async function mockCashflow(page: Page) {
       }
       const row = state.cards.find((r) => r.id === id);
       if (!row) return error("NOT_FOUND", 404);
-      if (state.conflict) {
+      if (state.conflict && (!state.conflictPath || state.conflictPath === path)) {
         state.conflict = false;
         row.note = "배우자 합성 카드 메모";
         row.version++;
@@ -771,7 +807,7 @@ export async function mockCashflow(page: Page) {
       }
       const row = state.rules.find((r) => r.id === id);
       if (!row) return error("NOT_FOUND", 404);
-      if (state.conflict) {
+      if (state.conflict && (!state.conflictPath || state.conflictPath === path)) {
         state.conflict = false;
         row.version++;
         row.versions.at(-1)!.note = "배우자 합성 규칙 메모";
@@ -821,7 +857,7 @@ export async function mockCashflow(page: Page) {
         );
       const row = state.obligations.find((r) => r.id === id);
       if (!row) return error("NOT_FOUND", 404);
-      if (state.conflict) {
+      if (state.conflict && (!state.conflictPath || state.conflictPath === path)) {
         state.conflict = false;
         row.version++;
         row.note = "배우자 합성 회차 메모";

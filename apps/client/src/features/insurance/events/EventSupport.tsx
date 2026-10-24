@@ -1,7 +1,9 @@
+import { LastModified } from "../../../shared/RecordActor";
+import { SearchableSelect } from "../../../shared/SearchableSelect";
 import { useCallback, useId } from "react";
 import { Link } from "react-router";
 import type { Schema } from "../model";
-import { benefits, policyStatuses } from "../model";
+import { benefits, policyStatuses, treatments, finances } from "../model";
 import { InsuranceError } from "../InsuranceSupport";
 import { useInsuranceApi } from "../api";
 import { useInsuranceEventsApi } from "./api";
@@ -11,6 +13,7 @@ import { AccountSelect } from "../../finance/AccountChoices";
 import { PaymentMethod } from "../../fixed/PaymentMethod";
 import { allPages, useResource } from "../../finance/queries";
 import type { ActualDraft } from "./model";
+import { useHouseholdPeople } from "../../household/people";
 import { AmountField } from "../../../shared/AmountField";
 export function ActualFields({
   draft,
@@ -110,6 +113,7 @@ export function CashSummary({ cash }: { cash: Schema["CashResponse"] }) {
         <dt>원본 메모</dt>
         <dd>{cash.note || "미입력"}</dd>
       </div>
+      <LastModified record={cash} />
     </dl>
   );
 }
@@ -128,6 +132,7 @@ export function PolicySelect({
 }) {
   const api = useInsuranceApi();
   const noteId = useId();
+  const people = useHouseholdPeople();
   const rows = useResource(
     useCallback(
       () => allPages((cursor) => api.policies({ limit: 200, ...(cursor ? { cursor } : {}) })),
@@ -140,24 +145,24 @@ export function PolicySelect({
   const inactive = selected && selected.status !== "active" ? policyStatuses[selected.status] : "";
   return (
     <div className="form-field">
-      <label>
-        {label}
-        <select
-          required={required}
-          disabled={disabled || rows.loading}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          aria-describedby={inactive ? noteId : undefined}
-        >
-          <option value="">{required ? "계약 선택" : "계약 미지정"}</option>
-          {rows.data?.map((row) => (
-            <option key={row.id} value={row.id}>
-              {row.insurer} · {row.product_name}
-              {row.status === "active" ? "" : ` · ${policyStatuses[row.status]}`}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SearchableSelect
+        label={label}
+        value={value}
+        onChange={onChange}
+        required={required}
+        placeholder={required ? "계약 선택" : "계약 미지정"}
+        disabled={disabled || rows.loading || !!rows.error}
+        describedBy={inactive ? noteId : undefined}
+        options={[
+          ...(rows.data ?? []).map((row) => ({
+            value: row.id,
+            label: `${row.insurer} · ${row.product_name} · ${people.people.find((p) => p.id === row.insured_member_id)?.display_name ?? "가족 확인 필요"} · ${row.contract_start ? `계약 시작 ${dateLabel(row.contract_start)}` : "계약 시작 미입력"} · ${policyStatuses[row.status]}`,
+          })),
+          ...(value && !rows.data?.some((row) => row.id === value)
+            ? [{ value, label: "현재 연결 계약 · 다시 확인 필요", disabled: true }]
+            : []),
+        ]}
+      />
       {inactive && (
         <p className="muted" id={noteId}>
           선택한 계약은 {inactive} 상태예요. 종료 전 진료에 대한 청구·보험금은 나중에도 기록할 수
@@ -185,6 +190,7 @@ export function CaseSelect({
   label?: string;
 }) {
   const api = useInsuranceApi();
+  const people = useHouseholdPeople();
   const rows = useResource(
     useCallback(
       () => allPages((cursor) => api.cases({ limit: 200, ...(cursor ? { cursor } : {}) })),
@@ -193,22 +199,23 @@ export function CaseSelect({
   );
   return (
     <div className="form-field">
-      <label>
-        {label}
-        <select
-          required
-          disabled={disabled || rows.loading}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          <option value="">사건 선택</option>
-          {rows.data?.map((row) => (
-            <option key={row.id} value={row.id}>
-              {row.title}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SearchableSelect
+        label={label}
+        value={value}
+        onChange={onChange}
+        required
+        placeholder="사건 선택"
+        disabled={disabled || rows.loading || !!rows.error}
+        options={[
+          ...(rows.data ?? []).map((row) => ({
+            value: row.id,
+            label: `${row.title} · ${people.people.find((p) => p.id === row.patient_member_id)?.display_name ?? "가족 확인 필요"} · 진료 시작 ${dateLabel(row.start_on)} · ${treatments[row.treatment_state]} · ${finances[row.financial_state]}`,
+          })),
+          ...(value && !rows.data?.some((row) => row.id === value)
+            ? [{ value, label: "현재 연결 사건 · 다시 확인 필요", disabled: true }]
+            : []),
+        ]}
+      />
       <InsuranceError error={rows.error} />
       {rows.error && (
         <button type="button" onClick={() => void rows.reload()}>
@@ -342,7 +349,8 @@ export function ExpenseSummary({ row }: { row: Schema["ExpenseResponse"] }) {
         <ul>
           {row.lines.map((line) => (
             <li key={line.id}>
-              {line.label} · {line.detail_type} · {formatKrw(line.amount_krw)}
+              {line.label} · {line.detail_type === "other" ? "기타" : line.detail_type} ·{" "}
+              {formatKrw(line.amount_krw)}
             </li>
           ))}
         </ul>

@@ -76,6 +76,7 @@ async function createRule(
     })
     .selectOption(options.methodId);
   if (options.until) {
+    await openDisclosure(page, "종료일·외화 참고·메모");
     await page.getByLabel("처음 등록하는 종료 적용일 (선택)", { exact: true }).fill(options.until);
     await page.getByLabel("종료 사유", { exact: true }).fill("합성 예정 종료");
   }
@@ -122,7 +123,7 @@ test("real income card recurring and closure workflow preserves cash facts and i
   let missingIdempotency = false;
   page.on("response", (response) => {
     if (
-      /\/api\/v1\/(income|cards|recurring-rules|obligations|settlements)(\/|\?|$)/.test(
+      /\/api\/v1\/(income|cards|recurring-rules|obligations|settlements|payment-switch)(\/|\?|$)/.test(
         response.url(),
       ) &&
       response.status() >= 200 &&
@@ -134,7 +135,7 @@ test("real income card recurring and closure workflow preserves cash facts and i
   page.on("request", (request) => {
     if (
       ["POST", "PATCH"].includes(request.method()) &&
-      /\/api\/v1\/(income|recurring-rules|obligations|settlements)(\/|$)/.test(
+      /\/api\/v1\/(income|recurring-rules|obligations|settlements|payment-switch\/rules)(\/|$)/.test(
         new URL(request.url()).pathname,
       ) &&
       !request.headers()["idempotency-key"]
@@ -156,6 +157,7 @@ test("real income card recurring and closure workflow preserves cash facts and i
   await page.getByLabel("금융기관", { exact: true }).fill("합성 생활비 금융기관");
   await page.getByLabel("계좌 유형", { exact: true }).selectOption("checking");
   await basicAsset(page, "합성 생활비 계좌");
+  await openDisclosure(page, "계좌 용도·개설일");
   await page.getByLabel("개설일 (선택)", { exact: true }).fill("2025-01-01");
   await page.getByRole("button", { name: "계좌 등록", exact: true }).click();
   await expect(page.getByRole("heading", { name: "합성 생활비 계좌", exact: true })).toBeVisible();
@@ -299,9 +301,20 @@ test("real income card recurring and closure workflow preserves cash facts and i
       exact: true,
     }),
   ).toBeVisible();
+  await page.goto("/");
+  const homeOverdue = page.getByRole("region", { name: "지난 예정일 납부 확인", exact: true });
+  await expect(homeOverdue.locator(`a[href="/fixed-payments/${obligationId}"]`)).toBeVisible();
+  await expect(homeOverdue).toContainText("3건");
+  await expect(
+    page.getByRole("region", { name: "청구 연결 검토 비용", exact: true }),
+  ).toContainText("청구에 연결하지 않은 활성 의료비가 없어요");
   await settle(page, obligationId, "10000");
   await settle(page, obligationId, "25000");
   await expect(page.getByText("+2,000원", { exact: true })).toBeVisible();
+  await page.goto("/");
+  await expect(homeOverdue).toContainText("2건");
+  await expect(homeOverdue.locator(`a[href="/fixed-payments/${obligationId}"]`)).toHaveCount(0);
+  console.log("SAFE_PHASE=HOME_ATTENTION_ORIGINAL_PAYMENT");
   await page.goto(`/fixed-payments/rules/${ruleId}/edit`);
   await page.getByLabel("원화 예정금액 (원)", { exact: true }).fill("34000");
   await page.getByLabel("적용 시작일", { exact: true }).fill(dayAfter(today, 1));
@@ -343,6 +356,19 @@ test("real income card recurring and closure workflow preserves cash facts and i
   const pensionObligation = await generate(page, pensionRule, "합성 HTTPS 자산 이동");
   await settle(page, pensionObligation, "5000");
   await expect(page.getByText("0원 / 0원 / 5,000원", { exact: true })).toBeVisible();
+  await expect(page.locator(".status-chip")).toHaveText("납부 확인 · 예정액 미정");
+  const variablePaid = await page.evaluate(
+    async (id) => fetch(`/api/v1/obligations/${id}`).then((r) => r.json()),
+    pensionObligation,
+  );
+  expect(variablePaid.status).toBe("paid");
+  expect(variablePaid.expected_amount_krw).toBeNull();
+  expect(variablePaid.difference_krw).toBeNull();
+  await page.getByRole("button", { name: "추가 납부 기록", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "추가 납부 입력 계속", exact: true }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "납부 작업 닫기", exact: true }).click();
   for (const action of ["수동 납부 완료", "수동 완료 재개"]) {
     await openDisclosure(page, "예정일 변경·회차 관리");
     await page.getByRole("button", { name: action, exact: true }).click();
@@ -354,6 +380,12 @@ test("real income card recurring and closure workflow preserves cash facts and i
   await page.getByLabel("납부 무효 사유", { exact: true }).fill("합성 납부 오등록");
   await page.getByRole("button", { name: "사유와 함께 납부 무효 처리", exact: true }).click();
   await expect(page.getByText("0원 / 0원 / 0원", { exact: true })).toBeVisible();
+  expect(
+    await page.evaluate(
+      async (id) => (await fetch(`/api/v1/obligations/${id}`).then((r) => r.json())).status,
+      pensionObligation,
+    ),
+  ).toBe("unpaid");
   const invariant = await page.evaluate(
     async ({ snapshot, rule, cutoff: expectedCutoff }) => {
       const read = (path: string) => fetch(path).then((r) => r.json());
@@ -386,10 +418,129 @@ test("real income card recurring and closure workflow preserves cash facts and i
   );
   expect(invariant).toBe(true);
   console.log("SAFE_PHASE=CASHFLOW_ACTUALS");
+  await page.goto("/income/new");
+  await expect(page.getByRole("combobox", { name: "수입 구성원", exact: true })).not.toHaveValue(
+    "",
+  );
+  await page.getByLabel("수입 귀속월", { exact: true }).fill("2025-03");
+  await page.getByRole("button", { name: "지난달 수입에서 초안 불러오기", exact: true }).click();
+  await page.getByLabel("지난달 수입 기록", { exact: true }).selectOption(source.id);
+  await page.getByRole("button", { name: "선택한 기록으로 새 초안 만들기", exact: true }).click();
+  await expect(page.getByLabel("실제 입금일", { exact: true })).toHaveValue("");
+  const beforeCopy = await page.evaluate(
+    async () => (await fetch("/api/v1/income?month=2025-03").then((r) => r.json())).items.length,
+  );
+  expect(beforeCopy).toBe(0);
+  await page.getByLabel("실제 입금일", { exact: true }).fill("2025-03-20");
+  await page.getByRole("button", { name: "수입 기록 저장", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "수입 상세", exact: true })).toBeVisible();
+  const copiedIncome = await page.evaluate(async () => {
+    const current = await fetch("/api/v1/income/summary?month=2025-03").then((r) => r.json());
+    const prior = await fetch("/api/v1/income/summary?month=2025-02").then((r) => r.json());
+    return {
+      current: current.totals.earned_net_krw,
+      prior: prior.totals.earned_net_krw,
+      count: current.totals.record_count,
+    };
+  });
+  expect(copiedIncome).toEqual({ current: "1000000", prior: "3000000", count: 1 });
+  console.log("SAFE_PHASE=CASHFLOW_INCOME_COPY");
 
+  // Rule save prepares the current horizon; a chosen month is still prepared by an
+  // explicit command. Both batch rows use the existing per-occurrence server checks.
+  for (const options of [
+    {
+      title: "합성 HTTPS 함께 기록 소비",
+      amount: "120",
+      method: "card" as const,
+      methodId: cardId,
+    },
+    {
+      title: "합성 HTTPS 함께 기록 연금",
+      amount: "230",
+      economic: "asset_transfer" as const,
+      method: "account" as const,
+      methodId: accountId,
+    },
+  ]) {
+    const created = await createRule(page, options);
+    const prepared = await page.evaluate(
+      async ({ rule, month }) => {
+        const result = await fetch(`/api/v1/obligations?month=${month}`).then((r) => r.json());
+        return result.items.filter((row: { rule_id: string }) => row.rule_id === rule).length;
+      },
+      { rule: created, month: today.slice(0, 7) },
+    );
+    expect(prepared).toBe(1);
+  }
+  await page.goto("/fixed-payments");
+  await page.getByLabel("확인할 월", { exact: true }).fill("2025-03");
+  await page.getByRole("button", { name: "이달 예정 준비", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "이달 예정 회차" })).toBeVisible();
+  await page.getByRole("button", { name: "여러 회차 납부 입력 열기", exact: true }).click();
+  const batch = page.getByRole("region", { name: "선택 납부 입력", exact: true });
+  await batch.getByRole("checkbox", { name: /합성 HTTPS 함께 기록 소비/ }).check();
+  await batch.getByRole("checkbox", { name: /합성 HTTPS 함께 기록 연금/ }).check();
+  await batch.getByLabel("함께 기록할 실제 납부일", { exact: true }).fill("2025-03-20");
+  await batch
+    .getByRole("checkbox", {
+      name: "선택한 회차를 위 날짜에 예정액과 같은 금액으로 실제 납부했어요.",
+      exact: true,
+    })
+    .check();
+  await batch.getByRole("button", { name: "선택한 실제 납부 저장", exact: true }).click();
+  await expect(batch).toContainText("2 / 2건 저장 확인");
+  await batch.getByRole("button", { name: "결과 확인 후 닫기", exact: true }).click();
+  const batchFacts = await page.evaluate(async () => {
+    const summary = await fetch("/api/v1/obligations/summary?month=2025-03").then((r) => r.json());
+    const snapshot = await fetch("/api/v1/asset-months/2025-02").then((r) => r.json());
+    return {
+      actual: summary.actual_amount_krw,
+      consumption: summary.consumption_krw,
+      transfer: summary.asset_transfer_krw,
+      snapshotVersion: snapshot.version,
+    };
+  });
+  expect(batchFacts).toEqual({
+    actual: "350",
+    consumption: "120",
+    transfer: "230",
+    snapshotVersion: before.version,
+  });
+  console.log("SAFE_PHASE=CASHFLOW_BATCH");
+
+  const switchTitle = "합성 HTTPS 결제수단 변경";
+  const switchRule = await createRule(page, {
+    title: switchTitle,
+    amount: "4321",
+    method: "card",
+    methodId: cardId,
+  });
   await page.goto(`/cards/${cardId}`);
   await page.getByRole("button", { name: "카드 사용 종료", exact: true }).click();
   const cardReview = page.getByRole("region", { name: "사용 종료 영향 확인", exact: true });
+  await cardReview.getByRole("button", { name: "연결 규칙 결제수단 바꾸기" }).click();
+  const switchPanel = cardReview.getByRole("region", { name: "결제수단 일괄 변경", exact: true });
+  await switchPanel
+    .getByRole("combobox", { name: "납부수단 구분", exact: true })
+    .selectOption("account");
+  await switchPanel
+    .getByRole("combobox", { name: "납부 계좌", exact: true })
+    .selectOption(accountId);
+  await switchPanel.getByRole("button", { name: "변경 미리보기", exact: true }).click();
+  await switchPanel.getByRole("checkbox", { name: switchTitle, exact: true }).check();
+  await switchPanel.getByRole("button", { name: "선택한 규칙 변경", exact: true }).click();
+  await expect(switchPanel.getByText("변경 완료", { exact: true })).toHaveCount(1);
+  const switched = await page.evaluate(
+    async (id) => fetch(`/api/v1/recurring-rules/${id}`).then((r) => r.json()),
+    switchRule,
+  );
+  expect(switched.versions).toHaveLength(2);
+  expect(switched.versions[0].card_id).toBe(cardId);
+  expect(switched.versions[1].account_id).toBe(accountId);
+  expect(switched.versions[1].expected_amount_krw).toBe("4321");
+  expect(switched.versions[1].effective_from).toBe(currentDate());
+  await cardReview.getByRole("button", { name: "연결 규칙 결제수단 바꾸기" }).click();
   await cardReview.getByRole("checkbox").check();
   await page.getByRole("button", { name: "카드 사용 종료 저장", exact: true }).click();
   await expect(page.getByRole("button", { name: "카드 사용 종료", exact: true })).toHaveCount(0);

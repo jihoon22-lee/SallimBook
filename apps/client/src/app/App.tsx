@@ -1,4 +1,12 @@
-import { useEffect, useRef } from "react";
+import { PurchasePlanPage } from "../features/homecare/orders/PurchasePlanPage";
+import {
+  OrderListPage,
+  OrderNewPage,
+  OrderDetailPage,
+} from "../features/homecare/orders/OrderPages";
+import { ActivityPage } from "../features/audit/ActivityPage";
+import { RecordActorsProvider } from "../shared/RecordActor";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { isNativeAuth, nativeAuth } from "../platform/nativeAuth";
 import {
   Link,
@@ -63,6 +71,7 @@ import {
   PolicyDetailPage,
 } from "../features/insurance/policies/PolicyPages";
 import { CaseListPage, CaseNewPage, CaseDetailPage } from "../features/insurance/cases/CasePages";
+import { ClaimWorkbench } from "../features/insurance/claims/ClaimWorkbench";
 import { ClaimNewPage, ClaimDetailPage } from "../features/insurance/claims/ClaimPages";
 import {
   EventDetailPage,
@@ -72,6 +81,7 @@ import {
   ReturnNewPage,
 } from "../features/insurance/events/EventPages";
 import { AuditPage } from "../features/audit/AuditPage";
+import { PeoplePage } from "../features/household/PeoplePage";
 import { SettingsPage } from "../features/household/SettingsPage";
 import { ExportsPage } from "../features/exports/ExportsPage";
 import { VaultPage } from "../features/vault/VaultPage";
@@ -140,6 +150,38 @@ const screens = [
     parent: { to: "/appliances", label: "가전 목록" },
     live: true,
     element: <ApplianceDetailPage edit />,
+  },
+  {
+    path: "/purchase-plan",
+    title: "공용 소모품 구매 계획",
+    group: "more" as NavigationGroup,
+    parent: { to: "/consumables", label: "공용 재고" },
+    live: true,
+    element: <PurchasePlanPage />,
+  },
+  {
+    path: "/consumable-orders",
+    title: "구매 예정·주문 목록",
+    group: "more" as NavigationGroup,
+    parent: { to: "/purchase-plan", label: "구매 계획" },
+    live: true,
+    element: <OrderListPage />,
+  },
+  {
+    path: "/consumable-orders/new",
+    title: "구매 예정 추가",
+    group: "more" as NavigationGroup,
+    parent: { to: "/purchase-plan", label: "구매 계획" },
+    live: true,
+    element: <OrderNewPage />,
+  },
+  {
+    path: "/consumable-orders/:id",
+    title: "소모품 주문 상세",
+    group: "more" as NavigationGroup,
+    parent: { to: "/consumable-orders", label: "구매·주문 목록" },
+    live: true,
+    element: <OrderDetailPage />,
   },
   {
     path: "/consumables",
@@ -257,6 +299,22 @@ const screens = [
     parent: { to: "/more", label: "더보기" },
     live: true,
     element: <SettingsPage />,
+  },
+  {
+    path: "/settings/people",
+    title: "가족 관리",
+    group: "more" as NavigationGroup,
+    parent: { to: "/settings", label: "설정" },
+    live: true,
+    element: <PeoplePage />,
+  },
+  {
+    path: "/activity",
+    title: "최근 작업 이력",
+    group: "more" as NavigationGroup,
+    parent: { to: "/settings", label: "설정" },
+    live: true,
+    element: <ActivityPage />,
   },
   {
     path: "/settings/audit",
@@ -647,6 +705,14 @@ const screens = [
     element: <EventDetailPage kind="return" edit />,
   },
   {
+    path: "/insurance/claims",
+    title: "보험 청구 작업 목록",
+    group: "insurance" as NavigationGroup,
+    parent: { to: "/insurance", label: "보험" },
+    live: true,
+    element: <ClaimWorkbench />,
+  },
+  {
     path: "/insurance/claims/new",
     title: "보험 청구 기록",
     group: "insurance" as NavigationGroup,
@@ -709,6 +775,7 @@ const navigation: {
     children: [
       { to: "/insurance/policies", label: "계약" },
       { to: "/insurance/cases", label: "사건·청구·지급" },
+      { to: "/insurance/claims", label: "청구 작업" },
     ],
   },
   {
@@ -719,6 +786,7 @@ const navigation: {
     children: [
       { to: "/appliances", label: "가전" },
       { to: "/consumables", label: "소모품" },
+      { to: "/purchase-plan", label: "소모품 구매 계획·주문" },
       { to: "/vault", label: "보관함" },
       { to: "/settings", label: "설정" },
     ],
@@ -801,11 +869,14 @@ function ShellFrame() {
   const parent = current?.parent.to ?? "/";
   const title = current?.title ?? "페이지를 찾을 수 없어요";
   const authPage = location.pathname === "/login" || location.pathname.startsWith("/onboarding");
-  const domain = /^\/(appliances|consumables|appliance-consumables)/.test(location.pathname)
-    ? "homecare"
-    : location.pathname.startsWith("/insurance") || location.pathname.includes("audit")
-      ? "records"
-      : "finance";
+  const domain =
+    /^\/(appliances|consumables|appliance-consumables|consumable-orders|purchase-plan)/.test(
+      location.pathname,
+    )
+      ? "homecare"
+      : location.pathname.startsWith("/insurance") || location.pathname.includes("audit")
+        ? "records"
+        : "finance";
 
   function goBack() {
     if (canGoBackWithinApp(window.history.state)) navigate(-1);
@@ -828,25 +899,38 @@ function ShellFrame() {
   }, [location.pathname, navigationType, title, screen]);
   useHistoryScroll(location, navigationType);
 
+  const backState = useRef({ navigate, pathname: location.pathname, parent, leave });
+  useLayoutEffect(() => {
+    backState.current = { navigate, pathname: location.pathname, parent, leave };
+  }, [navigate, location.pathname, parent, leave]);
+  // Keep one native subscription while routing and dialog state change.
   useEffect(
     () =>
       registerAndroidBackHandler(() => {
+        const { navigate, pathname, parent, leave } = backState.current;
         // A second back press while the leave prompt is open keeps the person editing.
         if (leave.open) {
           leave.stay();
+          return true;
+        }
+        const filter = document.querySelector<HTMLDialogElement>(
+          "dialog[data-filter-dialog][open]",
+        );
+        if (filter) {
+          filter.close();
           return true;
         }
         if (canGoBackWithinApp(window.history.state)) {
           navigate(-1);
           return true;
         }
-        if (location.pathname !== "/") {
+        if (pathname !== "/") {
           navigate(parent, { replace: true });
           return true;
         }
         return false;
       }),
-    [navigate, location.pathname, parent, leave],
+    [],
   );
 
   return (
@@ -943,7 +1027,9 @@ export function App() {
   return (
     <AuthProvider>
       <MonthProvider>
-        <AppShell />
+        <RecordActorsProvider>
+          <AppShell />
+        </RecordActorsProvider>
       </MonthProvider>
     </AuthProvider>
   );

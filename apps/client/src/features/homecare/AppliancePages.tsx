@@ -1,3 +1,5 @@
+import { LastModified } from "../../shared/RecordActor";
+import { NameSearch } from "../../shared/NameSearch";
 import { DocumentPanel } from "../documents/DocumentPanel";
 import { useCallback, useState } from "react";
 import type { FormEvent } from "react";
@@ -77,6 +79,7 @@ export function ApplianceSummary({ row }: { row: Appliance }) {
           <dt>관리·수리 메모</dt>
           <dd>{row.note || "미입력"}</dd>
         </div>
+        <LastModified record={row} />
       </dl>
       <p className="muted">
         보증 표시는 {dateLabel(row.as_of)} 기준 기록한 기한과 비교한 결과예요. 실제 보증 조건은 구매
@@ -135,7 +138,10 @@ export function ApplianceEditor({ initial }: { initial?: Appliance }) {
     );
     if (row && command.mounted.current) {
       guard.release();
-      navigate(`/appliances/${row.id}`, { replace: true });
+      navigate(`/appliances/${row.id}${base ? "" : "#device-consumables"}`, {
+        replace: true,
+        state: !base ? { applianceCreated: true } : null,
+      });
     }
   }
   async function compare() {
@@ -283,10 +289,12 @@ function ApplianceList() {
   const [params, setParams] = useSearchParams();
   const status =
     params.get("status") === "all" ? "all" : params.get("status") === "ended" ? "ended" : "active";
+  const q = params.get("q") ?? "";
   const list = usePagedList(
     useCallback(
-      (cursor?: string) => api.listAppliances({ query: { status, cursor, limit: 50 } }),
-      [api, status],
+      (cursor?: string) =>
+        api.listAppliances({ query: { status, cursor, limit: 50, ...(q ? { q } : {}) } }),
+      [api, status, q],
     ),
     undefined,
     "appliances",
@@ -299,11 +307,21 @@ function ApplianceList() {
   );
   return (
     <>
+      <NameSearch label="가전 이름·모델·장소 검색" />
       <ResourceFeedback resource={today} />
       <div className="form-field">
         <label>
           가전 사용 상태
-          <select value={status} onChange={(e) => setParams({ status: e.target.value })}>
+          <select
+            value={status}
+            onChange={(e) =>
+              setParams((previous) => {
+                const next = new URLSearchParams(previous);
+                next.set("status", e.target.value);
+                return next;
+              })
+            }
+          >
             {Object.entries(statuses).map(([value, label]) => (
               <option value={value} key={value}>
                 {label}

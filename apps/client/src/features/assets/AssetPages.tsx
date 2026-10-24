@@ -1,3 +1,8 @@
+import { LastModified } from "../../shared/RecordActor";
+import { NameSearch } from "../../shared/NameSearch";
+import { TaskPanel } from "../../shared/TaskLayout";
+import { AssetAccountLink } from "../finance/RelatedRecords";
+import { DateInput } from "../../shared/DateInput";
 import { Icon } from "../../shared/Icon";
 import { DocumentPanel } from "../documents/DocumentPanel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -73,6 +78,7 @@ export function AssetSummary({ asset, members }: { asset: Asset; members: Househ
         <dt>보유 종료일</dt>
         <dd>{dateLabel(asset.ended_on ?? null)}</dd>
       </div>
+      <LastModified record={asset} />
     </dl>
   );
 }
@@ -96,9 +102,11 @@ function AssetList() {
   const status = ["active", "archived", "all"].includes(params.get("status") ?? "")
     ? params.get("status")!
     : "active";
+  const q = params.get("q") ?? "";
   const query = useMemo<AssetQuery>(
     () => ({
       limit: 50,
+      ...(q ? { q } : {}),
       status: status as AssetQuery["status"],
       ...(kind ? { kind: kind as AssetQuery["kind"] } : {}),
       ...(category ? { category: category as AssetQuery["category"] } : {}),
@@ -109,7 +117,7 @@ function AssetList() {
           : {}),
       ...(inclusion ? { inclusion_status: inclusion as AssetQuery["inclusion_status"] } : {}),
     }),
-    [kind, category, owner, inclusion, status],
+    [kind, category, owner, inclusion, status, q],
   );
   const { items, cursor, loading, error, reload, more } = usePagedList(
     useCallback(
@@ -136,6 +144,7 @@ function AssetList() {
   ].filter(Boolean).length;
   return (
     <>
+      <NameSearch label="자산·부채 이름 검색" />
       <div className="form-actions">
         <Link className="button-link" to="/assets/new">
           자산·부채 등록
@@ -315,9 +324,13 @@ function useAsset(id: string) {
   const [error, setError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
+  const loadedId = useRef(id);
   useEffect(() => {
     let active = true;
-    setAsset(null);
+    if (loadedId.current !== id) {
+      setAsset(null);
+      loadedId.current = id;
+    }
     setError(null);
     setLoading(true);
     if (!isUuid(id)) {
@@ -395,7 +408,7 @@ function AssetDetail({ id }: { id: string }) {
       if (mounted.current) setBusy(false);
     }
   }
-  if (state.loading) return <p role="status">자산 정보를 불러오고 있어요.</p>;
+  if (state.loading && !state.asset) return <p role="status">자산 정보를 불러오고 있어요.</p>;
   if (!state.asset)
     return (
       <>
@@ -412,6 +425,13 @@ function AssetDetail({ id }: { id: string }) {
   return (
     <>
       {saved && <p role="status">자산 정보를 저장했어요.</p>}
+      {state.loading && <p role="status">기존 내용을 유지하며 자산 정보를 다시 확인하고 있어요.</p>}
+      <FinanceError error={state.error} />
+      {state.error && (
+        <button type="button" disabled={state.loading} onClick={state.reload}>
+          자산 다시 확인
+        </button>
+      )}
       <section className="card">
         <h2>{asset.name}</h2>
         <AssetSummary asset={asset} members={members.members} />
@@ -445,6 +465,7 @@ function AssetDetail({ id }: { id: string }) {
           <button
             type="button"
             className="danger-button"
+            disabled={state.loading || Boolean(state.error)}
             onClick={() => {
               setError(null);
               setClosing(false);
@@ -468,7 +489,10 @@ function AssetDetail({ id }: { id: string }) {
           remove={() => api.delete(asset.id, asset.version)}
           done={() => navigate("/assets", { replace: true, state: { deleted: "asset" } })}
           cancel={() => setDeleting(false)}
-          reload={state.reload}
+          reload={() => {
+            setDeleting(false);
+            state.reload();
+          }}
         >
           <p>
             월 기록·계좌·납부 규칙·문서에 연결되지 않은 오등록 자산만 실제로 삭제할 수 있어요. 사용
@@ -482,17 +506,17 @@ function AssetDetail({ id }: { id: string }) {
         </MisregistrationDelete>
       )}
       <DocumentPanel kind="asset" id={id} />
+      {asset.category === "financial" && <AssetAccountLink assetId={id} />}
       <AssetMonthlyData assetId={id} />
       {closing && (
-        <section className="card" aria-labelledby="asset-archive-title">
+        <TaskPanel label="자산 사용 종료">
           <h2 id="asset-archive-title">자산 사용 종료</h2>
           <p>자산 항목과 과거 연결 기록은 남겨두고 사용 종료 상태로 바꿔요.</p>
           <form className="finance-form" onSubmit={(event) => void archive(event)}>
             <div className="form-field">
               <label htmlFor="asset-ended-on">종료일</label>
-              <input
+              <DateInput
                 id="asset-ended-on"
-                type="date"
                 value={endedOn}
                 onChange={(event) => setEndedOn(event.target.value)}
                 min={asset.started_on}
@@ -532,7 +556,7 @@ function AssetDetail({ id }: { id: string }) {
               </button>
             </div>
           </form>
-        </section>
+        </TaskPanel>
       )}
     </>
   );
@@ -540,7 +564,7 @@ function AssetDetail({ id }: { id: string }) {
 
 function AssetEdit({ id }: { id: string }) {
   const state = useAsset(id);
-  if (state.loading) return <p role="status">수정할 자산을 불러오고 있어요.</p>;
+  if (state.loading && !state.asset) return <p role="status">수정할 자산을 불러오고 있어요.</p>;
   return state.asset ? (
     <AssetEditor key={state.asset.id} initial={state.asset} />
   ) : (
@@ -555,7 +579,7 @@ function AssetEdit({ id }: { id: string }) {
 
 export function AssetListPage() {
   const { state } = useAuth();
-  const { month } = useMonth();
+  const { month, currentMonth } = useMonth();
   const deleted = useRouteNotice(stateFlag("deleted", "asset"));
   return (
     <>
@@ -566,9 +590,12 @@ export function AssetListPage() {
       </div>
       {deleted && <p role="status">자산이 삭제된 것을 확인했어요.</p>}
       <MonthPicker />
-      <p className="month-action">
+      <div className="form-actions month-action">
+        <Link className="button-link" to={`/assets/months/${currentMonth}`}>
+          이번 달 기록하기
+        </Link>
         <Link to={`/assets/months/${month}`}>{formatMonth(month)} 월 기록 확인</Link>
-      </p>
+      </div>
       {state.status === "authenticated" ? <AssetList /> : <SessionStatus />}
     </>
   );

@@ -1,6 +1,7 @@
+import { HomecareOutcome, useHomecareOrigin } from "./HomecareOutcome";
 import { Icon } from "../../shared/Icon";
-import { useCallback, useState } from "react";
-import { Link } from "react-router";
+import { useCallback } from "react";
+import { Link, useSearchParams } from "react-router";
 import { ApiError } from "../../platform/api";
 import { SessionStatus } from "../auth/AuthFeedback";
 import { useAuth } from "../auth/AuthProvider";
@@ -40,8 +41,20 @@ export async function completeToday(
   return { ...first, items, next_cursor: null };
 }
 function TodayList({ compact }: { compact: boolean }) {
+  const origin = useHomecareOrigin();
   const api = useHomecareApi();
-  const [filter, setFilter] = useState<TodayFilter>("attention");
+  const [params, setParams] = useSearchParams();
+  const selected = params.get("care") ?? "attention";
+  const filter: TodayFilter = ["attention", "due", "soon", "purchase", "unknown", "all"].includes(
+    selected,
+  )
+    ? (selected as TodayFilter)
+    : "attention";
+  const setFilter = (value: TodayFilter) => {
+    const next = new URLSearchParams(params);
+    next.set("care", value);
+    setParams(next, { replace: true });
+  };
   const resource = useResource(
     useCallback(
       () => completeToday((cursor) => api.getHomecareStatus({ query: { cursor, limit: 200 } })),
@@ -77,7 +90,7 @@ function TodayList({ compact }: { compact: boolean }) {
             <p className="eyebrow">오늘 기준 · {dateLabel(resource.data.as_of)}</p>
             {compact && (
               <p className="care-count" role="status">
-                확인할 소모품 <strong>{attentionCount}개</strong>
+                기기별 확인 <strong>{attentionCount}건</strong>
               </p>
             )}
           </div>
@@ -135,8 +148,12 @@ function TodayList({ compact }: { compact: boolean }) {
                     재고 {row.stock_quantity.toLocaleString("ko-KR")} {row.unit}
                   </p>
                   <div className="form-actions care-item-actions">
-                    <Link to={`/appliance-consumables/${row.id}/replace`}>교체 기록</Link>
-                    <Link to={`/consumables/${row.consumable_id}/stock/new`}>입고 기록</Link>
+                    <Link to={`/appliance-consumables/${row.id}/replace`} state={origin}>
+                      교체 기록
+                    </Link>
+                    <Link to={`/consumables/${row.consumable_id}/stock/new`} state={origin}>
+                      입고 기록
+                    </Link>
                   </div>
                 </li>
               ))}
@@ -144,7 +161,9 @@ function TodayList({ compact }: { compact: boolean }) {
           )}
           {compact && shown.length > 4 && (
             <p>
-              <Link to="/consumables">나머지 {shown.length - 4}개 확인할 소모품 보기</Link>
+              <Link to={`/consumables?care=${filter}#today-care`}>
+                나머지 {shown.length - 4}건의 기기별 확인 보기
+              </Link>
             </p>
           )}
           {compact && filterControl}
@@ -180,6 +199,7 @@ export function TodayConsumables({ compact = false }: { compact?: boolean }) {
       )}
       {state.status === "authenticated" ? (
         <>
+          {compact && <HomecareOutcome />}
           <TodayList compact={compact} />
           {compact && (
             <>
@@ -202,6 +222,9 @@ export function TodayConsumables({ compact = false }: { compact?: boolean }) {
       ) : (
         <SessionStatus />
       )}
+      <p>
+        <Link to="/purchase-plan">공용 재고로 함께 구매 계획 세우기</Link>
+      </p>
       <Link className="button-link" to={compact ? "/consumables" : "/appliances"}>
         {compact ? "소모품 전체 관리" : "가전에 소모품 연결하기"}
       </Link>

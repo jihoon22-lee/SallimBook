@@ -5,6 +5,8 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 
 internal enum class FinanceOperation {
+    GET_PURCHASE_PLAN, LIST_CONSUMABLE_ORDERS, CREATE_CONSUMABLE_ORDER, GET_CONSUMABLE_ORDER, UPDATE_CONSUMABLE_ORDER, SUBMIT_CONSUMABLE_ORDER, RECEIVE_CONSUMABLE_ORDER, CANCEL_CONSUMABLE_ORDER,
+    LIST_HOUSEHOLD_PEOPLE, CREATE_HOUSEHOLD_PERSON, UPDATE_HOUSEHOLD_PERSON,
     DELETE_APPLIANCE, DELETE_CONSUMABLE, DELETE_APPLIANCE_CONSUMABLE,
     CREATE_DOCUMENT_LINK, END_DOCUMENT_LINK, LIST_DOCUMENTS, GET_DOCUMENT, DELETE_DOCUMENT, LIST_DOCUMENT_LINKS,
     LIST_APPLIANCE_CONSUMABLES, CREATE_APPLIANCE_CONSUMABLE, GET_APPLIANCE_CONSUMABLE, UPDATE_APPLIANCE_CONSUMABLE, LIST_CONSUMABLE_REPLACEMENTS, CREATE_CONSUMABLE_REPLACEMENT, GET_CONSUMABLE_REPLACEMENT, CANCEL_CONSUMABLE_REPLACEMENT, LIST_APPLIANCES, CREATE_APPLIANCE, GET_APPLIANCE, UPDATE_APPLIANCE, LIST_CONSUMABLES, CREATE_CONSUMABLE, GET_CONSUMABLE, UPDATE_CONSUMABLE, LIST_STOCK_MOVEMENTS, CREATE_STOCK_MOVEMENT, GET_STOCK_MOVEMENT, CANCEL_STOCK_MOVEMENT, GET_HOMECARE_STATUS,
@@ -14,16 +16,17 @@ internal enum class FinanceOperation {
     GET_ASSET_MONTH, GET_ASSET_MONTH_REVISION, LIST_ASSET_MONTH_REVISIONS, CREATE_ASSET_MONTH_DRAFT,
     UPDATE_ASSET_MONTH_VALUE, SYNCHRONIZE_ASSET_MONTH_SCOPE, CONFIRM_ASSET_MONTH, REOPEN_ASSET_MONTH,
     CARRY_PREVIOUS_ASSET_MONTH,
+    GET_INCOME_INSURANCE_SOURCE, GET_RECURRING_RULE_INSURANCE_LINK,
     LIST_INCOME, INCOME_SUMMARY, INCOME_DUPLICATE_CANDIDATES, GET_INCOME, INCOME_HISTORY,
     CREATE_INCOME, CORRECT_INCOME, VOID_INCOME, RETURN_INCOME, CONVERT_INCOME_PRECISION,
     LIST_CARDS, GET_CARD, CREATE_CARD, UPDATE_CARD, ARCHIVE_CARD, DELETE_CARD,
     GET_ASSET_COMPARISON, GET_ASSET_TRENDS,
     LIST_RECURRING_RULES, CREATE_RECURRING_RULE, GET_RECURRING_RULE, CHANGE_RECURRING_RULE, END_RECURRING_RULE, DELETE_RECURRING_RULE,
-    GENERATE_OBLIGATIONS, LIST_OBLIGATIONS, FIXED_COST_SUMMARY, GET_OBLIGATION, OBLIGATION_HISTORY,
+    GENERATE_OBLIGATIONS, LIST_OBLIGATIONS, LIST_OVERDUE_OBLIGATIONS, FIXED_COST_SUMMARY, GET_OBLIGATION, OBLIGATION_HISTORY,
     RESCHEDULE_OBLIGATION, SKIP_OBLIGATION, UNSKIP_OBLIGATION, COMPLETE_OBLIGATION, REOPEN_OBLIGATION,
     SETTLE_OBLIGATION, LIST_OBLIGATION_SETTLEMENTS, VOID_FIXED_SETTLEMENT,
-    GET_CARD_PAYMENT_LINKS, GET_ACCOUNT_PAYMENT_LINKS,
-    LIST_INSURANCE_CASES, CREATE_INSURANCE_CASE, GET_INSURANCE_CASE, UPDATE_INSURANCE_CASE, INSURANCE_CASE_HISTORY, LIST_MEDICAL_NODES, CREATE_MEDICAL_NODE, DELETE_MEDICAL_NODE, GET_MEDICAL_NODE, UPDATE_MEDICAL_NODE, LIST_INSURANCE_POLICIES, CREATE_INSURANCE_POLICY, GET_INSURANCE_POLICY, UPDATE_INSURANCE_POLICY, LIST_INSURANCE_COVERAGES, CREATE_INSURANCE_COVERAGE, UPDATE_INSURANCE_COVERAGE, LIST_POLICY_PREMIUM_LINKS, CREATE_POLICY_PREMIUM_LINK, UPDATE_POLICY_PREMIUM_LINK,
+    GET_CARD_PAYMENT_LINKS, GET_ACCOUNT_PAYMENT_LINKS, PREVIEW_PAYMENT_SWITCH, APPLY_PAYMENT_SWITCH,
+    LIST_INSURANCE_CASES, CREATE_INSURANCE_CASE, GET_INSURANCE_CASE, UPDATE_INSURANCE_CASE, DELETE_INSURANCE_CASE, INSURANCE_CASE_HISTORY, LIST_MEDICAL_NODES, CREATE_MEDICAL_NODE, DELETE_MEDICAL_NODE, GET_MEDICAL_NODE, UPDATE_MEDICAL_NODE, LIST_INSURANCE_POLICIES, CREATE_INSURANCE_POLICY, GET_INSURANCE_POLICY, UPDATE_INSURANCE_POLICY, DELETE_INSURANCE_POLICY, LIST_INSURANCE_COVERAGES, CREATE_INSURANCE_COVERAGE, UPDATE_INSURANCE_COVERAGE, LIST_POLICY_PREMIUM_LINKS, CREATE_POLICY_PREMIUM_LINK, UPDATE_POLICY_PREMIUM_LINK,
 }
 
 /** Constructed from named metadata commands, never from a JS URL, headers or encoded body. */
@@ -139,10 +142,11 @@ internal object FinancePolicy {
     private fun query(value: Any?, account: Boolean): String {
         if (value == null) return ""
         val row = objectValue(value)
-        val allowed = if (account) setOf("cursor", "limit", "account_type", "owner_member_id", "status")
-            else setOf("cursor", "limit", "kind", "category", "ownership_kind", "owner_member_id", "inclusion_status", "status")
+        val allowed = if (account) setOf("q", "cursor", "limit", "account_type", "owner_member_id", "status")
+            else setOf("q", "cursor", "limit", "kind", "category", "ownership_kind", "owner_member_id", "inclusion_status", "status")
         if (!allowed.containsAll(row.keys)) invalid()
         for ((key, item) in row) when (key) {
+            "q" -> if (item != null) NameSearchQuery.validate(item)
             "cursor", "owner_member_id" -> id(item)
             "limit" -> if (item !is Int || item !in 1..200) invalid()
             "account_type" -> choice(item, accountTypes)
@@ -152,11 +156,13 @@ internal object FinancePolicy {
             "inclusion_status" -> choice(item, inclusion)
             "status" -> choice(item, if (account) setOf("active", "closed", "all") else setOf("active", "archived", "all"))
         }
-        // Values are now bounded enum/UUID/integer only; no arbitrary URL encoding is needed.
-        return if (row.isEmpty()) "" else "?" + row.toSortedMap().entries.joinToString("&") { "${it.key}=${it.value}" }
+        // Only q uses URL encoding; all other values keep their exact bounded format.
+        val values = row.filterValues { it != null }
+        return if (values.isEmpty()) "" else "?" + values.toSortedMap().entries.joinToString("&") { "${it.key}=${NameSearchQuery.value(it.key, it.value)}" }
     }
 
     fun prepare(operation: FinanceOperation, value: Any?): FinanceRequest {
+        if (HouseholdPeoplePolicy.supports(operation)) return HouseholdPeoplePolicy.prepare(operation, value)
         if (CashflowPolicy.supports(operation)) return CashflowPolicy.prepare(operation, value)
         if (CardMetadataPolicy.supports(operation)) return CardMetadataPolicy.prepare(operation, value)
         if (ComparisonPolicy.supports(operation)) return ComparisonPolicy.prepare(operation, value)
@@ -205,6 +211,7 @@ internal object FinancePolicy {
     }
 
     fun metadataHttpAllowed(method: String, path: String, body: Any?, ifMatch: String?, idempotencyKey: String? = null): Boolean { return try {
+        if (HouseholdPeoplePolicy.httpAllowed(method, path, body, ifMatch, idempotencyKey)) return true
         if (CashflowPolicy.httpAllowed(method, path, body, ifMatch, idempotencyKey)) return true
         if (FixedCostPolicy.httpAllowed(method, path, body, ifMatch, idempotencyKey)) return true
         if (NativeDocumentPolicy.httpAllowed(method, path, body, ifMatch, idempotencyKey)) return true
@@ -216,7 +223,7 @@ internal object FinancePolicy {
         if (PaymentLinksPolicy.httpAllowed(method, path, body, ifMatch)) return true
         if (InsurancePolicy.httpAllowed(method, path, body, ifMatch)) return true
         val uri = URI(path)
-        if (uri.isAbsolute || uri.rawAuthority != null || uri.rawFragment != null || '%' in path || '\\' in path ||
+        if (uri.isAbsolute || uri.rawAuthority != null || uri.rawFragment != null || '%' in uri.rawPath || '\\' in path ||
             path.any { it.isWhitespace() || it.code < 32 }) false
         else {
             val pieces = uri.rawPath.split('/')
@@ -238,7 +245,7 @@ internal object FinancePolicy {
                                     val number = pair[1].toIntOrNull() ?: invalid()
                                     if (number.toString() != pair[1]) invalid()
                                     number
-                                } else pair[1]
+                                } else if (pair[0] == "q") NameSearchQuery.decode(pair[1]) else pair[1]
                             }
                         }
                         args["query"] = values
@@ -337,6 +344,7 @@ internal object FinancePolicy {
             if (FixedCostPolicy.supports(operation)) return FixedCostPolicy.response(operation, request, status, value)
             if (PaymentLinksPolicy.supports(operation)) return PaymentLinksPolicy.response(operation, request, status, value)
             if (NativeDocumentPolicy.supports(operation)) return NativeDocumentPolicy.response(operation, request, status, value)
+            if (HouseholdPeoplePolicy.supports(operation)) return HouseholdPeoplePolicy.response(operation, request, status, value)
             if (NativeHomecarePolicy.supports(operation)) return NativeHomecarePolicy.response(operation, request, status, value)
             if (InsuranceEventPolicy.supports(operation)) return InsuranceEventPolicy.response(operation, request, status, value)
             if (InsurancePolicy.supports(operation)) return InsurancePolicy.response(operation, request, status, value)

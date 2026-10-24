@@ -11,6 +11,10 @@ export type HouseholdMember = components["schemas"]["MemberResponse"];
 export function FinanceError({ error }: { error: ApiError | null }) {
   if (!error) return null;
   const messages: Partial<Record<ApiError["code"], string>> = {
+    PERSON_UNAVAILABLE:
+      "보관된 가족은 새 기록에 지정할 수 없어요. 가족 관리에서 다시 사용으로 바꿔 주세요.",
+    PEOPLE_CLIENT_REQUIRED: "가족 정보를 바꾸려면 앱을 업데이트하거나 웹을 새로 열어 주세요.",
+    MEMBER_PERSON_MANAGED: "로그인 구성원 정보는 계정 설정에서 바꿔 주세요.",
     PAYMENT_LINK_CONFIRMATION_REQUIRED: "선택한 종료일 이후의 연결된 납부 계획을 확인해 주세요.",
     PAYMENT_LINKS_CHANGED:
       "연결된 계획이 변경됐어요. 입력한 종료일은 유지했어요. 종료 영향을 다시 확인해 주세요.",
@@ -19,6 +23,10 @@ export function FinanceError({ error }: { error: ApiError | null }) {
       "다른 곳에서 정보가 변경됐어요. 작성한 내용은 그대로 두었어요. 서버의 최신 내용을 확인해 주세요.",
     OWNER_UNAVAILABLE: "현재 가계의 구성원을 소유자로 선택해 주세요.",
     INVALID_ASSET: "소유 방식과 소유자, 시작일·종료일을 확인해 주세요.",
+    INSURANCE_CASE_IN_USE:
+      "변경 이력·진료·비용·청구·지급·첨부가 있는 사건은 삭제할 수 없어요. 사건 상태를 변경해 과거 기록을 보존해 주세요.",
+    INSURANCE_POLICY_IN_USE:
+      "변경 이력·보장·보험료·청구·지급·첨부·평가액 연결이 있는 계약은 삭제할 수 없어요. 계약 상태를 변경해 과거 기록을 보존해 주세요.",
     ACCOUNT_IN_USE:
       "카드·수입·납부 규칙·월 기록 같은 다른 기록에 연결된 계좌는 삭제할 수 없어요. 계좌 사용 종료로 과거 기록을 보존해 주세요.",
     RULE_IN_USE:
@@ -51,13 +59,20 @@ export function FinanceError({ error }: { error: ApiError | null }) {
   );
 }
 
-export function useHouseholdMembers() {
-  const { domainApi } = useAuth();
+export function useHouseholdMembers(enabled = true) {
+  const { domainApi, state } = useAuth();
+  const memberKey = state.status === "authenticated" ? state.member.member_id : null;
   const [members, setMembers] = useState<HouseholdMember[]>([]);
   const [error, setError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
+    if (!enabled) {
+      setMembers([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     let active = true;
     setLoading(true);
     setError(null);
@@ -79,7 +94,7 @@ export function useHouseholdMembers() {
     return () => {
       active = false;
     };
-  }, [domainApi, retry]);
+  }, [domainApi, retry, enabled, memberKey]);
   return { members, error, loading, retry: () => setRetry((value) => value + 1) };
 }
 

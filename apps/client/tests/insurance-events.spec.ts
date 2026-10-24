@@ -419,7 +419,9 @@ test("ended policy stays selectable for a late claim and a direct allocation wit
   await page.goto(`/insurance/claims/new?case=${uid(90)}`);
   const policy = page.getByRole("combobox", { name: "청구 보험계약", exact: true });
   const ended = policy.locator(`option[value="${uid(84)}"]`);
-  await expect(ended).toHaveText("합성 보험사 · 합성 종료 계약 · 계약 종료");
+  await expect(ended).toHaveText(
+    "합성 보험사 · 합성 종료 계약 · 합성 구성원 둘 · 계약 시작 2024.01.01 · 계약 종료",
+  );
   await expect(ended).toHaveJSProperty("disabled", false);
   await policy.selectOption(uid(84));
   await expect(
@@ -452,7 +454,7 @@ test("correcting a refund keeps its reason and explains where the correction rea
   await page.goto(`/insurance/refunds/${state.refunds.at(-1)!.id}/correct`);
   await expect(
     page.getByText(
-      "원래 의료비 환불 사유 “합성 본인부담 환불”은 그대로 남아요. 정정 사유는 금전 이력에 기록돼요. 사유 자체가 틀렸다면 무효 처리 후 새로 기록해 주세요.",
+      "원래 의료비 환불 사유는 “합성 본인부담 환불” 그대로 남아요. 정정 사유는 금전 이력에 기록돼요. 사유 자체가 틀렸다면 무효 처리 후 새로 기록해 주세요.",
       { exact: true },
     ),
   ).toBeVisible();
@@ -531,4 +533,64 @@ test("medical expense accepts grouped amounts and sends digits only", async ({ p
   await page.getByRole("button", { name: "실제 의료비 저장", exact: true }).click();
   await expect(page.getByRole("heading", { name: "의료비 상세", exact: true })).toBeVisible();
   expect(state.expenses[0]!.cash.amount_krw).toBe("30000");
+});
+
+test("new expense inherits its visit provider but uses the visit date only after explicit selection", async ({
+  page,
+}) => {
+  const state = await mockInsuranceEvents(page);
+  await newExpense(page);
+  await expect(page.getByLabel("지불 의료기관 (선택)", { exact: true })).toHaveValue(
+    "합성 의료기관",
+  );
+  await expect(page.getByLabel("의료비 지불 실제 날짜", { exact: true })).toHaveValue("2025-02-20");
+  await page.getByRole("button", { name: "진료 시작일을 실제 지불일로 사용", exact: true }).click();
+  await expect(page.getByLabel("의료비 지불 실제 날짜", { exact: true })).toHaveValue("2025-02-01");
+  await page.getByLabel("지불 의료기관 (선택)", { exact: true }).fill("합성 직접 확인한 기관");
+  await page.getByRole("combobox", { name: "비용 귀속 진료", exact: true }).selectOption(uid(93));
+  await expect(page.getByLabel("지불 의료기관 (선택)", { exact: true })).toHaveValue(
+    "합성 직접 확인한 기관",
+  );
+  await page.getByRole("button", { name: "실제 의료비 저장", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "의료비 상세", exact: true })).toBeVisible();
+  expect(state.expenses.at(-1)).toMatchObject({
+    provider_name: "합성 직접 확인한 기관",
+    node_id: uid(93),
+    cash: { occurred_on: "2025-02-01", amount_krw: "30000" },
+  });
+});
+
+test("expense connection filter is explicit about its contract and persists through navigation", async ({
+  page,
+}) => {
+  const state = await mockInsuranceEvents(page);
+  state.core.policies.push({ ...policyRow(84), product_name: "합성 정액 계약" });
+  state.claims.push({ ...claimRow(), expense_ids: [uid(1001)] });
+  await page.goto(`/insurance/cases/${uid(90)}`);
+  const list = page.getByRole("region", { name: "사건의 의료비 원본", exact: true });
+  await list.locator("summary").filter({ hasText: "비용 청구 연결 확인" }).click();
+  const dialog = page.getByRole("dialog", { name: "비용 청구 연결 확인", exact: true });
+  await expect(
+    dialog.getByRole("combobox", { name: "선택 계약의 청구 연결", exact: true }),
+  ).toBeDisabled();
+  await dialog
+    .getByRole("combobox", { name: "비용 청구 확인 계약", exact: true })
+    .selectOption(uid(80));
+  await dialog
+    .getByRole("combobox", { name: "선택 계약의 청구 연결", exact: true })
+    .selectOption("no");
+  await dialog.getByRole("button", { name: "필터 닫기", exact: true }).click();
+  await expect(list.getByText("영수증 SYNTHETIC-RECEIPT-1001", { exact: true })).toHaveCount(0);
+  await expect(list.getByRole("listitem")).toHaveCount(4);
+  await expect(page).toHaveURL(/expense_link=no/);
+  await list.locator("summary").filter({ hasText: "비용 청구 연결 확인" }).click();
+  await dialog
+    .getByRole("combobox", { name: "비용 청구 확인 계약", exact: true })
+    .selectOption(uid(84));
+  await dialog.getByRole("button", { name: "필터 닫기", exact: true }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(5);
+  await page.reload();
+  await expect(list.getByRole("listitem")).toHaveCount(5);
+  expect(state.expenses).toHaveLength(5);
+  expect(state.writes).toHaveLength(0);
 });

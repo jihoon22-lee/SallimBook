@@ -1,3 +1,6 @@
+import { LastAuditActor } from "../audit/LastAuditActor";
+import { NameSearch } from "../../shared/NameSearch";
+import { RuleInsuranceLink, NamedReference } from "../finance/RelatedRecords";
 import { TaskNotice, TaskPanel, useTaskPanelRelease } from "../../shared/TaskLayout";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -18,19 +21,21 @@ import {
 } from "../finance/FinancialFeedback";
 import { dateLabel, isDateOnly, isUuid, todaySeoul } from "../finance/dates";
 import { allPages, usePagedList, useResource } from "../finance/queries";
+import { useRefreshOnChange } from "./useRefreshOnChange";
 import { useFixedApi } from "./api";
 import {
   displayedTerms,
   economicTypes,
   generationValid,
   historyLabel,
-  obligationStates,
+  obligationStatusLabel,
   settlementEntry,
   withdrawalPlan,
 } from "./model";
 import type { Obligation, Rule, Settlement } from "./model";
 import { RuleCommandError, RuleEditor, WithdrawalNotice } from "./RuleEditor";
 import { RuleSummary } from "./RuleSummary";
+import { BatchSettlement } from "./BatchSettlement";
 import { ObligationCalendar } from "./ObligationCalendar";
 import {
   actionAllowed,
@@ -44,21 +49,35 @@ import type { ObligationAction } from "./ObligationCommands";
 import { FormError, useSubmitAttempt } from "../../shared/formValidation";
 import { useUnsavedChangesGuard } from "../../shared/UnsavedChanges";
 export function FixedSummaryPanel({ refresh = 0 }: { refresh?: number }) {
-  const api = useFixedApi();
   const { month } = useMonth();
-  const summary = useResource(
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `refresh` is a reload trigger; a new value must re-run the read.
-    useCallback(() => api.summary(month), [api, month, refresh]),
-  );
+  return <FixedSummaryContent key={month} month={month} refresh={refresh} />;
+}
+function FixedSummaryContent({ month, refresh }: { month: string; refresh: number }) {
+  const api = useFixedApi();
+  const summary = useResource(useCallback(() => api.summary(month), [api, month]));
+  useRefreshOnChange(summary.reload, refresh);
   return (
-    <section className="card task-summary" aria-label="고정 납부 월 요약">
+    <section
+      className="card task-summary"
+      aria-label="고정 납부 월 요약"
+      aria-busy={summary.loading && Boolean(summary.data)}
+    >
       <h2>{formatMonth(month)} 고정 납부</h2>
       <CashflowError error={summary.error} />
       {summary.error && (
         <button onClick={() => void summary.reload()}>고정 납부 요약 다시 확인</button>
       )}
-      {summary.loading && <p role="status">예정과 실제 납부를 확인하고 있어요.</p>}
-      {summary.data && !summary.loading && !summary.error && (
+      {summary.loading && (
+        <p role="status">
+          {summary.data
+            ? "고정 납부 합계를 다시 확인하고 있어요."
+            : "예정과 실제 납부를 확인하고 있어요."}
+        </p>
+      )}
+      {summary.error && summary.data && (
+        <p>아래는 마지막으로 확인한 합계예요. 다시 확인해 주세요.</p>
+      )}
+      {summary.data && (
         <>
           <dl className="metadata-grid compact-metadata">
             <div>
@@ -215,7 +234,13 @@ function GenerateForm({ month, onSaved }: { month: string; onSaved: () => void }
     </section>
   );
 }
-export function ObligationSummary({ row }: { row: Obligation }) {
+export function ObligationSummary({
+  row,
+  showActor = false,
+}: {
+  row: Obligation;
+  showActor?: boolean;
+}) {
   return (
     <>
       <dl className="metadata-grid">
@@ -249,7 +274,7 @@ export function ObligationSummary({ row }: { row: Obligation }) {
         <div>
           <dt>처리 상태</dt>
           <dd>
-            {obligationStates[row.status]}
+            {obligationStatusLabel(row)}
             {row.manually_completed ? " · 수동 완료" : ""}
           </dd>
         </div>
@@ -268,9 +293,9 @@ export function ObligationSummary({ row }: { row: Obligation }) {
           <dt>예정 수단</dt>
           <dd>
             {row.card_id ? (
-              <Link to={`/cards/${row.card_id}`}>카드 승인 계획</Link>
+              <NamedReference kind="cards" id={row.card_id} suffix=" · 카드 승인 계획" />
             ) : row.account_id ? (
-              <Link to={`/accounts/${row.account_id}`}>계좌 직접 납부 계획</Link>
+              <NamedReference kind="accounts" id={row.account_id} suffix=" · 계좌 직접 납부 계획" />
             ) : (
               "수단 미지정"
             )}
@@ -285,46 +310,69 @@ export function ObligationSummary({ row }: { row: Obligation }) {
           </div>
         )}
       </dl>
+      {showActor && <LastAuditActor kind="obligation" id={row.id} version={row.version} />}
       {row.note && <p>메모: {row.note}</p>}
     </>
   );
 }
-function FixedList() {
+function PrepareMonth({ month, onSaved }: { month: string; onSaved: () => void }) {
   const api = useFixedApi();
+  const command = useMonthCommand();
+  const [sequence, setSequence] = useState(0);
+  const [notice, setNotice] = useState("");
+  const key = useIdempotencyKey(JSON.stringify([month, sequence]));
+  useUnsavedChangesGuard(command.busy);
+  async function prepare() {
+    const result = await command.run((signal) =>
+      api.generate(
+        { start_date: `${month}-01`, end_date: monthEnd(month), rule_id: null },
+        key,
+        signal,
+      ),
+    );
+    if (result.ok && command.mounted.current) {
+      setNotice(
+        `이달 예정 회차 ${result.value.items.length}건을 확인했어요. 실제 납부는 별도로 기록해 주세요.`,
+      );
+      setSequence((value) => value + 1);
+      onSaved();
+    }
+  }
+  return (
+    <div>
+      <button className="secondary-button" disabled={command.busy} onClick={() => void prepare()}>
+        이달 예정 준비
+      </button>
+      <CashflowError error={command.error} />
+      {notice && <p role="status">{notice}</p>}
+    </div>
+  );
+}
+function FixedList() {
   const { month } = useMonth();
+  return <FixedMonthList key={month} month={month} />;
+}
+function FixedMonthList({ month }: { month: string }) {
+  const api = useFixedApi();
+  const [showBatch, setShowBatch] = useState(false);
   const [showGenerate, setShowGenerate] = useState(false);
   const [view, setView] = useState<"list" | "calendar">("list");
   const [refresh, setRefresh] = useState(0);
   const list = usePagedList(
     useCallback(
       (cursor?: string) => api.obligations({ month, limit: 50, ...(cursor ? { cursor } : {}) }),
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- `refresh` is a reload trigger; a new value must re-run the read.
-      [api, month, refresh],
+      [api, month],
     ),
     undefined,
     "fixed-obligations",
   );
+  function reload() {
+    void list.reload();
+    setRefresh((value) => value + 1);
+  }
   return (
     <>
       <MonthPicker />
-      <div className="form-actions">
-        <Link className="button-link" to="/fixed-payments/rules/new">
-          납부 규칙 등록
-        </Link>
-        <Link className="button-link secondary-button" to="/fixed-payments/rules">
-          규칙과 적용기간 관리
-        </Link>
-        <button aria-expanded={showGenerate} onClick={() => setShowGenerate((value) => !value)}>
-          예정 회차 생성 {showGenerate ? "닫기" : "열기"}
-        </button>
-      </div>
-      {showGenerate && (
-        <TaskPanel key={month} label="예정 회차 생성 입력">
-          <GenerateForm month={month} onSaved={() => setRefresh((value) => value + 1)} />
-        </TaskPanel>
-      )}
-      <FixedSummaryPanel refresh={refresh} />
-      <RecordedMoneyNotice />
       <CashflowError error={list.error} />
       <div className="task-toolbar">
         <h2>{formatMonth(month)} 납부 목록</h2>
@@ -336,14 +384,25 @@ function FixedList() {
             달력 보기
           </button>
         </div>
-        <button
-          className="secondary-button"
-          disabled={list.loading}
-          onClick={() => setRefresh((value) => value + 1)}
-        >
+        <button className="secondary-button" disabled={list.loading} onClick={reload}>
           월 납부 목록 다시 확인
         </button>
       </div>
+      <div className="form-actions">
+        <button
+          className="secondary-button"
+          disabled={showBatch || list.loading || Boolean(list.error)}
+          onClick={() => setShowBatch(true)}
+        >
+          여러 회차 납부 입력 열기
+        </button>
+        <PrepareMonth key={month} month={month} onSaved={reload} />
+      </div>
+      {showBatch && (
+        <TaskPanel label="선택 납부 입력">
+          <BatchSettlement month={month} onSaved={reload} onClose={() => setShowBatch(false)} />
+        </TaskPanel>
+      )}
       {list.loading && (
         <p className="loading-state" role="status">
           납부 회차를 불러오고 있어요.
@@ -353,8 +412,8 @@ function FixedList() {
         <section className="card empty-state">
           <h2>이 달의 회차가 없어요</h2>
           <p>
-            규칙을 등록하고 원하는 기간의 회차를 생성해 주세요. 규칙만 등록해도 실제 납부가 생기지는
-            않아요.
+            규칙을 새로 저장하면 12개월의 예정을 준비해요. 이미 등록한 규칙은 ‘이달 예정 준비’를
+            선택해 주세요. 실제 납부는 직접 기록해요.
           </p>
         </section>
       )}
@@ -367,7 +426,7 @@ function FixedList() {
               <li key={row.id} className="card">
                 <div className="record-main">
                   <div>
-                    <span className="status-chip">{obligationStates[row.status]}</span>
+                    <span className="status-chip">{obligationStatusLabel(row)}</span>
                     <h2>
                       <Link to={`/fixed-payments/${row.id}`}>{row.title}</Link>
                     </h2>
@@ -412,21 +471,46 @@ function FixedList() {
           )}
         </>
       )}
+      <div className="form-actions">
+        <Link className="button-link" to="/fixed-payments/rules/new">
+          납부 규칙 등록
+        </Link>
+        <Link className="button-link secondary-button" to="/fixed-payments/rules">
+          규칙과 적용기간 관리
+        </Link>
+        <button aria-expanded={showGenerate} onClick={() => setShowGenerate((value) => !value)}>
+          예정 회차 생성 {showGenerate ? "닫기" : "열기"}
+        </button>
+      </div>
+      {showGenerate && (
+        <TaskPanel key={month} label="예정 회차 생성 입력">
+          <GenerateForm month={month} onSaved={reload} />
+        </TaskPanel>
+      )}
+      <FixedSummaryPanel refresh={refresh} />
+      <RecordedMoneyNotice />
     </>
   );
 }
 function RuleList() {
   const api = useFixedApi();
+  const [params] = useSearchParams();
+  const q = params.get("q") ?? "";
   const list = usePagedList(
     useCallback(
-      (cursor?: string) => api.rules({ limit: 50, ...(cursor ? { cursor } : {}) }),
-      [api],
+      (cursor?: string) =>
+        api.rules({ limit: 50, ...(q ? { q } : {}), ...(cursor ? { cursor } : {}) }),
+      [api, q],
     ),
     undefined,
     "fixed-rules",
   );
   return (
     <>
+      <NameSearch
+        label="납부 규칙 이름·변경 이력 검색"
+        hint="과거·예정 적용기간의 이름도 함께 찾아요."
+      />
       <div className="form-actions">
         <Link className="button-link" to="/fixed-payments/rules/new">
           납부 규칙 등록
@@ -581,6 +665,7 @@ function EndRule({ initial, onSaved }: { initial: Rule; onSaved: () => void }) {
               {latest.ended_on ? `종료 ${dateLabel(latest.ended_on)}` : "계속 적용"}
             </p>
             <RuleSummary terms={displayedTerms(latest)} />
+            <LastAuditActor kind="recurring_rule" id={latest.id} version={latest.version} />
             <button
               type="button"
               disabled={!!latest.ended_on && latest.ended_on <= todaySeoul()}
@@ -602,6 +687,10 @@ function EndRule({ initial, onSaved }: { initial: Rule; onSaved: () => void }) {
   );
 }
 function RuleDetail({ id, edit }: { id: string; edit: boolean }) {
+  const prepared = useRouteNotice((state) => {
+    const value = (state as { prepared?: unknown } | null)?.prepared;
+    return typeof value === "string" ? value : null;
+  });
   const api = useFixedApi();
   const resource = useResource(
     useCallback(
@@ -616,6 +705,7 @@ function RuleDetail({ id, edit }: { id: string; edit: boolean }) {
   const deleteKey = useIdempotencyKey(JSON.stringify(["rule-delete", row?.id, row?.version]));
   return (
     <>
+      <TaskNotice message={prepared ?? ""} />
       <CashflowError error={resource.error} />
       {resource.error && <button onClick={() => void resource.reload()}>규칙 다시 확인</button>}
       {resource.loading && (
@@ -631,6 +721,7 @@ function RuleDetail({ id, edit }: { id: string; edit: boolean }) {
             <section className="card">
               <h2>{displayedTerms(row).title}</h2>
               <RuleSummary terms={displayedTerms(row)} />
+              <LastAuditActor kind="recurring_rule" id={row.id} version={row.version} />
               <p>
                 규칙 버전 {row.version}
                 {row.ended_on ? ` · 종료 적용일 ${dateLabel(row.ended_on)}` : ""}
@@ -672,6 +763,7 @@ function RuleDetail({ id, edit }: { id: string; edit: boolean }) {
               </details>
             </section>
           )}
+          {!edit && <RuleInsuranceLink ruleId={id} />}
           {deleting && (
             <MisregistrationDelete
               id="rule-delete"
@@ -801,9 +893,13 @@ function SettlementList({
             </p>
             <p>
               {payment.cash.card_id ? (
-                <Link to={`/cards/${payment.cash.card_id}`}>실제 납부 카드</Link>
+                <NamedReference kind="cards" id={payment.cash.card_id} suffix=" · 실제 납부 카드" />
               ) : payment.cash.account_id ? (
-                <Link to={`/accounts/${payment.cash.account_id}`}>실제 납부 계좌</Link>
+                <NamedReference
+                  kind="accounts"
+                  id={payment.cash.account_id}
+                  suffix=" · 실제 납부 계좌"
+                />
               ) : (
                 "납부수단 연결 안 함"
               )}
@@ -832,6 +928,10 @@ function SettlementList({
 }
 function ObligationDetail({ id }: { id: string }) {
   const api = useFixedApi();
+  const navigate = useNavigate();
+  const previousSaved = useRouteNotice(stateFlag("previousPaymentSaved"));
+  const nextCommand = useMonthCommand();
+  const [nextMonth, setNextMonth] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
   const actionTrigger = useRef<HTMLButtonElement>(null);
   const resource = useResource(
@@ -864,12 +964,35 @@ function ObligationDetail({ id }: { id: string }) {
   }
   // Drop ?task= only after the closed panel unmounts, so its unsaved guard is gone first.
   useEffect(() => {
-    if (action || !params.has("task")) return;
+    if (action || nextMonth || !params.has("task")) return;
     const next = new URLSearchParams(params);
     next.delete("task");
     setParams(next, { replace: true });
-  }, [action, params, setParams]);
-  function saved() {
+  }, [action, nextMonth, params, setParams]);
+  async function continueToNext(month: string) {
+    const result = await nextCommand.run(() =>
+      allPages((cursor) => api.obligations({ month, limit: 200, ...(cursor ? { cursor } : {}) })),
+    );
+    if (!result.ok || !nextCommand.mounted.current) return;
+    const next = result.value.find(
+      (item) =>
+        item.id !== id &&
+        item.status === "unpaid" &&
+        item.actual_amount_krw === "0" &&
+        item.schedule_state === "active" &&
+        !item.skipped &&
+        !item.manually_completed,
+    );
+    // Keep the old task URL intact until navigation unmounts this occurrence. Clearing
+    // it in an effect while a fast native read navigates can otherwise win that race.
+    if (next)
+      navigate(`/fixed-payments/${next.id}?task=settle`, { state: { previousPaymentSaved: true } });
+    else {
+      setNextMonth(null);
+      setNotice("실제 납부를 저장했어요. 이달에 이어서 입력할 미기록 회차가 없어요.");
+    }
+  }
+  function saved(continueNext = false) {
     const message = voiding
       ? "납부 무효 처리를 저장했어요."
       : action === "settle"
@@ -879,23 +1002,47 @@ function ObligationDetail({ id }: { id: string }) {
     close(false);
     setNotice(message);
     void resource.reload();
+    if (continueNext && row) {
+      const month = row.scheduled_date.slice(0, 7);
+      setNextMonth(month);
+      void continueToNext(month);
+    }
   }
   return (
     <>
       <CashflowError error={resource.error} />
-      <TaskNotice message={notice} />
+      <TaskNotice
+        message={
+          notice ||
+          (previousSaved ? "이전 회차의 실제 납부를 저장했어요. 다음 회차를 확인해 주세요." : "")
+        }
+      />
+      {nextMonth && (
+        <section className="card" aria-label="다음 회차 확인">
+          <p>납부는 저장됐어요. 다음 미기록 회차를 확인하고 있어요.</p>
+          <CashflowError error={nextCommand.error} />
+          {nextCommand.error && (
+            <button disabled={nextCommand.busy} onClick={() => void continueToNext(nextMonth)}>
+              다음 회차만 다시 확인
+            </button>
+          )}
+        </section>
+      )}
       {resource.error && <button onClick={() => void resource.reload()}>회차 다시 확인</button>}
       {resource.loading && (
         <p className="loading-state" role="status">
-          현재 납부 회차를 불러오고 있어요.
+          {row ? "납부 회차를 다시 확인하고 있어요." : "현재 납부 회차를 불러오고 있어요."}
         </p>
       )}
-      {row && !resource.loading && !resource.error && (
+      {resource.error && row && (
+        <p>아래는 마지막으로 확인한 회차예요. 다시 확인한 뒤 작업해 주세요.</p>
+      )}
+      {row && (
         <>
-          <section className="card">
+          <section className="card" aria-busy={resource.loading}>
             <div className="item-heading">
               <h2>{row.title}</h2>
-              <span className="status-chip">{obligationStates[row.status]}</span>
+              <span className="status-chip">{obligationStatusLabel(row)}</span>
             </div>
             <p className="record-amount">
               {row.expected_amount_krw === null
@@ -911,7 +1058,10 @@ function ObligationDetail({ id }: { id: string }) {
                 <button
                   ref={actionTrigger}
                   className={entry === "settle" ? "primary-button" : "secondary-button"}
-                  disabled={Boolean(currentAction || voiding)}
+                  disabled={
+                    resource.loading ||
+                    Boolean(resource.error || currentAction || voiding || nextMonth)
+                  }
                   onClick={(event) => {
                     actionTrigger.current = event.currentTarget;
                     setAction("settle");
@@ -933,7 +1083,10 @@ function ObligationDetail({ id }: { id: string }) {
                     <button
                       className="secondary-button"
                       key={name}
-                      disabled={Boolean(currentAction || voiding)}
+                      disabled={
+                        resource.loading ||
+                        Boolean(resource.error || currentAction || voiding || nextMonth)
+                      }
                       onClick={(event) => {
                         actionTrigger.current = event.currentTarget;
                         setAction(name);
@@ -946,7 +1099,7 @@ function ObligationDetail({ id }: { id: string }) {
                   ))}
               </div>
             </details>
-            <ObligationSummary row={row} />
+            <ObligationSummary row={row} showActor />
             <RecordedMoneyNotice />
           </section>
           {currentAction && (
@@ -988,7 +1141,9 @@ function ObligationDetail({ id }: { id: string }) {
           <SettlementList
             id={id}
             refresh={row.version}
-            locked={Boolean(currentAction || voiding)}
+            locked={
+              resource.loading || Boolean(resource.error || currentAction || voiding || nextMonth)
+            }
             onSelect={(payment, trigger) => {
               actionTrigger.current = trigger;
               setVoiding(payment);

@@ -22,6 +22,7 @@ export const emptyFilters: AuditFilterDraft = {
 
 // Display labels, not a second API schema. The server validates accepted filter values.
 export const entityLabels: Record<string, string> = {
+  household_person: "가족",
   asset: "자산·부채",
   financial_account: "계좌",
   asset_month: "월별 자산",
@@ -46,6 +47,7 @@ export const entityLabels: Record<string, string> = {
   consumable: "소모품",
   appliance_consumable: "기기별 소모품",
   stock_movement: "재고 이동",
+  consumable_order: "소모품 주문",
   consumable_replacement: "소모품 교체",
   vault: "보관함",
   vault_membership: "보관함 구성원",

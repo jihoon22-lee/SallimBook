@@ -1,7 +1,10 @@
+import { LastAuditActor } from "../audit/LastAuditActor";
+import { DateInput } from "../../shared/DateInput";
+import { OptionalFields } from "../../shared/OptionalFields";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import type { components } from "@sallimbook/api-client";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { toApiError } from "../../platform/api";
 import type { ApiError } from "../../platform/api";
 import { useMonthCommand, useIdempotencyKey } from "../assets/months/useMonthCommand";
@@ -14,6 +17,7 @@ import {
   economicTypes,
   frequencies,
   pendingVersions,
+  preparationWindow,
   preserveRuleChanges,
   ruleCommandMessages,
   ruleDraft,
@@ -47,6 +51,10 @@ export function WithdrawalNotice({ withdrawn }: { withdrawn: { effective_from: s
   );
 }
 export function RuleEditor({ initial }: { initial?: Rule }) {
+  const [prepare, setPrepare] = useState<{
+    input: components["schemas"]["GenerateObligations"];
+    key: string;
+  } | null>(null);
   const [dirty, setDirty] = useState(false);
   const guard = useUnsavedChangesGuard(dirty);
   const api = useFixedApi();
@@ -96,9 +104,25 @@ export function RuleEditor({ initial }: { initial?: Rule }) {
     setReviewAck(false);
     setValidation("");
   }
+  async function prepareSaved(task: NonNullable<typeof prepare>) {
+    const result = await command.run((signal) => api.generate(task.input, task.key, signal));
+    if (result.ok && command.mounted.current) {
+      guard.release();
+      navigate(`/fixed-payments/rules/${task.input.rule_id}`, {
+        replace: true,
+        state: {
+          prepared: `${dateLabel(task.input.start_date)} ~ ${dateLabel(task.input.end_date)} 예정 회차 ${result.value.items.length}건을 확인했어요. 실제 납부는 별도로 기록해 주세요.`,
+        },
+      });
+    }
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     const form = event.currentTarget;
     event.preventDefault();
+    if (prepare) {
+      await prepareSaved(prepare);
+      return;
+    }
     if (conflict || !valid || !input || !changed) {
       setValidation("필수 정보·날짜·금액과 적용 범위를 확인해 주세요.");
       attempt.reject(form);
@@ -110,8 +134,15 @@ export function RuleEditor({ initial }: { initial?: Rule }) {
         : api.createRule(input, key, signal),
     );
     if (result.ok && command.mounted.current) {
+      // Save and prepare are distinct idempotent commands. Never repeat a known saved rule.
+      const task = {
+        input: { rule_id: result.value.id, ...preparationWindow(draft.from) },
+        key: `prepare:${key}`,
+      };
+      setPrepare(task);
+      setDirty(false);
       guard.release();
-      navigate(`/fixed-payments/rules/${result.value.id}`, { replace: true });
+      await prepareSaved(task);
     } else if (!result.ok && result.error.code === "VERSION_CONFLICT") setConflict(true);
   }
   async function compare() {
@@ -130,8 +161,12 @@ export function RuleEditor({ initial }: { initial?: Rule }) {
         짧은 달은 말일로 보정하고 다음 달에는 원래 기준일로 돌아와요. 주말·공휴일은 자동으로
         이동하지 않아요.
       </p>
+      <p>
+        저장하면 이번 달 또는 적용 시작월부터 12개월의 예정 회차를 함께 준비해요. 실제 납부는 별도로
+        확인해 기록해요.
+      </p>
       <form onInput={() => setDirty(true)} onSubmit={(event) => void submit(event)}>
-        <fieldset disabled={command.busy}>
+        <fieldset disabled={command.busy || Boolean(prepare)}>
           <legend>반복 규칙</legend>
           <div className="form-grid">
             <div className="form-field">
@@ -248,8 +283,7 @@ export function RuleEditor({ initial }: { initial?: Rule }) {
             <div className="form-field">
               <label>
                 주기 기준일
-                <input
-                  type="date"
+                <DateInput
                   required
                   value={draft.anchor}
                   onChange={(event) => change("anchor", event.target.value)}
@@ -259,8 +293,7 @@ export function RuleEditor({ initial }: { initial?: Rule }) {
             <div className="form-field">
               <label>
                 적용 시작일
-                <input
-                  type="date"
+                <DateInput
                   required
                   value={draft.from}
                   min={base ? todaySeoul() : undefined}
@@ -280,34 +313,6 @@ export function RuleEditor({ initial }: { initial?: Rule }) {
                 </>
               )}
             </div>
-            {!base && (
-              <>
-                <div className="form-field">
-                  <label>
-                    처음 등록하는 종료 적용일 (선택)
-                    <input
-                      type="date"
-                      value={draft.until}
-                      min={draft.from || undefined}
-                      onChange={(event) => change("until", event.target.value)}
-                    />
-                  </label>
-                </div>
-                {draft.until && (
-                  <div className="form-field">
-                    <label>
-                      종료 사유
-                      <textarea
-                        maxLength={500}
-                        required
-                        value={draft.endReason}
-                        onChange={(event) => change("endReason", event.target.value)}
-                      />
-                    </label>
-                  </div>
-                )}
-              </>
-            )}
             <PaymentMethod
               method={draft.method}
               id={draft.methodId}
@@ -316,40 +321,79 @@ export function RuleEditor({ initial }: { initial?: Rule }) {
                 setReviewAck(false);
               }}
             />
-            <div className="form-field">
-              <label>
-                외화 참고 통화 (선택)
-                <input
-                  maxLength={3}
-                  value={draft.currency}
-                  placeholder="USD"
-                  onChange={(event) => change("currency", event.target.value.toUpperCase())}
-                />
-              </label>
-            </div>
-            <div className="form-field">
-              <label>
-                외화 참고금액 (선택)
-                <input
-                  inputMode="decimal"
-                  maxLength={40}
-                  value={draft.foreignAmount}
-                  onChange={(event) => change("foreignAmount", event.target.value)}
-                />
-              </label>
-            </div>
-            <div className="form-field">
-              <label>
-                규칙 메모
-                <textarea
-                  value={draft.note}
-                  maxLength={2000}
-                  onChange={(event) => change("note", event.target.value)}
-                />
-              </label>
-            </div>
+            <OptionalFields
+              title="종료일·외화 참고·메모"
+              hasError={Boolean(validation)}
+              hasValues={Boolean(
+                draft.until ||
+                draft.endReason ||
+                draft.currency ||
+                draft.foreignAmount ||
+                draft.note,
+              )}
+            >
+              {!base && (
+                <>
+                  <div className="form-field">
+                    <label>
+                      처음 등록하는 종료 적용일 (선택)
+                      <DateInput
+                        value={draft.until}
+                        min={draft.from || undefined}
+                        onChange={(event) => change("until", event.target.value)}
+                      />
+                    </label>
+                  </div>
+                  {draft.until && (
+                    <div className="form-field">
+                      <label>
+                        종료 사유
+                        <textarea
+                          maxLength={500}
+                          required
+                          value={draft.endReason}
+                          onChange={(event) => change("endReason", event.target.value)}
+                        />
+                      </label>
+                    </div>
+                  )}
+                </>
+              )}
+              <div className="form-field">
+                <label>
+                  외화 참고 통화 (선택)
+                  <input
+                    maxLength={3}
+                    value={draft.currency}
+                    placeholder="USD"
+                    onChange={(event) => change("currency", event.target.value.toUpperCase())}
+                  />
+                </label>
+              </div>
+              <div className="form-field">
+                <label>
+                  외화 참고금액 (선택)
+                  <input
+                    inputMode="decimal"
+                    maxLength={40}
+                    value={draft.foreignAmount}
+                    onChange={(event) => change("foreignAmount", event.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="form-field">
+                <label>
+                  규칙 메모
+                  <textarea
+                    value={draft.note}
+                    maxLength={2000}
+                    onChange={(event) => change("note", event.target.value)}
+                  />
+                </label>
+              </div>
+              <p className="muted">외화 참고금액은 원화 예정·실제 금액으로 자동 환산하지 않아요.</p>
+            </OptionalFields>
           </div>
-          <p className="muted">외화 참고금액은 원화 예정·실제 금액으로 자동 환산하지 않아요.</p>
           {base && (
             <>
               <div className="form-field">
@@ -375,6 +419,20 @@ export function RuleEditor({ initial }: { initial?: Rule }) {
             </>
           )}
         </fieldset>
+        {prepare && (
+          <section className="review-panel">
+            <p role="status">규칙은 저장됐어요. 예정 회차 준비 결과를 확인해 주세요.</p>
+            <p>
+              {dateLabel(prepare.input.start_date)} ~ {dateLabel(prepare.input.end_date)} · 실제
+              납부액은 생기지 않아요.
+            </p>
+            {!command.busy && (
+              <Link to={`/fixed-payments/rules/${prepare.input.rule_id}`}>
+                저장된 규칙 확인 · 회차는 월별 화면에서 준비 가능
+              </Link>
+            )}
+          </section>
+        )}
         <FormError message={validation} />
         <RuleCommandError error={command.error} />
         {conflict && (
@@ -387,6 +445,7 @@ export function RuleEditor({ initial }: { initial?: Rule }) {
               <>
                 <h4>{displayedTerms(latest).title}</h4>
                 <RuleSummary terms={displayedTerms(latest)} />
+                <LastAuditActor kind="recurring_rule" id={latest.id} version={latest.version} />
                 {pendingVersions(latest).map((row) => (
                   <div key={row.id}>
                     <h5>{dateLabel(row.effective_from)}부터 적용 예정</h5>
@@ -422,7 +481,9 @@ export function RuleEditor({ initial }: { initial?: Rule }) {
           busy={command.busy}
           cancel={command.cancel}
           disabled={conflict}
-          label={base ? "새 적용기간 저장" : "납부 규칙 저장"}
+          label={
+            prepare ? "예정 회차 준비 다시 확인" : base ? "새 적용기간 저장" : "납부 규칙 저장"
+          }
         />
       </form>
     </section>

@@ -1,9 +1,13 @@
+import { LastModified } from "../../../shared/RecordActor";
+import { DateInput } from "../../../shared/DateInput";
+import { OptionalFields } from "../../../shared/OptionalFields";
 import { useCallback, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { toApiError } from "../../../platform/api";
 import { useAssetsApi } from "../../assets/api";
 import { allPages, useResource } from "../../finance/queries";
+import { useHouseholdPeople, PersonSelect } from "../../household/people";
 import { useHouseholdMembers, dateLabel } from "../../finance/FinanceSupport";
 import { useInsuranceApi } from "../api";
 import { changedFields, policyStatuses, preserveDraft } from "../model";
@@ -20,6 +24,7 @@ import type { PolicyDraft } from "./model";
 import { useUnsavedChangesGuard } from "../../../shared/UnsavedChanges";
 export function PolicySummary({ row }: { row: Policy }) {
   const members = useHouseholdMembers();
+  const people = useHouseholdPeople();
   const name = (id: string | null | undefined) =>
     id
       ? (members.members.find((m) => m.member_id === id)?.display_name ?? "구성원 확인 필요")
@@ -40,7 +45,11 @@ export function PolicySummary({ row }: { row: Policy }) {
         <div>
           <dt>계약자 / 피보험자</dt>
           <dd>
-            {name(row.policyholder_member_id)} / {name(row.insured_member_id)}
+            {name(row.policyholder_member_id)} /{" "}
+            {row.insured_member_id
+              ? (people.people.find((p) => p.id === row.insured_member_id)?.display_name ??
+                "가족 확인 필요")
+              : "미지정"}
           </dd>
         </div>
         <div>
@@ -79,6 +88,7 @@ export function PolicySummary({ row }: { row: Policy }) {
           <dt>메모</dt>
           <dd>{row.note || "미입력"}</dd>
         </div>
+        <LastModified record={row} />
       </dl>
       <p className="muted">
         납입 보험료 누계로 자산 평가액을 만들지 않아요. 확인한 환급·적립액만 별도 자산에 기록해요.
@@ -202,21 +212,11 @@ export function PolicyEditor({ initial }: { initial?: Policy }) {
               value={draft.holder}
               onChange={(v) => change("holder", v)}
             />
-            <MemberSelect
+            <PersonSelect
               label="보험 피보험자"
               value={draft.insured}
               onChange={(v) => change("insured", v)}
             />
-            <div className="form-field">
-              <label>
-                수익자 메모
-                <textarea
-                  maxLength={1000}
-                  value={draft.beneficiary}
-                  onChange={(e) => change("beneficiary", e.target.value)}
-                />
-              </label>
-            </div>
             <div className="form-field">
               <label>
                 보험 계약 상태
@@ -229,58 +229,104 @@ export function PolicyEditor({ initial }: { initial?: Policy }) {
                 </select>
               </label>
             </div>
-            {periods.map(([key, label, required]) => (
-              <div className="form-field" key={key}>
-                <label>
-                  {label}
-                  <input
-                    type="date"
-                    required={required}
-                    value={draft[key]}
-                    onChange={(e) => change(key, e.target.value)}
-                  />
-                </label>
-              </div>
-            ))}
             <div className="form-field">
               <label>
-                환급·적립 평가액 자산
-                <select
-                  value={draft.asset}
-                  disabled={assets.loading}
-                  onChange={(e) => change("asset", e.target.value)}
-                >
-                  <option value="">자산 연결 안 함</option>
-                  {assets.data
-                    ?.filter((a) => a.status === "active" || a.id === draft.asset)
-                    .map((a) => (
-                      <option key={a.id} value={a.id} disabled={a.status !== "active"}>
-                        {a.name}
-                        {a.status === "active" ? "" : " · 사용 종료"}
-                      </option>
-                    ))}
-                  {draft.asset && !assets.data?.some((a) => a.id === draft.asset) && (
-                    <option value={draft.asset}>현재 연결 자산 · 다시 확인 필요</option>
-                  )}
-                </select>
-              </label>
-              <InsuranceError error={assets.error} />
-              {assets.error && (
-                <button type="button" onClick={() => void assets.reload()}>
-                  평가액 자산 다시 확인
-                </button>
-              )}
-            </div>
-            <div className="form-field">
-              <label>
-                보험 계약 메모
-                <textarea
-                  maxLength={2000}
-                  value={draft.note}
-                  onChange={(e) => change("note", e.target.value)}
+                보장 시작일
+                <DateInput
+                  required
+                  value={draft.coverageStart}
+                  onChange={(e) => change("coverageStart", e.target.value)}
                 />
               </label>
             </div>
+            <OptionalFields
+              title="계약 기간·수익자·평가액·메모"
+              hasError={Boolean(validation)}
+              hasValues={Boolean(
+                draft.beneficiary ||
+                draft.contractStart ||
+                draft.contractEnd ||
+                draft.coverageEnd ||
+                draft.paymentStart ||
+                draft.paymentEnd ||
+                draft.asset ||
+                draft.note,
+              )}
+            >
+              <div className="form-field">
+                <label>
+                  수익자 메모
+                  <textarea
+                    maxLength={1000}
+                    value={draft.beneficiary}
+                    onChange={(e) => change("beneficiary", e.target.value)}
+                  />
+                </label>
+              </div>
+              {periods
+                .filter(([key]) => key !== "coverageStart")
+                .map(([key, label, required]) => (
+                  <div className="form-field" key={key}>
+                    <label>
+                      {label}
+                      <DateInput
+                        required={required}
+                        min={
+                          key === "contractEnd"
+                            ? draft.contractStart || undefined
+                            : key === "coverageEnd"
+                              ? draft.coverageStart || undefined
+                              : key === "paymentEnd"
+                                ? draft.paymentStart || undefined
+                                : undefined
+                        }
+                        max="9999-12-31"
+                        value={draft[key]}
+                        onChange={(e) => change(key, e.target.value)}
+                      />
+                    </label>
+                  </div>
+                ))}
+              <div className="form-field">
+                <label>
+                  환급·적립 평가액 자산
+                  <select
+                    value={draft.asset}
+                    disabled={assets.loading}
+                    onChange={(e) => change("asset", e.target.value)}
+                  >
+                    <option value="">자산 연결 안 함</option>
+                    {assets.data
+                      ?.filter((a) => a.status === "active" || a.id === draft.asset)
+                      .map((a) => (
+                        <option key={a.id} value={a.id} disabled={a.status !== "active"}>
+                          {a.name}
+                          {a.status === "active" ? "" : " · 사용 종료"}
+                        </option>
+                      ))}
+                    {draft.asset && !assets.data?.some((a) => a.id === draft.asset) && (
+                      <option value={draft.asset}>현재 연결 자산 · 다시 확인 필요</option>
+                    )}
+                  </select>
+                </label>
+                <InsuranceError error={assets.error} />
+                {assets.error && (
+                  <button type="button" onClick={() => void assets.reload()}>
+                    평가액 자산 다시 확인
+                  </button>
+                )}
+              </div>
+              <div className="form-field">
+                <label>
+                  보험 계약 메모
+                  <textarea
+                    maxLength={2000}
+                    value={draft.note}
+                    onChange={(e) => change("note", e.target.value)}
+                  />
+                </label>
+              </div>
+            </OptionalFields>
           </div>
         </fieldset>
         {validation && <p role="alert">{validation}</p>}

@@ -58,6 +58,7 @@ class AuditEvent(Base):
 
 
 AuditEntityType = Literal[
+    "household_person",
     "asset",
     "financial_account",
     "asset_month",
@@ -77,6 +78,7 @@ AuditEntityType = Literal[
     "appliance_consumable",
     "stock_movement",
     "consumable_replacement",
+    "consumable_order",
     "medical_expense",
     "medical_refund",
     "insurance_claim",

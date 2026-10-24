@@ -1,17 +1,20 @@
+import { NameSearch } from "../../../shared/NameSearch";
+import { MisregistrationDelete } from "../../assets/MisregistrationDelete";
 import { FilterPanel, TaskNavigation } from "../../../shared/TaskLayout";
 import { DocumentPanel } from "../../documents/DocumentPanel";
-import { useCallback } from "react";
-import { Link, useParams } from "react-router";
+import { useCallback, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
 import { ApiError } from "../../../platform/api";
 import { isUuid, dateLabel } from "../../finance/dates";
 import { formatKrw } from "../../assets/months/model";
+import { useHouseholdPeople, PersonSelect } from "../../household/people";
 import { useHouseholdMembers } from "../../finance/FinanceSupport";
 import { usePagedList, useResource } from "../../finance/queries";
 import { useUrlFilters } from "../../finance/useUrlFilters";
 import { useInsuranceApi } from "../api";
 import { finances, treatments } from "../model";
 import type { CaseQuery } from "../model";
-import { InsuranceError, InsurancePage, MemberSelect } from "../InsuranceSupport";
+import { InsuranceError, InsurancePage } from "../InsuranceSupport";
 import { CaseEditor, CaseSummary } from "./CaseEditor";
 import { CaseMoneySummary } from "../events/EventSupport";
 import { ExpenseList, PayoutList } from "../events/EventPages";
@@ -22,6 +25,7 @@ const historyKey = (row: { id: string; version: number }) => `${row.id}:${row.ve
 function CaseHistory({ id }: { id: string }) {
   const api = useInsuranceApi();
   const members = useHouseholdMembers();
+  const people = useHouseholdPeople();
   const list = usePagedList(
     useCallback(
       async (cursor?: number) => {
@@ -46,7 +50,7 @@ function CaseHistory({ id }: { id: string }) {
               {members.members.find((m) => m.member_id === row.changed_by_member_id)
                 ?.display_name ?? "가계 구성원"}
             </p>
-            <CaseSummary row={row} members={members.members} />
+            <CaseSummary row={row} members={people.people} />
             {row.reason && <p>변경 사유: {row.reason}</p>}
           </li>
         ))}
@@ -65,7 +69,8 @@ function CaseList() {
   const patient = params.get("patient") ?? "";
   const treatment = params.get("treatment") ?? "";
   const financial = params.get("financial") ?? "";
-  const members = useHouseholdMembers();
+  const people = useHouseholdPeople();
+  const q = params.get("q") ?? "";
   const list = usePagedList(
     useCallback(
       (cursor?: string) =>
@@ -78,15 +83,17 @@ function CaseList() {
             ? { financial_state: financial as CaseQuery["financial_state"] }
             : {}),
           limit: 50,
+          ...(q ? { q } : {}),
           ...(cursor ? { cursor } : {}),
         }),
-      [api, patient, treatment, financial],
+      [api, patient, treatment, financial, q],
     ),
     undefined,
     "insurance-cases",
   );
   return (
     <>
+      <NameSearch label="보험 사건 이름 검색" />
       <Link className="button-link" to="/insurance/cases/new">
         보험 사건 등록
       </Link>
@@ -101,7 +108,8 @@ function CaseList() {
         }
       >
         <div className="form-grid">
-          <MemberSelect
+          <PersonSelect
+            includeArchived
             label="사건 환자 필터"
             value={patient}
             onChange={(v) => filter("patient", v)}
@@ -152,7 +160,7 @@ function CaseList() {
               <Link to={`/insurance/cases/${row.id}`}>{row.title}</Link>
             </h2>
             <p>
-              {members.members.find((m) => m.member_id === row.patient_member_id)?.display_name ??
+              {people.people.find((m) => m.id === row.patient_member_id)?.display_name ??
                 "가계 구성원"}{" "}
               · {dateLabel(row.start_on)} ~ {dateLabel(row.end_on)}
             </p>
@@ -176,7 +184,9 @@ function CaseList() {
   );
 }
 function CaseDetail({ id, edit, nodeId }: { id: string; edit: boolean; nodeId?: string }) {
-  const members = useHouseholdMembers();
+  const people = useHouseholdPeople();
+  const navigate = useNavigate();
+  const [deleting, setDeleting] = useState(false);
   const api = useInsuranceApi();
   const record = useResource(
     useCallback(
@@ -209,7 +219,7 @@ function CaseDetail({ id, edit, nodeId }: { id: string; edit: boolean; nodeId?: 
                 </Link>
               </div>
               <p className="record-subline">
-                {members.members.find((member) => member.member_id === row.patient_member_id)
+                {people.people.find((member) => member.id === row.patient_member_id)
                   ?.display_name ?? "가계 구성원"}{" "}
                 · {dateLabel(row.start_on)} 시작
               </p>
@@ -219,9 +229,33 @@ function CaseDetail({ id, edit, nodeId }: { id: string; edit: boolean; nodeId?: 
               </p>
               <details className="record-details">
                 <summary>사건 기간·진단 정보 자세히</summary>
-                <CaseSummary row={row} members={members.members} />
+                <CaseSummary row={row} members={people.people} />
               </details>
             </section>
+            <button className="danger-button" onClick={() => setDeleting(true)}>
+              오등록 사건 삭제 검토
+            </button>
+            {deleting && (
+              <MisregistrationDelete
+                id={id}
+                title="오등록 사건 삭제"
+                ackLabel="연결 기록과 변경 이력이 없는 오등록 항목임을 확인했어요."
+                actionLabel="오등록 사건 삭제"
+                inUseCode="INSURANCE_CASE_IN_USE"
+                remove={() => api.deleteCase(id, row.version)}
+                done={() => navigate("/insurance/cases", { replace: true })}
+                cancel={() => setDeleting(false)}
+                reload={() => {
+                  setDeleting(false);
+                  void record.reload();
+                }}
+              >
+                <p>
+                  {row.title} · 등록 후 수정하거나 다른 기록에 연결한 사건은 삭제할 수 없어요.
+                  삭제한 항목의 생성·삭제 감사 기록은 남아요.
+                </p>
+              </MisregistrationDelete>
+            )}
             <TaskNavigation
               label="사건 작업 바로가기"
               sections={[

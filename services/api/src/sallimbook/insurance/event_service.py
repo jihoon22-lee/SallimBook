@@ -327,7 +327,17 @@ def get_expense(session, principal, expense_id):
 
 
 def list_expenses(
-    session, principal, *, case_id=None, node_id=None, state=None, cursor=None, limit=50
+    session,
+    principal,
+    *,
+    case_id=None,
+    node_id=None,
+    state=None,
+    claim_policy_id=None,
+    claimed=None,
+    unclaimed_any_policy=False,
+    cursor=None,
+    limit=50,
 ):
     cash.lock_cash_household(session, principal)
     query = select(MedicalExpense).where(MedicalExpense.household_id == principal.household_id)
@@ -339,6 +349,43 @@ def list_expenses(
         if case_id is not None and node.case_id != case_id:
             raise DomainError("NOT_FOUND", "같은 사건의 진료 항목을 선택해 주세요.", 404)
         query = query.where(MedicalExpense.node_id == node_id)
+    if unclaimed_any_policy:
+        if claimed is not None or claim_policy_id is not None:
+            raise DomainError(
+                "INVALID_INSURANCE_INPUT",
+                "전체 계약 검토와 계약별 연결 조건은 따로 선택해 주세요.",
+                422,
+            )
+        linked_any = (
+            select(ClaimExpense.claim_id)
+            .where(
+                ClaimExpense.household_id == principal.household_id,
+                ClaimExpense.expense_id == MedicalExpense.id,
+            )
+            .exists()
+        )
+        query = query.where(~linked_any)
+    if claimed is not None and claim_policy_id is None:
+        raise DomainError(
+            "INVALID_INSURANCE_INPUT", "청구 연결 여부를 확인할 계약을 선택해 주세요.", 422
+        )
+    if claim_policy_id is not None:
+        scoped_entity(session, InsurancePolicy, claim_policy_id, principal)
+        if claimed is not None:
+            # EXISTS preserves one expense even when several claims cite it. All claim
+            # states count as a current evidence link; this says nothing about payment.
+            linked = (
+                select(ClaimExpense.claim_id)
+                .join(InsuranceClaim, InsuranceClaim.id == ClaimExpense.claim_id)
+                .where(
+                    ClaimExpense.household_id == principal.household_id,
+                    ClaimExpense.expense_id == MedicalExpense.id,
+                    InsuranceClaim.household_id == principal.household_id,
+                    InsuranceClaim.policy_id == claim_policy_id,
+                )
+                .exists()
+            )
+            query = query.where(linked if claimed else ~linked)
     if state is not None:
         query = query.join(CashRecord, CashRecord.id == MedicalExpense.cash_record_id).where(
             CashRecord.state == state
@@ -621,18 +668,16 @@ def _claim_responses(session, principal, rows, *, detail=False):
             evidence[link.claim_id].append(link.expense_id)
     schema = ClaimResponse if detail else ClaimListItem
     balances = {}
-    if detail and rows:
+    if rows:
         # Claim allocations must share the claim's case (CLAIM_ALLOCATION_MISMATCH).
         payouts, returns = _payout_sources(session, principal, {row.case_id for row in rows})
         balances = _summary([], payouts, [], returns).claims
     money = ("received_krw", "returned_krw", "net_received_krw")
 
     def amounts(row):
-        if not detail:
-            return {}
         balance = balances.get(str(row.id), calc.ClaimBalance(0, 0, 0))
         return {
-            "expense_ids": evidence[row.id],
+            **({"expense_ids": evidence[row.id]} if detail else {}),
             **{name: krw_string(getattr(balance, name)) for name in money},
         }
 

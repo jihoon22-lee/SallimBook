@@ -50,7 +50,7 @@ class InsurancePolicy(ActorFields, EntityMixin, Base):
         UniqueConstraint("household_id", "id"),
         *actor_constraints("insurance_policies"),
         household_fk("insurance_policies", "policyholder_member_id", "household_members"),
-        household_fk("insurance_policies", "insured_member_id", "household_members"),
+        household_fk("insurance_policies", "insured_member_id", "household_people"),
         household_fk("insurance_policies", "valuation_asset_id", "assets"),
         CheckConstraint("char_length(btrim(insurer)) > 0", name="nonempty_insurer"),
         CheckConstraint("char_length(btrim(product_name)) > 0", name="nonempty_product"),
@@ -156,7 +156,7 @@ class CaseFields:
 
 def case_constraints(table: str):
     return (
-        household_fk(table, "patient_member_id", "household_members"),
+        household_fk(table, "patient_member_id", "household_people"),
         CheckConstraint("char_length(btrim(title)) > 0", name="nonempty_title"),
         CheckConstraint("end_on IS NULL OR end_on >= start_on", name="case_period"),
         CheckConstraint("treatment_state IN ('ongoing','ended')", name="treatment_state"),
@@ -180,7 +180,12 @@ class InsuranceCase(CaseFields, ActorFields, EntityMixin, Base):
 class InsuranceCaseRevision(CaseFields, Base):
     __tablename__ = "insurance_case_revisions"
     __table_args__ = (
-        household_fk("insurance_case_revisions", "case_id", "insurance_cases"),
+        ForeignKeyConstraint(
+            ["household_id", "case_id"],
+            ["insurance_cases.household_id", "insurance_cases.id"],
+            ondelete="CASCADE",
+            name="fk_insurance_case_revisions_case_id",
+        ),
         household_fk("insurance_case_revisions", "changed_by_member_id", "household_members"),
         *case_constraints("insurance_case_revisions"),
         CheckConstraint("version > 0", name="positive_version"),

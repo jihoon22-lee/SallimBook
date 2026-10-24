@@ -74,8 +74,15 @@ export interface SallimBookAuth {
   /** Generated connection code is displayed only on the native protected screen. */
   createConnectionCode(): Promise<NativeAuthResult<{ status: "created" | "cancelled" }>>;
   listAuditEvents(options: {
+    activity?: true;
     query?: NonNullable<operations["listAuditEvents"]["parameters"]["query"]>;
-  }): Promise<NativeAuthResult<NativeFinanceResponse<components["schemas"]["AuditListResponse"]>>>;
+  }): Promise<
+    NativeAuthResult<
+      NativeFinanceResponse<
+        components["schemas"]["AuditListResponse"] | components["schemas"]["ActivityListResponse"]
+      >
+    >
+  >;
   openVaultUI(
     options: NativeVaultEntry,
   ): Promise<NativeAuthResult<{ status: "completed" | "cancelled" }>>;
@@ -266,6 +273,58 @@ export interface SallimBookAuth {
   }): Promise<
     NativeAuthResult<NativeFinanceResponse<components["schemas"]["StockMutationReference"]>>
   >;
+  getPurchasePlan(options: {
+    query?: NonNullable<operations["getPurchasePlan"]["parameters"]["query"]>;
+  }): Promise<
+    NativeAuthResult<NativeFinanceResponse<components["schemas"]["PurchasePlanResponse"]>>
+  >;
+  listConsumableOrders(options: {
+    query?: NonNullable<operations["listConsumableOrders"]["parameters"]["query"]>;
+  }): Promise<
+    NativeAuthResult<NativeFinanceResponse<components["schemas"]["ConsumableOrderListResponse"]>>
+  >;
+  createConsumableOrder(options: {
+    input: components["schemas"]["ConsumableOrderCreate"];
+    idempotencyKey: string;
+  }): Promise<
+    NativeAuthResult<NativeFinanceResponse<components["schemas"]["ConsumableOrderReference"]>>
+  >;
+  getConsumableOrder(options: {
+    orderId: string;
+  }): Promise<
+    NativeAuthResult<NativeFinanceResponse<components["schemas"]["ConsumableOrderResponse"]>>
+  >;
+  updateConsumableOrder(options: {
+    orderId: string;
+    input: components["schemas"]["ConsumableOrderPatch"];
+    ifMatch: string;
+  }): Promise<
+    NativeAuthResult<NativeFinanceResponse<components["schemas"]["ConsumableOrderResponse"]>>
+  >;
+  submitConsumableOrder(options: {
+    orderId: string;
+    input: components["schemas"]["ConsumableOrderSubmit"];
+    ifMatch: string;
+    idempotencyKey: string;
+  }): Promise<
+    NativeAuthResult<NativeFinanceResponse<components["schemas"]["ConsumableOrderReference"]>>
+  >;
+  receiveConsumableOrder(options: {
+    orderId: string;
+    input: components["schemas"]["ConsumableOrderReceive"];
+    ifMatch: string;
+    idempotencyKey: string;
+  }): Promise<
+    NativeAuthResult<NativeFinanceResponse<components["schemas"]["ConsumableOrderReference"]>>
+  >;
+  cancelConsumableOrder(options: {
+    orderId: string;
+    input: components["schemas"]["ConsumableOrderCancel"];
+    ifMatch: string;
+    idempotencyKey: string;
+  }): Promise<
+    NativeAuthResult<NativeFinanceResponse<components["schemas"]["ConsumableOrderReference"]>>
+  >;
   getHomecareStatus(options: {
     query?: NonNullable<operations["getHomecareStatus"]["parameters"]["query"]>;
   }): Promise<
@@ -406,6 +465,14 @@ export interface SallimBookAuth {
   incomeDuplicateCandidates(options: {
     query: NonNullable<operations["incomeDuplicateCandidates"]["parameters"]["query"]>;
   }): Promise<NativeAuthResult<NativeFinanceResponse<components["schemas"]["DuplicateResponse"]>>>;
+  getIncomeInsuranceSource(options: {
+    recordId: string;
+  }): Promise<
+    NativeAuthResult<NativeFinanceResponse<components["schemas"]["IncomeInsuranceSource"]>>
+  >;
+  getRecurringRuleInsuranceLink(options: {
+    ruleId: string;
+  }): Promise<NativeAuthResult<NativeFinanceResponse<components["schemas"]["RuleInsuranceLink"]>>>;
   getIncome(options: {
     recordId: string;
   }): Promise<NativeAuthResult<NativeFinanceResponse<components["schemas"]["CashResponse"]>>>;
@@ -472,6 +539,11 @@ export interface SallimBookAuth {
   getAssetTrends(options: {
     query: operations["getAssetTrends"]["parameters"]["query"];
   }): Promise<NativeAuthResult<NativeFinanceResponse<components["schemas"]["AssetTrendResponse"]>>>;
+  listOverdueObligations(options: {
+    query?: NonNullable<operations["listOverdueObligations"]["parameters"]["query"]>;
+  }): Promise<
+    NativeAuthResult<NativeFinanceResponse<components["schemas"]["OverdueObligationListResponse"]>>
+  >;
   listObligations(options: {
     query: NonNullable<operations["listObligations"]["parameters"]["query"]>;
   }): Promise<
@@ -570,6 +642,18 @@ export interface SallimBookAuth {
     ifMatch: string;
     idempotencyKey: string;
   }): Promise<NativeAuthResult<NativeFinanceResponse<components["schemas"]["SettlementResponse"]>>>;
+  previewPaymentSwitch(options: {
+    input: components["schemas"]["PaymentSwitchInput"];
+    query?: NonNullable<operations["previewPaymentSwitch"]["parameters"]["query"]>;
+  }): Promise<
+    NativeAuthResult<NativeFinanceResponse<components["schemas"]["PaymentSwitchPreview"]>>
+  >;
+  applyPaymentSwitch(options: {
+    ruleId: string;
+    input: components["schemas"]["PaymentSwitchApply"];
+    ifMatch: string;
+    idempotencyKey: string;
+  }): Promise<NativeAuthResult<NativeFinanceResponse<components["schemas"]["MutationReference"]>>>;
   getCardPaymentLinks(options: {
     resourceId: operations["getCardPaymentLinks"]["parameters"]["path"]["resource_id"];
     query?: NonNullable<operations["getCardPaymentLinks"]["parameters"]["query"]>;
@@ -582,6 +666,20 @@ export interface SallimBookAuth {
   }): Promise<
     NativeAuthResult<NativeFinanceResponse<components["schemas"]["PaymentLinksResponse"]>>
   >;
+  listHouseholdPeople(options: {
+    query?: NonNullable<operations["listHouseholdPeople"]["parameters"]["query"]>;
+  }): Promise<NativeAuthResult<NativeFinanceResponse<components["schemas"]["PersonListResponse"]>>>;
+  createHouseholdPerson(options: {
+    input: components["schemas"]["PersonCreate"];
+    idempotencyKey: string;
+  }): Promise<
+    NativeAuthResult<NativeFinanceResponse<components["schemas"]["PersonCreatedReference"]>>
+  >;
+  updateHouseholdPerson(options: {
+    personId: string;
+    input: components["schemas"]["PersonPatch"];
+    ifMatch: string;
+  }): Promise<NativeAuthResult<NativeFinanceResponse<components["schemas"]["PersonResponse"]>>>;
   listInsuranceCases(options: {
     query?: NonNullable<operations["listInsuranceCases"]["parameters"]["query"]>;
   }): Promise<NativeAuthResult<NativeFinanceResponse<components["schemas"]["CaseListResponse"]>>>;
@@ -781,6 +879,14 @@ export interface SallimBookAuth {
   }): Promise<
     NativeAuthResult<NativeFinanceResponse<components["schemas"]["MedicalNodeResponse"]>>
   >;
+  deleteInsuranceCase(options: {
+    caseId: string;
+    ifMatch: string;
+  }): Promise<NativeAuthResult<NativeFinanceResponse<null>>>;
+  deleteInsurancePolicy(options: {
+    policyId: string;
+    ifMatch: string;
+  }): Promise<NativeAuthResult<NativeFinanceResponse<null>>>;
   deleteMedicalNode(options: {
     caseId: string;
     nodeId: string;

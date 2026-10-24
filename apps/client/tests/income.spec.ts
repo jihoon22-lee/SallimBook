@@ -29,10 +29,12 @@ test("income summary separates earned and insurance inflow and filters only the 
   await expect(page.getByRole("link", { name: "급여 · 3,000,000원", exact: true })).toBeVisible();
   await expect(summary).toContainText("4,000,000원");
   await page.reload();
+  await openDisclosure(page, "수입 기록 찾기");
   await expect(page.getByRole("combobox", { name: "수입 구성원 필터", exact: true })).toHaveValue(
     uid(2),
   );
   await page.getByRole("button", { name: "수입 필터 초기화", exact: true }).click();
+  await page.getByRole("button", { name: "필터 닫기", exact: true }).click();
   await page.getByRole("button", { name: "수입 더 보기", exact: true }).click();
   await expect(page.getByRole("link", { name: "상여 · 200,000원", exact: true })).toBeVisible();
   expect(state.writes).toHaveLength(0);
@@ -167,11 +169,19 @@ test("insurance projections offer source navigation and no income mutation contr
   page,
 }) => {
   const state = await mockCashflow(page);
+  state.insuranceSources.set(uid(42), {
+    record_id: uid(42),
+    payout_id: uid(1100),
+    return_id: null,
+    original_allocation_id: null,
+    allocations: [
+      { id: uid(2100), case_id: uid(90), case_title: "합성 사건", amount_krw: "800000" },
+    ],
+  });
   await page.goto(`/income/${uid(42)}`);
-  await expect(page.getByRole("link", { name: "보험 사건에서 관리", exact: true })).toHaveAttribute(
-    "href",
-    "/insurance/cases",
-  );
+  await expect(
+    page.getByRole("link", { name: "실제 입금 원본과 전체 배분", exact: true }),
+  ).toHaveAttribute("href", `/insurance/payouts/${uid(1100)}`);
   await expect(page.getByRole("link", { name: "수입 정정", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "수입 반환 기록", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "무효 처리 검토", exact: true })).toHaveCount(0);

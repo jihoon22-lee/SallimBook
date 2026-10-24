@@ -1,3 +1,5 @@
+import { LastModified } from "../../shared/RecordActor";
+import { NameSearch } from "../../shared/NameSearch";
 import { TaskNavigation } from "../../shared/TaskLayout";
 import { Icon } from "../../shared/Icon";
 import { useCallback, useState } from "react";
@@ -26,9 +28,11 @@ import {
 } from "./HomecareSupport";
 import { DeleteHomecare } from "./DeleteHomecare";
 import { DeviceLinks } from "./DeviceLinks";
-import { StockMovements } from "./StockPages";
+import { StockEditor, StockMovements } from "./StockPages";
 import { TodayConsumables } from "./TodayConsumables";
 import { useUnsavedChangesGuard } from "../../shared/UnsavedChanges";
+import { stateFlag, useRouteNotice } from "../../shared/routeNotice";
+import { useHomecareOrigin } from "./HomecareOutcome";
 import { FormError, useSubmitAttempt } from "../../shared/formValidation";
 export function ConsumableSummary({ row }: { row: Consumable }) {
   return (
@@ -64,6 +68,7 @@ export function ConsumableSummary({ row }: { row: Consumable }) {
           <dt>소모품 메모</dt>
           <dd>{row.note || "미입력"}</dd>
         </div>
+        <LastModified record={row} />
       </dl>
       <p className="muted">
         여러 기기가 같은 재고를 사용해요. 재고 부족 표시가 없어도 한 번 교체할 수량보다 적으면
@@ -72,7 +77,15 @@ export function ConsumableSummary({ row }: { row: Consumable }) {
     </>
   );
 }
-function ConsumableEditor({ initial }: { initial?: Consumable }) {
+export function ConsumableEditor({
+  initial,
+  onSaved,
+  onCancel,
+}: {
+  initial?: Consumable;
+  onSaved?: (row: Consumable) => void;
+  onCancel?: () => void;
+}) {
   const [dirty, setDirty] = useState(false);
   const guard = useUnsavedChangesGuard(dirty);
   const api = useHomecareApi();
@@ -122,7 +135,12 @@ function ConsumableEditor({ initial }: { initial?: Consumable }) {
     );
     if (row && command.mounted.current) {
       guard.release();
-      navigate(`/consumables/${row.id}`, { replace: true });
+      if (onSaved) onSaved(row);
+      else
+        navigate(`/consumables/${row.id}`, {
+          replace: true,
+          state: !base ? { consumableCreated: true } : null,
+        });
     }
   }
   async function compare() {
@@ -240,19 +258,34 @@ function ConsumableEditor({ initial }: { initial?: Consumable }) {
         >
           {base ? "소모품 수정 저장" : "소모품 등록"}
         </button>
+        {onCancel && (
+          <button
+            type="button"
+            disabled={command.busy}
+            onClick={() => {
+              guard.release();
+              onCancel();
+            }}
+          >
+            소모품 등록 취소
+          </button>
+        )}
       </form>
     </section>
   );
 }
 function ConsumableList() {
+  const origin = useHomecareOrigin();
   const api = useHomecareApi();
   const [params, setParams] = useSearchParams();
   const status =
     params.get("status") === "all" ? "all" : params.get("status") === "ended" ? "ended" : "active";
+  const q = params.get("q") ?? "";
   const list = usePagedList(
     useCallback(
-      (cursor?: string) => api.listConsumables({ query: { status, cursor, limit: 50 } }),
-      [api, status],
+      (cursor?: string) =>
+        api.listConsumables({ query: { status, cursor, limit: 50, ...(q ? { q } : {}) } }),
+      [api, status, q],
     ),
     undefined,
     "consumables",
@@ -273,10 +306,20 @@ function ConsumableList() {
         aria-label="소모품 규격 목록"
       >
         <h2>공용 재고·규격 목록</h2>
+        <NameSearch label="소모품 이름·규격 검색" />
         <div className="form-field">
           <label>
             소모품 사용 상태
-            <select value={status} onChange={(e) => setParams({ status: e.target.value })}>
+            <select
+              value={status}
+              onChange={(e) =>
+                setParams((previous) => {
+                  const next = new URLSearchParams(previous);
+                  next.set("status", e.target.value);
+                  return next;
+                })
+              }
+            >
               {Object.entries(statuses).map(([value, label]) => (
                 <option value={value} key={value}>
                   {label}
@@ -310,6 +353,7 @@ function ConsumableList() {
                   <Link
                     className="button-link secondary-button"
                     to={`/consumables/${row.id}/stock/new`}
+                    state={origin}
                   >
                     입고·재고 조정 기록
                   </Link>
@@ -340,6 +384,7 @@ export function ConsumableListPage() {
           <Link className="button-link" to="/consumables/new">
             소모품 등록하기
           </Link>
+          <Link to="/purchase-plan">공용 구매 계획·주문</Link>
           <Link to="/appliances">가전 관리</Link>
         </div>
       }
@@ -359,6 +404,9 @@ export function ConsumableNewPage() {
   );
 }
 function ConsumableDetail({ id, edit }: { id: string; edit: boolean }) {
+  const origin = useHomecareOrigin();
+  const created = useRouteNotice(stateFlag("consumableCreated"));
+  const [setupDone, setSetupDone] = useState(false);
   const api = useHomecareApi();
   const navigate = useNavigate();
   const resource = useResource(
@@ -385,11 +433,14 @@ function ConsumableDetail({ id, edit }: { id: string; edit: boolean }) {
               <h2>{row.name}</h2>
               <div className="primary-action-row">
                 {row.status === "active" && (
-                  <Link className="button-link" to={`/consumables/${id}/stock/new`}>
+                  <Link className="button-link" to={`/consumables/${id}/stock/new`} state={origin}>
                     입고·재고 조정 기록
                   </Link>
                 )}
                 <Link to={`/consumables/${id}/edit`}>소모품 정보 수정·사용 종료</Link>
+                <Link to={`/consumable-orders?consumable_id=${id}&state=all`} state={origin}>
+                  구매 예정·주문 이력
+                </Link>
               </div>
               <ConsumableSummary row={row} />
               <DeleteHomecare
@@ -405,6 +456,17 @@ function ConsumableDetail({ id, edit }: { id: string; edit: boolean }) {
                 listPath="/consumables?status=all"
               />
             </section>
+            {created && !setupDone && (
+              <StockEditor
+                initial={row}
+                initialSetup
+                onSaved={() => {
+                  setSetupDone(true);
+                  void resource.reload();
+                }}
+                onCancel={() => setSetupDone(true)}
+              />
+            )}
             <DeviceLinks consumable={row} />
             <StockMovements consumable={row} />
           </>

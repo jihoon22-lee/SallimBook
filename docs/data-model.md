@@ -332,3 +332,38 @@ BEFORE guard는 가계 잠금과 수명주기/동결을 검사하고 deferred tr
 납부가 있는 회차는 FK로도 지울 수 없다. downgrade는 0015의 트리거 함수를 복원한다.
 
 `0018_install_device`는 `registered_devices.install_key_hash`(Android 설치 key의 SHA-256, 64자)를 더하고 Android 행에만 둘 수 있게 검사 제약을 건다. 같은 revision이 `install_session_id`(그 설치의 마지막 로그인 세션 ID, 외래 키 없음)를 더하고 key가 있는 행에만 둘 수 있게 한다. 이 값이 있는 행은 그 세션만 인정하므로 다시 로그인한 설치의 이전 세션은 세션 행을 쓰거나 잠그지 않고 끝난다. downgrade는 두 열과 제약을 지운다. 이전 API는 요청의 `install` 필드를 422로 거부하므로 새 APK는 이전 서버에 로그인할 수 없다. 폰을 업데이트한 뒤에는 서버를 되돌리지 않는다(운영 runbook).
+
+## 0019 · 보험의 가족 대상
+
+`household_people`는 household_id, nullable member_id, nullable display_name,
+relation(member/child/parent/other), archived_at, 생성/수정 member ID와 공통 entity 필드로
+구성한다. 로그인 연결 행은 id=member_id·display_name=null·relation=member이고,
+독립 가족은 member_id=null·비어 있지 않은 이름·child/parent/other다. member_id는 unique,
+이름은 unique가 아니다. household/member/작성자 FK를 DB에서 강제한다.
+보험계약 insured와 사건·사건 revision patient의 세 FK만 이 테이블을 참조한다.
+로그인 구성원·계약자·actor·금융 소유자 관계는 바꾸지 않는다.
+상세 근거와 downgrade 제약은 [가족 모델 ADR](adr/household-people.md)을 따른다.
+
+
+### 0020 보험 오등록 삭제
+
+`insurance_case_revisions`의 사건 FK만 CASCADE이며, 변경 불가 트리거가 부모가 이미
+삭제된 version 1의 생성 스냅샷 제거만 허용한다. 부모가 존재하는 이력 DELETE와 모든
+UPDATE는 금지한다. `insurance_cases` / `insurance_policies`에는 version > 1의 DELETE를
+거부하는 트리거를 둔다. 비용·청구·지급·진료·보장·보험료·문서 참조의 RESTRICT는 유지한다.
+[설계 결정](adr/insurance-misregistration.md)에 삭제와 감사 보존 범위를 기록한다.
+
+## P16 구매 예정·주문·입고
+
+Issue #169의 `0021_consumable_orders`는 기존 공용 재고 원장을 변경하지 않고 `consumable_orders`를 추가한다.
+주문은 household/consumable 복합 FK, 작성·수정·주문·입고 구성원의 동일 가계 FK, 양수 정수 수량, nullable 정수 원 단가와 HTTPS 구매 링크를 가진다.
+state는 planned/ordered/received/cancelled, 실제 주문·입고일은 date, 작성·수정 시각은 UTC timestamp다.
+
+주문 한 건의 `stock_movement_id`는 같은 가계·소모품의 receipt 한 건과만 연결되며 UNIQUE로 재사용을 막는다.
+DB trigger는 예정에서 시작하는 상태 전이·버전 증가·불변 신원·완료/취소 이력 보존을 검사한다.
+입고 시 receipt 종류·소모품·수량·실제 날짜·기록자·단가·구매 링크가 주문과 일치해야 한다.
+재고 원장의 기존 캐시·불변 이벤트 제약과 멱등 예약을 같은 트랜잭션에서 사용한다.
+주문 이력이 있으면 소모품 단위 변경·소모품 삭제도 막아 과거 수량의 의미를 보존한다.
+
+기존 자료의 변환은 없다. 0021에서 주문 행이 생기면 downgrade는 자료 유실을 막기 위해 거부하며,
+빈 상태의 migration 왕복과 이전 revision의 재고 자료 보존을 검사한다. 주문의 취소는 판매처 취소나 환불을 자동 처리하지 않는다.

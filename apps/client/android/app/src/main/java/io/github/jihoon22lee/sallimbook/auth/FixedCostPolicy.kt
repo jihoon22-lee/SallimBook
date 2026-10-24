@@ -71,13 +71,17 @@ internal object FixedCostPolicy {
     }
     private data class Route(val method: String, val path: String, val version: Boolean = false, val query: Boolean = false, val status: Int = 200)
     private val routes = mapOf(
+        FinanceOperation.PREVIEW_PAYMENT_SWITCH to Route("POST", "/api/v1/payment-switch/preview", query = true),
+        FinanceOperation.APPLY_PAYMENT_SWITCH to Route("POST", "/api/v1/payment-switch/rules/{ruleId}", version = true),
         FinanceOperation.LIST_RECURRING_RULES to Route("GET", "/api/v1/recurring-rules", query = true),
         FinanceOperation.CREATE_RECURRING_RULE to Route("POST", "/api/v1/recurring-rules", status = 201),
+        FinanceOperation.GET_RECURRING_RULE_INSURANCE_LINK to Route("GET", "/api/v1/recurring-rules/{ruleId}/insurance-link"),
         FinanceOperation.GET_RECURRING_RULE to Route("GET", "/api/v1/recurring-rules/{ruleId}"),
         FinanceOperation.CHANGE_RECURRING_RULE to Route("PATCH", "/api/v1/recurring-rules/{ruleId}", version = true),
         FinanceOperation.END_RECURRING_RULE to Route("POST", "/api/v1/recurring-rules/{ruleId}/end", version = true),
         FinanceOperation.DELETE_RECURRING_RULE to Route("DELETE", "/api/v1/recurring-rules/{ruleId}", version = true, status = 204),
         FinanceOperation.GENERATE_OBLIGATIONS to Route("POST", "/api/v1/obligations/generate", status = 201),
+        FinanceOperation.LIST_OVERDUE_OBLIGATIONS to Route("GET", "/api/v1/obligations/overdue", query = true),
         FinanceOperation.LIST_OBLIGATIONS to Route("GET", "/api/v1/obligations", query = true),
         FinanceOperation.FIXED_COST_SUMMARY to Route("GET", "/api/v1/obligations/summary", query = true),
         FinanceOperation.GET_OBLIGATION to Route("GET", "/api/v1/obligations/{obligationId}"),
@@ -103,7 +107,22 @@ internal object FixedCostPolicy {
             row["amount_mode"] == "fixed" && row["expected_amount_krw"] == null ||
             (row["currency_reference"] == null) != (row["foreign_amount_reference"] == null)) invalid()
     }
+    private val digest: FixedField = { if (it !is String || !Regex("[0-9a-f]{64}").matches(it)) invalid() }
+    private fun switchInput(value: Any?, apply: Boolean): Map<String, Any?> {
+        val fields = mapOf("source_kind" to choice("account", "card"), "source_id" to id,
+            "target_kind" to choice("account", "card"), "target_id" to id, "effective_on" to date) +
+            if (apply) mapOf("preview_digest" to digest, "reason" to reason) else emptyMap()
+        val row = shape(value, fields)
+        if (row["source_kind"] == row["target_kind"] && row["source_id"] == row["target_id"]) invalid()
+        return row
+    }
+    private fun switchRow(value: Any?): Map<String, Any?> = shape(value, mapOf("id" to id, "version" to positive,
+        "title" to text(120), "periods" to records(::ruleVersion, 10_000, 1), "unchanged_period_count" to count,
+        "update_occurrence_count" to count, "preserved_past_count" to count, "preserved_paid_count" to count,
+        "preserved_manual_count" to count, "blocked_reason" to nullable(choice("INITIAL_PERIOD_START")), "preview_digest" to digest))
     private fun input(operation: FinanceOperation, value: Any?): Map<String, Any?> = when (operation) {
+        FinanceOperation.PREVIEW_PAYMENT_SWITCH -> switchInput(value, false)
+        FinanceOperation.APPLY_PAYMENT_SWITCH -> switchInput(value, true)
         FinanceOperation.CREATE_RECURRING_RULE -> {
             val row = shape(value, termsFields() + mapOf("effective_from" to date, "effective_until" to nullable(date), "end_reason" to nullable(reason)), requiredTerms + "effective_from")
             terms(row)
@@ -136,25 +155,26 @@ internal object FixedCostPolicy {
         if (value == null) { if (monthRequired) invalid(); return "" }
         val fields = if (operation == FinanceOperation.FIXED_COST_SUMMARY) mapOf("month" to month) else
             mapOf("cursor" to nullable(if (operation == FinanceOperation.OBLIGATION_HISTORY) positive else id), "limit" to { item: Any? -> integer(item, 1, 200) }) +
-                if (monthRequired) mapOf("month" to month) else emptyMap()
+                if (monthRequired) mapOf("month" to month) else if (operation == FinanceOperation.LIST_RECURRING_RULES) mapOf("q" to nullable(NameSearchQuery::validate)) else emptyMap()
         val row = shape(value, fields, if (monthRequired) setOf("month") else emptySet()).filterValues { it != null }
-        return if (row.isEmpty()) "" else "?" + row.toSortedMap().entries.joinToString("&") { "${it.key}=${it.value}" }
+        return if (row.isEmpty()) "" else "?" + row.toSortedMap().entries.joinToString("&") { "${it.key}=${NameSearchQuery.value(it.key, it.value)}" }
     }
     fun prepare(operation: FinanceOperation, value: Any?): FinanceRequest {
         val route = routes[operation] ?: invalid()
         val args = obj(value)
         val variables = Regex("\\{([A-Za-z]+)\\}").findAll(route.path).map { it.groupValues[1] }.toList()
         val write = route.method != "GET"
+        val idem = write && operation != FinanceOperation.PREVIEW_PAYMENT_SWITCH
         // A delete is a write without a body: it still carries its version and key.
         val body = write && route.method != "DELETE"
         val required = variables.toSet() + (if (route.version) setOf("ifMatch") else emptySet()) +
-            (if (write) setOf("idempotencyKey") else emptySet()) + (if (body) setOf("input") else emptySet())
+            (if (idem) setOf("idempotencyKey") else emptySet()) + (if (body) setOf("input") else emptySet())
         if (!args.keys.containsAll(required) || !(required + if (route.query) setOf("query") else emptySet()).containsAll(args.keys)) invalid()
         var path = route.path
         variables.forEach { name -> path = path.replace("{$name}", FinancePolicy.id(args[name])) }
         if (route.query) path += query(operation, args["query"])
         return FinanceRequest(route.method, path, if (body) input(operation, args["input"]) else null,
-            if (route.version) tag(args["ifMatch"]) else null, if (write) key(args["idempotencyKey"]) else null)
+            if (route.version) tag(args["ifMatch"]) else null, if (idem) key(args["idempotencyKey"]) else null)
     }
     private fun parsedQuery(raw: String, operation: FinanceOperation): Map<String, Any?> {
         if (raw.isEmpty()) invalid()
@@ -162,14 +182,14 @@ internal object FixedCostPolicy {
         for (part in raw.split('&')) {
             val pair = part.split('=', limit = 2)
             if (pair.size != 2 || pair[0] in result) invalid()
-            result[pair[0]] = if (pair[0] == "limit" || pair[0] == "cursor" && operation == FinanceOperation.OBLIGATION_HISTORY) pair[1].toLongOrNull() ?: invalid() else pair[1]
+            result[pair[0]] = if (pair[0] == "limit" || pair[0] == "cursor" && operation == FinanceOperation.OBLIGATION_HISTORY) pair[1].toLongOrNull() ?: invalid() else if (pair[0] == "q") NameSearchQuery.decode(pair[1]) else pair[1]
         }
         return result
     }
     fun httpAllowed(method: String, path: String, body: Any?, ifMatch: String?, idempotencyKey: String?): Boolean {
         try {
             val uri = URI(path)
-            if (uri.isAbsolute || uri.rawAuthority != null || uri.rawFragment != null || '%' in path || '\\' in path || path.any { it.isWhitespace() || it.code < 32 }) return false
+            if (uri.isAbsolute || uri.rawAuthority != null || uri.rawFragment != null || '%' in uri.rawPath || '\\' in path || path.any { it.isWhitespace() || it.code < 32 }) return false
             for ((operation, route) in routes) {
                 if (route.method != method) continue
                 val template = route.path.split('/'); val segments = uri.rawPath.split('/')
@@ -178,10 +198,10 @@ internal object FixedCostPolicy {
                 if (!template.zip(segments).all { (expected, actual) ->
                     if (expected.startsWith('{')) { args[expected.substring(1, expected.length - 1)] = actual; true } else expected == actual
                 }) continue
-                if ((ifMatch != null) != route.version || (idempotencyKey != null) != (method != "GET")) return false
+                if ((ifMatch != null) != route.version || (idempotencyKey != null) != (method != "GET" && operation != FinanceOperation.PREVIEW_PAYMENT_SWITCH)) return false
                 if (route.version) args["ifMatch"] = ifMatch
                 if (method == "GET" || method == "DELETE") { if (body != null) return false } else args["input"] = body
-                if (method != "GET") args["idempotencyKey"] = idempotencyKey
+                if (method != "GET" && operation != FinanceOperation.PREVIEW_PAYMENT_SWITCH) args["idempotencyKey"] = idempotencyKey
                 uri.rawQuery?.let { if (!route.query) invalid(); args["query"] = parsedQuery(it, operation) }
                 val expected = prepare(operation, args)
                 return expected.path == path && expected.body == body && expected.ifMatch == ifMatch && expected.idempotencyKey == idempotencyKey
@@ -236,9 +256,32 @@ internal object FixedCostPolicy {
         if (operation == FinanceOperation.DELETE_RECURRING_RULE) { if (value != null) invalid(); return null }
         val uri = URI(request.path); val target = uri.path.split('/').getOrNull(4)
         return when (operation) {
+            FinanceOperation.PREVIEW_PAYMENT_SWITCH -> page(value, ::switchRow).also { row ->
+                val source = request.body ?: invalid()
+                (row["items"] as List<*>).forEach { item ->
+                    val periods = obj(item)["periods"] as List<*>
+                    periods.forEach { period -> val p = obj(period)
+                        if (p["${source["source_kind"]}_id"] != source["source_id"] ||
+                            p["effective_until"] != null && (p["effective_until"] as String) <= (source["effective_on"] as String)) invalid()
+                    }
+                }
+            }
+            FinanceOperation.APPLY_PAYMENT_SWITCH -> reference(value).also { if (it["id"] != uri.path.split('/').getOrNull(5)) invalid() }
+            FinanceOperation.GET_RECURRING_RULE_INSURANCE_LINK -> shape(value, mapOf("rule_id" to id,
+                "link" to nullable { link -> shape(link, mapOf("id" to id, "policy_id" to id,
+                    "product_name" to text(120), "insurer" to text(120), "policy_status" to choice("active", "ended", "lapsed"),
+                    "active" to bool, "ended_at" to nullable(timestamp))); Unit })).also { if (it["rule_id"] != target) invalid() }
             FinanceOperation.LIST_RECURRING_RULES -> page(value, ::rule)
             FinanceOperation.GET_RECURRING_RULE -> rule(value).also { if (it["id"] != target) invalid() }
             FinanceOperation.GENERATE_OBLIGATIONS -> shape(value, mapOf("id" to id, "version" to { integer(it, 1, 1) }, "items" to records({ reference(it); Unit }, 2000)))
+            FinanceOperation.LIST_OVERDUE_OBLIGATIONS -> shape(value, mapOf("as_of" to date,
+                "items" to records({ obligation(it); Unit }), "next_cursor" to nullable(id))).also { row ->
+                val asOf=row["as_of"] as String
+                if ((row["items"] as List<*>).any { item -> val item=obj(item)
+                    item["scheduled_date"] as String >= asOf || item["status"] !in setOf("unpaid","partial") ||
+                    item["schedule_state"]!="active" || item["skipped"]!=false || item["manually_completed"]!=false
+                }) invalid()
+            }
             FinanceOperation.LIST_OBLIGATIONS -> page(value, ::obligation).also { row ->
                 val month = parsedQuery(uri.rawQuery, operation)["month"]
                 if ((row["items"] as List<*>).any { (obj(it)["scheduled_date"] as String).take(7) != month }) invalid()

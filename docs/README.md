@@ -64,6 +64,8 @@ GitHub Issue는 작업 진행 상태, backlog.json은 최초 구현 계획이다
 
 - [보관함 상태·카드 진입 화면 검증](testing/vault-overview.md) — 안전한 metadata와 플랫폼별 보호 화면 연결
 
+- [결제수단 일괄 변경](testing/payment-method-switch.md) — 현재·미래 조건 보존, 예외 회차 유지, 실패/충돌 행 재검토
+- [읽기용 자료·연간 가족별 참고 요약](testing/readable-reports.md) — 영역·기간 선택, 이름·관계·서울 시각, 실제 금전 정산
 - [사용자 내보내기 화면 검증](testing/exports-client.md) — JSON·CSV·선택 문서 ZIP과 플랫폼별 저장 경계
 
 설정과 감사 이력 화면·26개 경로 확인은 [설정·감사 UI 검증](testing/settings-audit.md)을 참고합니다.
@@ -88,3 +90,7 @@ GitHub KVM 계측의 조건·정제 근거는 [Android CI](testing/android-ci.md
 
 인증·보관함 복구·CVC의 신뢰 경계와 미검증 가정은
 [SB-009 위협모델 설계 리뷰](testing/threat-model-review.md)에 추적합니다.
+
+- [Android 로컬 CVC 활성화·별도 보안 검토](testing/local-cvc-release.md) — 네이티브 동의·매회 인증·외부 경로 부재와 검증 수준
+
+- [현행 릴리스 업그레이드 리허설](testing/current-upgrade-rehearsal.md) — 이전 검사기 의존성, 가족 backfill·새 주문 표와 기존 행 보존

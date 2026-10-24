@@ -212,7 +212,7 @@ test("native payout allocation correction and return lifecycle use all fifteen r
   await page.getByLabel("보험금 수령 금액 (원)", { exact: true }).fill("100");
   await page.getByRole("combobox", { name: "배분 사건", exact: true }).selectOption(uid(90));
   await page.getByRole("combobox", { name: "배분 보험계약", exact: true }).selectOption(uid(80));
-  await page.getByLabel("사건 배분금액 (원)", { exact: true }).fill("100");
+  await page.getByRole("button", { name: "받은 전액을 이 사건에 배분", exact: true }).click();
   await page
     .getByLabel("실제 입금 한 건과 같은 합계의 사건별 배분을 확인했어요.", { exact: true })
     .check();
@@ -324,4 +324,27 @@ test("native cancelled late receipt retains the operation key and never applies 
   expect(state.expenses).toHaveLength(6);
   expect(state.writes[0]!.key).toBe(state.writes[1]!.key);
   expect(native.http).toEqual([]);
+});
+
+test("native pristine case deletion sends a named command and a strong version without web HTTP", async ({
+  page,
+}) => {
+  const state = await mockInsuranceEvents(page);
+  state.core.nodes = [];
+  state.expenses = [];
+  state.claims = [];
+  state.payouts = [];
+  const native = await mockNativeInsurance(page, state);
+  await page.goto(`/insurance/cases/${uid(90)}`);
+  await page.getByRole("button", { name: "오등록 사건 삭제 검토", exact: true }).click();
+  await page
+    .getByLabel("연결 기록과 변경 이력이 없는 오등록 항목임을 확인했어요.", { exact: true })
+    .check();
+  await page.getByRole("button", { name: "오등록 사건 삭제", exact: true }).click();
+  await expect(page).toHaveURL("/insurance/cases");
+  await called(native, ["deleteInsuranceCase"]);
+  expect(native.calls.find((c) => c.method === "deleteInsuranceCase")?.args).toMatchObject({
+    caseId: uid(90),
+    ifMatch: '"1"',
+  });
 });

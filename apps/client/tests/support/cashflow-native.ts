@@ -11,9 +11,20 @@ export async function mockNativeCashflow(
   const calls: { method: string; args: Args }[] = [];
   const http: string[] = [];
   const mapping: Record<string, { method: string; path: (args: Args) => string }> = {
+    previewPaymentSwitch: { method: "POST", path: () => "/payment-switch/preview" },
+    applyPaymentSwitch: { method: "POST", path: (a) => `/payment-switch/rules/${a.ruleId}` },
+    listOverdueObligations: { method: "GET", path: () => "/obligations/overdue" },
     listIncome: { method: "GET", path: () => "/income" },
     incomeSummary: { method: "GET", path: () => "/income/summary" },
     incomeDuplicateCandidates: { method: "GET", path: () => "/income/duplicates" },
+    getIncomeInsuranceSource: {
+      method: "GET",
+      path: (a) => `/income/${a.recordId}/insurance-source`,
+    },
+    getRecurringRuleInsuranceLink: {
+      method: "GET",
+      path: (a) => `/recurring-rules/${a.ruleId}/insurance-link`,
+    },
     getIncome: { method: "GET", path: (a) => `/income/${a.recordId}` },
     incomeHistory: { method: "GET", path: (a) => `/income/${a.recordId}/history` },
     createIncome: { method: "POST", path: () => "/income" },

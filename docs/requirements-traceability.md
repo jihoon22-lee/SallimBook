@@ -16,7 +16,7 @@
 | R-09 | SB-017, SB-018, SB-029 | 일반 응답 비밀 없음·종료 참조 | [카드·종료 연결](testing/cashflow-client.md), [보관함 개요](testing/vault-overview.md) |
 | R-10 | SB-008, SB-009, SB-028, SB-029, SB-031, SB-032, SB-039 | G2~G5 / 30초·이탈 잠금 | [서버](testing/vault-server.md), [암호 벡터](testing/native-vault-crypto.md), [Android 수명](testing/native-vault-lifecycle.md), [웹](testing/vault-web.md) |
 | R-11 | SB-006, SB-008, SB-009, SB-029, SB-032, SB-039 | G1/G3 / 실제 기기 | [패스키 웹](testing/passkeys-web.md), [네이티브 정책/미실행 실기기](testing/native-security-proof.md) |
-| R-12 | SB-008, SB-009, SB-030, SB-039 | G4 / 백업·전송 제외 | [로컬 CVC 경계](testing/native-vault-lifecycle.md), [미실행 실기기](testing/native-security-proof.md) |
+| R-12 | SB-008, SB-009, SB-030, SB-039 | G4 / 백업·전송 제외 | [CVC 활성화·별도 보안 검토](testing/local-cvc-release.md), [사용자 후속 실기기](testing/native-security-proof.md) |
 | R-13 | SB-019, SB-023 | 보험료 단일원본·문서권한 | [보험](testing/insurance-client.md), [문서 서버](testing/documents-server.md) |
 | R-14 | SB-020 | 트리 순환·다중계약 | [진료 트리·다중 계약](testing/insurance-client.md) |
 | R-15 | SB-021, SB-022, SB-023 | T-12~T-19 | [보험 비용·수령·반환](testing/insurance-client.md), [문서](testing/documents-client.md) |
@@ -24,7 +24,7 @@
 | R-17 | SB-025, SB-026, SB-027 | T-20~T-22 | [재고 불변식](testing/homecare-server.md), [입고·교체 화면](testing/homecare-client.md) |
 | R-18 | SB-011, SB-014, SB-015, SB-017, SB-018, SB-019, SB-021, SB-022, SB-028, SB-033, SB-035 | 도메인 연결 E2E | [생활비 연결](testing/cashflow-client.md), [보험 연결](testing/insurance-client.md), [재고/홈](testing/homecare-client.md) |
 | R-19 | SB-002, SB-005, SB-007, SB-012, SB-017, SB-026, SB-034, SB-035 | T-22/T-23 / 종료·정정 | [월 정정](testing/monthly-assets-client.md), [재전송·충돌](testing/cashflow-client.md), [재고 동시성](testing/homecare-server.md), [감사 조회](testing/settings-audit.md), [네이티브 감사 경계](testing/native-audit.md) |
-| R-20 | SB-009, SB-023, SB-032, SB-037, SB-039 | G6 / 복원·민감export 제외 | [첨부 권한](testing/documents-server.md), [내보내기 서버](testing/exports-server.md), [웹](testing/exports-client.md), [Android](testing/native-exports.md) |
+| R-20 | SB-009, SB-023, SB-032, SB-037, SB-039 | G6 / 복원·민감export 제외 | [첨부 권한](testing/documents-server.md), [내보내기 서버](testing/exports-server.md), [읽기용·연간 요약](testing/readable-reports.md), [웹](testing/exports-client.md), [Android](testing/native-exports.md) |
 | R-21 | SB-001, SB-036, SB-038 | 정식서명·HTTPS·업그레이드 | [고정 도구/실행](development-environment.md), [운영·배포 인수 기준](deployment-backup-operations.md) |
 | R-22 | SB-002, SB-004, SB-007, SB-010, SB-013, SB-014, SB-016, SB-021, SB-022, SB-026, SB-035 | T-01~T-24 | [T-01~24 명세](testing-and-acceptance.md), [공통 fixture](../packages/test-fixtures/README.md) |
 
@@ -45,3 +45,5 @@ Issue #87은 R-01/R-02의 처음 시작과 배우자 연결을 웹/Android에서
 SB-009/#18의 계정·보관함 복구 분리, CVC 외부 경로 부재와 키 흐름 검토는
 [위협모델 설계 리뷰](testing/threat-model-review.md)에 연결합니다. 설계 리뷰 완료는 G1~G6의
 실기기·운영 인수를 대신하지 않으며 각 미검증 가정의 담당 Issue를 계속 유지합니다.
+
+P18 / [#175](https://github.com/jihoon22-lee/SallimBook/issues/175): R-01·R-02·R-08·R-09·R-18·R-19·R-22의 추가 편의 흐름인 결제수단 일괄 변경. 기존 종료 영향 확인을 유지하며 현재·미래 조건 및 납부/수동 예외 원본을 보존한다. [구현·검증 근거](testing/payment-method-switch.md).
