@@ -94,14 +94,29 @@ python -m ops.schedule activate /PRIVATE/schedule-v001
 ```
 
 `validate`는 파일 hash, exact unit 내용, 운영 소스 및 `systemd-analyze --user verify`를 검사한다.
-`install`은 사용자 unit 검색 경로의 기존 같은 이름 파일/drop-in/활성 링크가 있으면 거부한다. 새 9개
-파일만 배타적으로 생성하고 `daemon-reload`한다. 서비스나 타이머를 시작하지 않는다. `activate`는 설치
-파일이 그대로인지 다시 확인하고, unit에 drop-in 디렉터리가 있거나 systemd가 drop-in을 로드했으면(`DropInPaths`)
-거부한 뒤 전용 startup 1개와 timer 4개만 `enable --now`한다. 이 도구는 drop-in을 렌더하지 않는다. 디스크 검사는 health의
-첫 단계라서 예전의 수동 `PROJECT-health.service.d/`는 전환 전에 지워야 한다([런북](../operations-runbook.md)). 부분 실패 시 이번에
+`install`은 사용자 unit 검색 경로의 기존 같은 이름 파일/drop-in/활성 링크를 거부하되,
+아래 WRG startup 보호 파일만 정확히 확인하여 보존한다. 새 9개 unit 파일만 배타적으로 생성하고
+`daemon-reload`한다. 서비스나 타이머를 시작하지 않는다. `activate`는 설치 파일과 허용한 보호 파일,
+systemd가 실제 로드한 `DropInPaths`를 다시 대조한 뒤 전용 startup 1개와 timer 4개만
+`enable --now`한다. 이 도구는 drop-in을 생성·수정·삭제하지 않는다. 디스크 검사는 health의
+첫 단계라서 예전의 수동 `PROJECT-health.service.d/`는 전환 전에 별도 보관해야 한다([런북](../operations-runbook.md)). 부분 실패 시 이번에
 시도한 전용 unit만 disable/stop하며 한 unit의 정리가 실패해도 나머지 모두 정리를 시도한다.
 `activation-failed.json`에 각 정리 결과와 남은 unit을 기록한다. 원인을 해결한 뒤 명시적 `activate`를
 재시도할 수 있다. Compose 데이터·볼륨·이미지를 삭제하지 않는다.
+
+WRG 예외는 사용자 unit 디렉터리의
+`sallimbook-prod-startup.service.d/wrg-launch.conf` 하나에만 적용한다. 디렉터리는 소유자 UID의
+0755 일반 디렉터리이고, 파일은 같은 UID의 0600 일반 파일이어야 한다. symlink/hardlink, 다른 파일이나
+하위 디렉터리, 다른 unit·vendor/runtime 경로의 사본은 거부한다. 내용은 `ops.schedule.WRG_LAUNCH_CONTENT`와
+주석·개행까지 바이트 단위로 같아야 한다. WRG의 자동 실행/이번 부팅 시작/중지 표식 세 조건을 유지한다.
+
+설치 당시 보호 파일이 있으면 `installation.json`에 `wrg_launch_preserved: true`를 기록한다.
+활성화 전 파일이 사라지거나 바뀌면 어떤 unit도 enable하기 전에 거부한다. 기존 형식의 영수증과
+WRG 미설치 환경은 계속 지원하며, 설치 후 WRG가 정확한 보호 파일을 추가한 경우에도 systemd가
+그 파일을 로드했다면 허용한다. 설치·활성화 실패 시에도 WRG 파일은 그대로 남고 생성한 unit만
+기존 롤백 정책으로 정리한다. `/var/lib/wrg-shared`와 `/run/wrg-services`는 접근·변경하지 않는다.
+이 예외는 시작 허가를 만드는 기능이 아니다. WRG가 중지한 상태면 startup은 조건 미충족으로
+건너뛸 수 있으며, 실제 시작은 WRG에서 요청해야 한다. `activate` 성공만으로 앱 기동을 주장하지 않는다.
 
 startup의 SDK/APK preflight를 통과해야 나머지 예약 서비스가 시작된다. 이미 준비한 앱 배포가 바뀌면
 기존 baseline 설정과 충돌하므로 최종 배포 후 해당 manifest에 연결한다. 새 앱 소스로 운영 설정을
@@ -209,9 +224,21 @@ ruff check --config services/api/pyproject.toml ops/automation.py ops/automation
 
 시험은 실제 파일 권한·hash·잠금·프로세스 timeout, 비밀 출력 차단, libpq 필수 필드, template0 생성 요청,
 복원 증거 실패 조건, 소유 리소스 정리, candidate 실패/rollback/불확실한 pointer commit, 예약 파일 충돌과
-부분 활성화 실패를 확인한다. 외부 DB/Docker/systemctl 변경은 mock으로 차단한다. 이 단위 시험 통과가
+부분 활성화 실패를 확인한다. WRG 보호 파일의 보존·부재·변조·혼합 파일·권한·링크·검색 경로,
+설치 후 삭제와 설치/활성화 실패 회귀도 임시 파일로 확인한다. 외부 DB/Docker/systemctl 변경은 mock으로 차단한다. 이 단위 시험 통과가
 실제 예약 활성화·새 이미지 빌드·장기 운영·호스트 재부팅 성공을 뜻하지 않는다. 실제 운영 실행은 최종
 배포 소스/manifest/config SHA, 시각, 명령 결과, 장부 경로를 별도 인수 기록에 남긴다.
+
+### 2026-10-24 WRG 보호 파일 공존 검증 (R-21, #45)
+
+- `python3 -m unittest tests.operations.test_schedule -q`: 29개 통과. 설치/활성화 명령은
+  mock, 파일은 임시 경로만 사용했다. 기존 보호 파일의 내용·inode·권한이 성공/실패 때 유지됨을 확인했다.
+- `python3 -m unittest discover -s tests -q`: 272개 통과.
+- 변경 Python 파일의 Ruff, 문서 manifest/링크 검사, `git diff --check` 통과.
+- 운영 WRG 보호 파일은 읽기 전용으로 허용 내용·권한과 일치함을 확인했다. 실제 운영의
+  `ops.schedule install/activate`, unit 재설치, daemon-reload, 재배포·컨테이너 재시작은 하지 않았다.
+- 코드에 허용 목록을 추가한 것이며 현재 고정 운영 checkout의 동작을 바꾸지 않았다.
+  다음 일정 교체는 변경을 포함한 새 운영 checkout과 새 설정/schedule로 수행한다.
 
 ### 2026-10-18 구현 검증 기록
 

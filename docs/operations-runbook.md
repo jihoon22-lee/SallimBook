@@ -100,7 +100,7 @@ CVD 자동 갱신은 manifest 선택을 새 세대에 그대로 복사한다. �
 
 1. 위 절차로 새 이미지와 렌더 디렉터리를 만들고 `docker compose -f NEW/compose.json config --quiet`와 `uv run --project services/api python -m ops.preflight NEW`를 통과시킨 뒤 배포한다.
 2. 검사기 변경이 포함된 병합 커밋으로 깨끗한 새 운영 checkout을 만들고, 그 SHA·새 렌더·새 state 디렉터리로 새 자동화 설정 JSON을 만든다. 기존 설정·checkout·state는 고치지 않고 보존한다(되돌리기용).
-3. `python -m ops.automation validate NEW.json --sha256 NEW_SHA256` → `python -m ops.schedule render NEW.json --sha256 NEW_SHA256 --output NEW_SCHEDULE` → `python -m ops.schedule validate NEW_SCHEDULE` → 기존 unit 파일 정리(별도 운영 절차, `install`은 같은 이름의 파일·drop-in이 있으면 거부하고 `activate`는 drop-in이 붙은 unit을 거부한다) → **수동으로 만든 health 디스크 검사 drop-in 삭제**: `PROJECT-health.service.d/` 디렉터리(안에 `backup-pause-disk-check.conf`가 있다)를 사용자 unit 디렉터리(`~/.config/systemd/user/`)에서 지우고 `systemctl --user daemon-reload`를 실행한다(`install`은 이 디렉터리가 남아 있으면 `UNIT_ALREADY_EXISTS`로 거부한다) → `python -m ops.schedule install NEW_SCHEDULE` → `python -m ops.schedule activate NEW_SCHEDULE` 순서로 실행한다.
+3. `python -m ops.automation validate NEW.json --sha256 NEW_SHA256` → `python -m ops.schedule render NEW.json --sha256 NEW_SHA256 --output NEW_SCHEDULE` → `python -m ops.schedule validate NEW_SCHEDULE` → 기존 unit 파일 정리(별도 운영 절차, WRG의 `sallimbook-prod-startup.service.d/wrg-launch.conf`는 아래 허용 조건을 확인하고 **남겨 둔다**. 그 밖의 같은 이름 파일·drop-in은 기존처럼 거부한다) → **수동으로 만든 health 디스크 검사 drop-in 삭제**: `PROJECT-health.service.d/` 디렉터리(안에 `backup-pause-disk-check.conf`가 있다)를 사용자 unit 디렉터리(`~/.config/systemd/user/`)에서 지우고 `systemctl --user daemon-reload`를 실행한다(`install`은 이 디렉터리가 남아 있으면 `UNIT_ALREADY_EXISTS`로 거부한다) → `python -m ops.schedule install NEW_SCHEDULE` → `python -m ops.schedule activate NEW_SCHEDULE` 순서로 실행한다.
 4. `activate`는 9개 unit을 모두 켠다. 백업 유예(2026-10-18 결정, [v1 완료 계획](v1-completion-plan.md))를 유지하려면 바로 `systemctl --user disable --now PROJECT-backup.timer PROJECT-restore-check.timer`를 실행한다. 디스크 검사 drop-in은 다시 만들지 않는다. health가 디스크 검사를 첫 단계로 하므로 백업이 멈춰 있어도 닿는다.
 5. 새 설정으로 `--task health`를 수동 실행한다. 백업 유예 중에는 서비스·scanner 검사를 통과한 뒤 `BACKUP_MISSING`(새 state에는 백업 기록이 없다) 또는 `BACKUP_STALE`로 끝나는 것이 정상이다. 그 앞의 `SERVICE_SET`·`SCANNER_STALE` 등으로 실패하면 정상이 아니다. 상태·빌드·Docker·백업·첨부 저장소의 디스크 여유(각각 1GiB 이상)는 health의 첫 단계이므로 백업 기록이 없어도 `DISK_SPACE_LOW`가 `BACKUP_MISSING`보다 먼저 나온다. 디스크 부족은 종료 상태 1이라 예약 서비스가 다시 시도하지 않는다.
 
@@ -128,8 +128,48 @@ CVD 자동 갱신은 manifest 선택을 새 세대에 그대로 복사한다. �
    python -m ops.schedule activate ROLLBACK_SCHEDULE
    ```
 
-   그다음 위 배포 4단계처럼 `activate`가 켠 backup·restore-check 타이머를 다시 끈다. 이전 운영 checkout의 health가 디스크 검사를 첫 단계로 하지 않는 버전(이 변경 이전)이면 백업 유예 중 디스크 검사가 닿지 않으므로, 그 `activate`가 끝난 **뒤에** 기존 수동 drop-in(`PROJECT-health.service.d/backup-pause-disk-check.conf`)을 이전 설정 경로·해시로 다시 설치하고 `systemctl --user daemon-reload`를 실행한다(`activate`는 drop-in이 붙은 unit을 거부하므로 순서를 바꾸지 않는다). 이 변경 이후의 checkout이면 따로 할 일이 없다. 끝으로 이전 설정으로 `--task health`를 실행해 위 5단계와 같은 결과인지 확인한다.
+   그다음 위 배포 4단계처럼 `activate`가 켠 backup·restore-check 타이머를 다시 끈다. 이전 운영 checkout의 health가 디스크 검사를 첫 단계로 하지 않는 버전(이 변경 이전)이면 백업 유예 중 디스크 검사가 닿지 않으므로, 그 `activate`가 끝난 **뒤에** 기존 수동 drop-in(`PROJECT-health.service.d/backup-pause-disk-check.conf`)을 이전 설정 경로·해시로 다시 설치하고 `systemctl --user daemon-reload`를 실행한다(`activate`는 drop-in이 붙은 unit을 거부하므로 순서를 바꾸지 않는다). 이 변경 이후의 checkout이면 디스크 검사 drop-in은 필요 없다. 백업 유예용 health override를 쓰는 배포는 해당 정책만 별도로 복원한다. 끝으로 이전 설정으로 `--task health`를 실행해 위 5단계와 같은 결과인지 확인한다.
 5. 되돌린 경우 문서 검사 격리가 다시 해제된 상태로 기록하고 원인을 조사한다.
+
+### WRG 시작 조건을 보존한 일정 재설치 (R-21, #45)
+
+WRG는 부팅 복구와 자동 실행/중지 선택을 관리하고 SallimBook의 startup unit으로 실제 시작을
+위임할 수 있다. 다음 파일은 **WRG 소유**이며 SallimBook의 재설치나 롤백에서 지우지 않는다.
+
+`~/.config/systemd/user/sallimbook-prod-startup.service.d/wrg-launch.conf`
+
+이 파일만 있는 0755 디렉터리, 소유자 UID의 0600 일반 파일, `ops.schedule.WRG_LAUNCH_CONTENT`와
+주석·개행까지 같은 내용일 때만 install/activate가 허용한다. 링크·다른 파일·다른 경로의 override는
+계속 거부한다. 설치 후 보호 파일 삭제/변조, systemd가 로드한 경로 불일치도 활성화 전에 거부한다.
+도구는 WRG 파일과 `/var/lib/wrg-shared`·`/run/wrg-services`의 표식을 만들거나 지우지 않는다.
+
+다음 일정 재설치 시 운영 순서:
+
+1. **이 허용 목록 변경을 포함한 깨끗한 운영 checkout**을 준비하고 해당 SHA로 새 자동화 설정과
+   새 schedule 디렉터리를 만든다. 기존 고정 운영 checkout은 자동 갱신되지 않는다. 미지원 구버전으로
+   실행하면 계속 거부하므로 보호 파일을 삭제하여 우회하지 않는다.
+2. `wrg services status compose-sallimbook-prod`와 startup의 `DropInPaths`를 조회하고,
+   운영자가 승인한 중단/전환 절차로 이전 SallimBook unit 파일·활성 링크만 정리한다.
+   **startup의 WRG 보호 디렉터리와 파일은 그대로 유지**한다.
+3. 기존 health용 `backup-deferred.conf` 등은 별도 보관하고 그 health `.d`를 제거한다.
+   이 파일들은 WRG 허용 목록에 포함되지 않는다. 내용/설정 해시를 새 운영 설정에 맞추는 작업도 별도로 한다.
+4. 새 checkout에서 `ops.automation validate` → `ops.schedule render` → `validate` →
+   `install` → `activate`를 실행한다. 실패해도 WRG 파일을 복원할 작업은 없다. 도구가 처음부터 보존한다.
+5. 기존 백업 유예 정책이면 backup·restore-check timer를 즉시 다시 끄고, 준비한 health 유예
+   override만 복원한 뒤 `systemctl --user daemon-reload`한다. WRG 보호 파일에는 손대지 않는다.
+6. 아래 조회로 보호 파일 유지와 WRG 상태를 확인한다. WRG가 중지/자동 실행 끄기를 선택한 경우
+   조건을 우회하지 말고 WRG에서 시작을 요청한다. 앱 health 검증은 실제로 시작된 경우에 수행한다.
+
+```bash
+ls -la ~/.config/systemd/user/sallimbook-prod-startup.service.d/
+XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user show sallimbook-prod-startup.service -p DropInPaths -p ActiveState
+wrg services status compose-sallimbook-prod
+```
+
+위의 일반 롤백 절차도 WRG 등록 후에는 이 규칙을 따른다. 이전 운영 코드가 보호 파일을 허용하지
+않으면 앱 이미지/데이터의 되돌리기와 운영 코드의 되돌리기를 분리한다. 이 변경을 포함한 운영
+checkout에서 이전 배포를 참조하는 **새 설정·schedule**을 만들어 검증하며, 기존 config/state나
+WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·활성화 완료를 의미하지 않는다.
 
 ### 스키마가 바뀌는 업그레이드 — 점검 시간 절차
 
