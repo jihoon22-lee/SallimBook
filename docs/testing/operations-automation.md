@@ -85,6 +85,12 @@ Windows/WSL 자동 시작, PC 종료 중 가용성은 이 기능으로 보장하
 경로·hash·소스 SHA를 바꿀 때는 새 설정과 새 예약 파일을 검토한다. 활성 unit이 참조하는 설정 파일이나
 운영 checkout을 제자리 수정하지 않는다.
 
+WRG에 등록된 `sallimbook-prod`를 전환할 때는 [runbook의 WRG 순서](../operations-runbook.md#wrg-시작-조건을-보존한-일정-재설치-r-21-45)를 함께 적용한다.
+중단 전에는 `wrg services autostart-off compose-sallimbook-prod`를 먼저 실행한다. 아래 `install`이 끝난
+뒤 `wrg services autostart-on compose-sallimbook-prod`가 성공해야 `activate`로 startup을 실행한다.
+끝으로 `wrg services status compose-sallimbook-prod`에서 자동 실행 켜짐, active, 시작 절차 (active)를 확인한다.
+`systemctl disable`만으로 WRG 부팅 복구를 막거나, `activate`만으로 WRG의 시작 조건을 충족했다고 가정하지 않는다.
+
 ```sh
 python -m ops.automation validate /PRIVATE/automation.json --sha256 CONFIG_SHA256
 python -m ops.schedule render /PRIVATE/automation.json --sha256 CONFIG_SHA256 --output /PRIVATE/schedule-v001
