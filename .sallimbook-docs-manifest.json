@@ -274,8 +274,8 @@
       "git_sha1": "bbd400a7acb1ecba51e809e8bd963111d3f8d1c9"
     },
     "docs/operations-runbook.md": {
-      "sha256": "e2339c8f9f5b1d57f19eade9fbbeed06b01f0a2d1196d9f3a1d6996fe7f720ab",
-      "git_sha1": "7399a3444a40e8b178721625980bfe72c5626733"
+      "sha256": "85c8b8a701f073b4cb4a66faf594909d2654cc60a9656886874cdb9e8c515e8b",
+      "git_sha1": "eed10d03f43b13ee2668717a174914abd431d090"
     },
     "docs/adr/vault-format-v1.md": {
       "sha256": "b5f9d8a70e1ad82b1590beacfb11da11480c19a2cdc4e95ab5c6e1e4cfef323f",
@@ -374,8 +374,8 @@
       "git_sha1": "10b7d5a3395629224b144f837cfb318b43f0b388"
     },
     "docs/testing/operations-automation.md": {
-      "sha256": "b8756bf5f9716412b4acf334df645ef580c5f7656e23420e392711982ff6385f",
-      "git_sha1": "fcec8f4aa3c01cda32695b1f49205376fac73a4d"
+      "sha256": "b4e7b8d3b5ec542c818d815f7992afe901117758ee2f89cde4f644df0bb5fabb",
+      "git_sha1": "f17d55ec3e19a4a7b3316d99839ba9b51ed9dee9"
     },
     "docs/testing/design-refresh.md": {
       "sha256": "a5128aaaa9f0a4c50f42932b431576abad96711042d15ef0807d45d7e0aa0433",

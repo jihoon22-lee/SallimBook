@@ -75,7 +75,8 @@ ClamAV DB는 공식 서명 DB만 빌드 시 내려받고 7일을 넘으면 검�
    실제 배포 전후 호스트 Serve 설정의 해시와 다른 프로젝트 컨테이너의 ID·시작 시각을 대조한다.
 4. 새 렌더의 `ops.preflight --verify-database --sdk`와 새 자동화 설정 검증을 통과시켜 전환한다.
    `TS_SERVE_CONFIG`가 읽는 설정으로 영속화하며 호스트 Tailscale 명령으로 경로를 바꾸지 않는다.
-   새 `operator_source_commit`·렌더 해시·state로 예약도 전환한다. 백업 유예 정책은 그대로 유지한다.
+   새 `operator_source_commit`·렌더 해시·state로 예약도 전환한다. WRG 등록 운영은 아래
+   [WRG 시작 조건](#wrg-시작-조건을-보존한-일정-재설치-r-21-45)의 중단·재개 순서를 지키고 현재 백업 재개 정책을 유지한다.
 5. Tailscale에 가입하지 않은 인터넷 경로에서 8443 화면·APK, 미인증 업무 API/첨부의 401,
    위조 Tailscale 헤더를 보낸 처음 시작의 거부를 확인한다. 443은 여전히 인증 파일만 제공해야 한다.
    인증된 실제 사용자 로그인·저장은 합성 환경 회귀와 실제 기기 확인을 구분해 기록한다.
@@ -94,15 +95,31 @@ CVD 자동 갱신은 manifest 선택을 새 세대에 그대로 복사한다. �
 
 1. `free -m`의 가용 메모리가 기존 컨테이너 한도 합계에 inspector 1152MiB를 더한 값보다 큰지 확인한다.
 2. 현재 설정으로 `python -m ops.automation run CURRENT.json --sha256 CURRENT_SHA256 --task health`가 성공하는지 확인한다. `RECOVERY_REQUIRED`면 같은 운영 소스로 `--task recover`를 먼저 끝낸다.
-3. 배포 중 예약 작업이 끼어들지 않게 현재 예약을 멈춘다. 활성 unit은 `systemctl --user list-timers 'PROJECT-*' --all`로 확인하고, 예를 들어 `systemctl --user disable --now PROJECT-startup.service PROJECT-health.timer PROJECT-cvd-refresh.timer`를 실행한다.
+3. 배포 중 WRG 부팅 복구·수동 재적용과 예약 작업이 이전 startup을 다시 실행하지 않게 먼저 자동 실행을 끄고, 그다음 startup과 모든 예약을 멈춘다. 활성 unit은 `systemctl --user list-timers 'PROJECT-*' --all`로 확인한다. 아래 WRG 명령은 WRG에 등록된 `sallimbook-prod`에만 적용하며, `PROJECT`는 배포 manifest의 프로젝트 이름으로 바꾼다. `autostart-off`는 컨테이너를 멈추지 않으므로 실제 앱 중지는 해당 배포 절차에서 별도로 수행한다.
+
+   ```bash
+   wrg services autostart-off compose-sallimbook-prod
+   systemctl --user disable --now PROJECT-startup.service PROJECT-health.timer PROJECT-cvd-refresh.timer PROJECT-backup.timer PROJECT-restore-check.timer
+   ```
+
+   첫 명령이 실패하면 중단 절차를 진행하지 않는다. `systemctl disable`만으로는 WRG의 자동 실행 선택이 바뀌지 않는다. 자세한 경계는 아래 [WRG 시작 조건](#wrg-시작-조건을-보존한-일정-재설치-r-21-45)을 따른다.
 
 배포:
 
 1. 위 절차로 새 이미지와 렌더 디렉터리를 만들고 `docker compose -f NEW/compose.json config --quiet`와 `uv run --project services/api python -m ops.preflight NEW`를 통과시킨 뒤 배포한다.
 2. 검사기 변경이 포함된 병합 커밋으로 깨끗한 새 운영 checkout을 만들고, 그 SHA·새 렌더·새 state 디렉터리로 새 자동화 설정 JSON을 만든다. 기존 설정·checkout·state는 고치지 않고 보존한다(되돌리기용).
-3. `python -m ops.automation validate NEW.json --sha256 NEW_SHA256` → `python -m ops.schedule render NEW.json --sha256 NEW_SHA256 --output NEW_SCHEDULE` → `python -m ops.schedule validate NEW_SCHEDULE` → 기존 unit 파일 정리(별도 운영 절차, WRG의 `sallimbook-prod-startup.service.d/wrg-launch.conf`는 아래 허용 조건을 확인하고 **남겨 둔다**. 그 밖의 같은 이름 파일·drop-in은 기존처럼 거부한다) → **수동으로 만든 health 디스크 검사 drop-in 삭제**: `PROJECT-health.service.d/` 디렉터리(안에 `backup-pause-disk-check.conf`가 있다)를 사용자 unit 디렉터리(`~/.config/systemd/user/`)에서 지우고 `systemctl --user daemon-reload`를 실행한다(`install`은 이 디렉터리가 남아 있으면 `UNIT_ALREADY_EXISTS`로 거부한다) → `python -m ops.schedule install NEW_SCHEDULE` → `python -m ops.schedule activate NEW_SCHEDULE` 순서로 실행한다.
-4. `activate`는 9개 unit을 모두 켠다. 백업 유예(2026-10-18 결정, [v1 완료 계획](v1-completion-plan.md))를 유지하려면 바로 `systemctl --user disable --now PROJECT-backup.timer PROJECT-restore-check.timer`를 실행한다. 디스크 검사 drop-in은 다시 만들지 않는다. health가 디스크 검사를 첫 단계로 하므로 백업이 멈춰 있어도 닿는다.
-5. 새 설정으로 `--task health`를 수동 실행한다. 백업 유예 중에는 서비스·scanner 검사를 통과한 뒤 `BACKUP_MISSING`(새 state에는 백업 기록이 없다) 또는 `BACKUP_STALE`로 끝나는 것이 정상이다. 그 앞의 `SERVICE_SET`·`SCANNER_STALE` 등으로 실패하면 정상이 아니다. 상태·빌드·Docker·백업·첨부 저장소의 디스크 여유(각각 1GiB 이상)는 health의 첫 단계이므로 백업 기록이 없어도 `DISK_SPACE_LOW`가 `BACKUP_MISSING`보다 먼저 나온다. 디스크 부족은 종료 상태 1이라 예약 서비스가 다시 시도하지 않는다.
+3. `python -m ops.automation validate NEW.json --sha256 NEW_SHA256` → `python -m ops.schedule render NEW.json --sha256 NEW_SHA256 --output NEW_SCHEDULE` → `python -m ops.schedule validate NEW_SCHEDULE` → 기존 unit 파일 정리(별도 운영 절차, WRG의 `sallimbook-prod-startup.service.d/wrg-launch.conf`는 아래 허용 조건을 확인하고 **남겨 둔다**. 그 밖의 같은 이름 파일·drop-in은 기존처럼 거부한다) → **수동으로 만든 health drop-in 정리**: 기존 `PROJECT-health.service.d/`가 있으면 별도 보관 후 제거하고 `systemctl --user daemon-reload`를 실행한다(`install`은 이 디렉터리가 남아 있으면 `UNIT_ALREADY_EXISTS`로 거부한다) → `python -m ops.schedule install NEW_SCHEDULE` 순서로 실행한다. 새 unit과 설정이 준비된 뒤, startup을 실행하는 `activate`보다 먼저 WRG 자동 실행을 켠다.
+
+   ```bash
+   # WRG에 등록된 sallimbook-prod에서만 실행한다.
+   wrg services autostart-on compose-sallimbook-prod
+   python -m ops.schedule activate NEW_SCHEDULE
+   wrg services status compose-sallimbook-prod
+   ```
+
+   `autostart-on`이 실패하면 `activate`를 진행하지 않는다. 상태는 **자동 실행 켜짐, active, 시작 절차 (active)**여야 한다. 자동 실행을 끈 채 `activate`하면 startup이 조건 미충족으로 건너뛰어질 수 있으므로 명령의 종료 상태만으로 기동 성공을 판단하지 않는다.
+4. `activate`는 설치한 9개 unit 중 startup 1개와 timer 4개를 켠다. 2026-10-24 백업 재개 결정([v1 완료 계획](v1-completion-plan.md))에 따라 backup·restore-check 타이머도 켠 상태로 유지한다. 과거 백업 유예용 health override나 디스크 검사 drop-in을 자동으로 복원하지 않는다. 별도로 정한 유예 정책이 있는 배포만 해당 정책을 적용한다.
+5. 새 설정으로 `--task backup` → `--task restore-check` → `--task health`를 차례로 실행하여 모두 성공하는지 확인한다. 새 state의 `BACKUP_MISSING`이나 `BACKUP_STALE`를 정상 완료로 처리하지 않는다. 상태·빌드·Docker·백업·첨부 저장소의 디스크 여유(각각 1GiB 이상)는 health의 첫 단계이므로 백업 기록이 없어도 `DISK_SPACE_LOW`가 `BACKUP_MISSING`보다 먼저 나온다. 디스크 부족은 종료 상태 1이라 예약 서비스가 다시 시도하지 않는다.
 
 배포 후 확인표:
 
@@ -111,11 +128,17 @@ CVD 자동 갱신은 manifest 선택을 새 세대에 그대로 복사한다. �
 | `docker compose -f NEW/compose.json ps --all` | 서비스 7개 running, api·db·scanner·inspector healthy |
 | `docker inspect --format '{{.HostConfig.NetworkMode}} {{.Config.User}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}} {{.HostConfig.Init}}' <inspector 컨테이너>` | `none 10002:10003 1207959552 32 true` |
 | 앱에서 인쇄한 합성 영수증 사진 한 장 업로드 | 성공 |
-| 다음 예약 `health` | 백업 유예 중에는 `BACKUP_MISSING`/`BACKUP_STALE`(서비스·scanner 통과 뒤), 백업을 재개했다면 성공(`latest-*.json` 또는 journal) |
+| 다음 예약 `health` | 성공(`latest-*.json` 또는 journal) |
+| `wrg services status compose-sallimbook-prod` (WRG 등록 운영) | 자동 실행 켜짐, active, 시작 절차 (active), 오류 없음 |
 
 되돌리기(필요할 때만):
 
-1. 새 예약을 멈춘다(위의 `systemctl --user disable --now` 명령).
+1. WRG 등록 운영은 먼저 `wrg services autostart-off compose-sallimbook-prod`를 성공시킨 뒤 새 startup과 모든 예약을 멈춘다. 순서를 바꾸지 않는다.
+
+   ```bash
+   wrg services autostart-off compose-sallimbook-prod
+   systemctl --user disable --now PROJECT-startup.service PROJECT-health.timer PROJECT-cvd-refresh.timer PROJECT-backup.timer PROJECT-restore-check.timer
+   ```
 2. `docker compose -f PREVIOUS/compose.json up -d --wait --remove-orphans`로 이전 렌더에 되돌린다. `PREVIOUS`는 **이전 state 디렉터리의 `active-deployment.json`이 가리키는 렌더**다. 파일이 없을 때만 이전 설정의 `deployment_directory`를 쓴다. 매일 `cvd-refresh`가 새 렌더를 승격하므로 처음 렌더의 ClamAV DB는 7일이 지나면 clamd가 시작을 거부해 scanner·api·web이 뜨지 않는다. 같은 프로젝트 이름이므로 inspector 컨테이너는 orphan으로 제거되고, 이전 API 이미지는 로컬 워커로 동작한다. 스키마를 올린 뒤라면 먼저 아래 절차의 DB 되돌리기를 끝낸다.
 3. 남은 볼륨을 지운다: `docker volume rm PROJECT_inspector_socket`(`PROJECT`는 manifest의 `project`). 다시 배포할 때 새 볼륨이 이미지 디렉터리의 소유권(10002:10003, 0750)을 받는다.
 4. 새 unit 파일을 정리한다(별도 운영 절차. 같은 이름의 파일·drop-in이 있으면 `install`이 거부한다). 이전 schedule 디렉터리는 다시 쓰지 않는다. 이미 `install`·`activate`한 기록(`installation.json`·`activation.json`)이 있어 `install`이 `SCHEDULE_ALREADY_INSTALLED`로 거부하고, `render`도 존재하는 출력 디렉터리를 거부한다. **이전 운영 checkout**(이전 설정의 `operator_source_commit`, 청결한 상태)으로 이동해 존재하지 않는 새 경로 `ROLLBACK_SCHEDULE`에 다시 렌더한 뒤 같은 디렉터리로 검증·설치·활성화한다. 렌더는 현재 checkout의 경로와 HEAD를 unit에 고정하므로 다른 checkout에서 실행하면 `validate`가 `OPERATOR_SOURCE_CHANGED`로 실패한다.
@@ -125,16 +148,38 @@ CVD 자동 갱신은 manifest 선택을 새 세대에 그대로 복사한다. �
    python -m ops.schedule render OLD.json --sha256 OLD_SHA256 --output ROLLBACK_SCHEDULE
    python -m ops.schedule validate ROLLBACK_SCHEDULE
    python -m ops.schedule install ROLLBACK_SCHEDULE
+   # WRG 등록 운영: 되돌릴 unit과 설정의 설치가 끝난 뒤에만 다시 켠다.
+   wrg services autostart-on compose-sallimbook-prod
    python -m ops.schedule activate ROLLBACK_SCHEDULE
+   wrg services status compose-sallimbook-prod
    ```
 
-   그다음 위 배포 4단계처럼 `activate`가 켠 backup·restore-check 타이머를 다시 끈다. 이전 운영 checkout의 health가 디스크 검사를 첫 단계로 하지 않는 버전(이 변경 이전)이면 백업 유예 중 디스크 검사가 닿지 않으므로, 그 `activate`가 끝난 **뒤에** 기존 수동 drop-in(`PROJECT-health.service.d/backup-pause-disk-check.conf`)을 이전 설정 경로·해시로 다시 설치하고 `systemctl --user daemon-reload`를 실행한다(`activate`는 drop-in이 붙은 unit을 거부하므로 순서를 바꾸지 않는다). 이 변경 이후의 checkout이면 디스크 검사 drop-in은 필요 없다. 백업 유예용 health override를 쓰는 배포는 해당 정책만 별도로 복원한다. 끝으로 이전 설정으로 `--task health`를 실행해 위 5단계와 같은 결과인지 확인한다.
+   `autostart-on`이 성공한 뒤에만 `activate`를 실행하고 **자동 실행 켜짐, active, 시작 절차 (active)**를 확인한다. 위 배포 4단계의 현재 백업 정책을 유지하며, 끝으로 되돌린 설정의 백업·격리 복원·health를 차례로 검증한다. 별도의 백업 유예 정책을 적용하는 배포에서만 필요한 health override를 `activate`가 끝난 **뒤에** 해당 설정 경로·해시에 맞춰 복원하고 `systemctl --user daemon-reload`한다. 과거 설정을 사용한다는 이유로 백업을 다시 끄지 않는다.
 5. 되돌린 경우 문서 검사 격리가 다시 해제된 상태로 기록하고 원인을 조사한다.
 
 ### WRG 시작 조건을 보존한 일정 재설치 (R-21, #45)
 
 WRG는 부팅 복구와 자동 실행/중지 선택을 관리하고 SallimBook의 startup unit으로 실제 시작을
-위임할 수 있다. 다음 파일은 **WRG 소유**이며 SallimBook의 재설치나 롤백에서 지우지 않는다.
+위임할 수 있다. Windows 로그온의 부팅 복구나 수동 재적용은 자동 실행이 켜진 프로젝트의
+startup이 inactive이면 다시 실행할 수 있다. `systemctl --user disable --now`만으로는 이를 막지 못한다.
+반대로 WRG 자동 실행을 끈 채 startup을 시작하면 조건 미충족으로 건너뛰어질 수 있다.
+
+WRG에 등록된 `sallimbook-prod`는 모든 배포·되돌리기·스키마 점검에서 다음 순서를 지킨다.
+명령은 소유자 계정으로 실행하며, WRG 미등록 환경이나 다른 프로젝트에 그대로 적용하지 않는다.
+
+| 시점 | 명령과 효과 |
+|---|---|
+| startup·예약·앱을 멈추기 전 | `wrg services autostart-off compose-sallimbook-prod`: 자동 실행 플래그를 끄고 컨테이너 재시작 정책을 `no`로 바꾼다. 컨테이너는 멈추지 않으므로 이어서 SallimBook의 중단 절차를 수행한다. |
+| 새 설정·unit 설치 또는 DB 되돌리기가 끝나 startup을 실행하기 직전 | `wrg services autostart-on compose-sallimbook-prod`: 자동 실행을 켜고 재시작 정책을 `unless-stopped`로 바꾼다. 지금 시작하지는 않으므로 그다음 `ops.schedule activate` 또는 startup 재기동 단계를 수행한다. |
+| 재기동과 검증을 끝낸 뒤 | `wrg services status compose-sallimbook-prod`: 자동 실행 켜짐, active, 시작 절차 (active), 오류 없음을 확인한다. |
+
+`autostart-off` 이후 점검·설치·마이그레이션이 실패하면 재개 준비가 끝날 때까지 꺼진 상태를 유지한다.
+다시 켠 뒤 오류가 생겨 앱을 멈춰야 할 때도 `autostart-off`부터 반복한다. 시작까지 WRG에 맡기는
+경로에서는 `wrg services enable compose-sallimbook-prod`로 자동 실행을 켜고 startup을 지금 실행할 수
+있지만, 새 schedule의 설치·활성화나 예약 설정을 생략하는 명령은 아니다. WRG 저장소
+`docs/usage.md`의 "시작 절차가 있는 Compose 프로젝트" 절이 이 시작 위임의 기준이다.
+
+다음 파일은 **WRG 소유**이며 SallimBook의 재설치나 롤백에서 지우지 않는다.
 
 `~/.config/systemd/user/sallimbook-prod-startup.service.d/wrg-launch.conf`
 
@@ -149,16 +194,20 @@ WRG는 부팅 복구와 자동 실행/중지 선택을 관리하고 SallimBook�
    새 schedule 디렉터리를 만든다. 기존 고정 운영 checkout은 자동 갱신되지 않는다. 미지원 구버전으로
    실행하면 계속 거부하므로 보호 파일을 삭제하여 우회하지 않는다.
 2. `wrg services status compose-sallimbook-prod`와 startup의 `DropInPaths`를 조회하고,
-   운영자가 승인한 중단/전환 절차로 이전 SallimBook unit 파일·활성 링크만 정리한다.
+   **`wrg services autostart-off compose-sallimbook-prod`가 성공한 뒤** startup·모든 예약을
+   `systemctl --user disable --now`로 멈춘다. 이후 이전 SallimBook unit 파일·활성 링크만 정리한다.
    **startup의 WRG 보호 디렉터리와 파일은 그대로 유지**한다.
 3. 기존 health용 `backup-deferred.conf` 등은 별도 보관하고 그 health `.d`를 제거한다.
    이 파일들은 WRG 허용 목록에 포함되지 않는다. 내용/설정 해시를 새 운영 설정에 맞추는 작업도 별도로 한다.
-4. 새 checkout에서 `ops.automation validate` → `ops.schedule render` → `validate` →
-   `install` → `activate`를 실행한다. 실패해도 WRG 파일을 복원할 작업은 없다. 도구가 처음부터 보존한다.
-5. 기존 백업 유예 정책이면 backup·restore-check timer를 즉시 다시 끄고, 준비한 health 유예
-   override만 복원한 뒤 `systemctl --user daemon-reload`한다. WRG 보호 파일에는 손대지 않는다.
-6. 아래 조회로 보호 파일 유지와 WRG 상태를 확인한다. WRG가 중지/자동 실행 끄기를 선택한 경우
-   조건을 우회하지 말고 WRG에서 시작을 요청한다. 앱 health 검증은 실제로 시작된 경우에 수행한다.
+4. 새 checkout에서 `ops.automation validate` → `ops.schedule render` → `validate` → `install`을
+   실행한다. 설치가 끝나면 **`wrg services autostart-on compose-sallimbook-prod`를 성공시킨 뒤
+   `ops.schedule activate`**를 실행한다. 실패해도 WRG 파일을 복원할 작업은 없다. 도구가 처음부터 보존한다.
+5. 현재 백업 정책에 따라 backup·restore-check timer도 활성 상태로 유지한다. 별도의 유예 정책이
+   있는 경우에만 준비한 health override를 복원한 뒤 `systemctl --user daemon-reload`한다.
+   WRG 보호 파일에는 손대지 않는다.
+6. 아래 조회로 보호 파일 유지와 **자동 실행 켜짐, active, 시작 절차 (active)**를 확인하고 앱 health를
+   검증한다. 조건 미충족으로 건너뛴 경우 기동 성공으로 처리하지 않으며, 보호 파일이나 표식을 직접
+   수정하여 조건을 우회하지 않는다. WRG 명령으로 시작 선택을 정리한 뒤 다시 확인한다.
 
 ```bash
 ls -la ~/.config/systemd/user/sallimbook-prod-startup.service.d/
@@ -189,7 +238,12 @@ WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·
 
 점검 시간:
 
-5. 현재 예약을 멈춘다: `systemctl --user disable --now PROJECT-startup.service PROJECT-health.timer PROJECT-cvd-refresh.timer`. backup·restore-check 타이머는 백업 유예로 이미 꺼져 있어야 한다(`systemctl --user list-timers 'PROJECT-*' --all`).
+5. WRG 등록 운영은 자동 실행부터 끈 뒤 현재 startup과 모든 예약을 멈춘다. `systemctl --user list-timers 'PROJECT-*' --all`로 대상 예약을 확인하고 아래 순서로 실행한다. `autostart-off`가 실패하면 다음 단계로 넘어가지 않는다. 실제 앱은 7단계에서 멈춘다.
+
+   ```bash
+   wrg services autostart-off compose-sallimbook-prod
+   systemctl --user disable --now PROJECT-startup.service PROJECT-health.timer PROJECT-cvd-refresh.timer PROJECT-backup.timer PROJECT-restore-check.timer
+   ```
 6. **수동 백업**: 현재 설정으로 `python -m ops.automation run CURRENT.json --sha256 CURRENT_SHA256 --task backup`. 현재(이전) 앱 이미지의 백업 worker가 DB와 암호화 첨부를 일관된 시점으로 묶고 완료 기록을 현재 state에 남긴다. 실패하면 여기서 중단한다.
 7. 이전 앱을 멈춘다: `docker compose -f CURRENT/compose.json stop web api`. `CURRENT`는 현재 state의 `active-deployment.json`이 가리키는 렌더(없으면 설정의 `deployment_directory`)다. db·scanner·node는 그대로 둔다.
 8. 마이그레이션 전 확인: `JAVA_HOME=/SELECTED_JDK_21 uv run --project services/api python -m ops.preflight NEW --verify-database --sdk /DEDICATED_ANDROID_SDK`의 결과가 `"database_schema": "upgrade-required"`여야 한다. 이 검사는 **새** API 이미지 안에서 런타임 역할로 읽기 전용 실행되며, DB의 revision이 새 이미지가 모르는 값(예: 더 새 스키마)이면 실패한다. 2단계에서 `downloads/`에 APK를 넣었으므로 `--sdk`가 없으면 preflight 전체가 실패한다.
@@ -204,12 +258,12 @@ WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·
 
 이후:
 
-12. 위 배포 2~5단계로 자동화를 전환한다(새 운영 checkout·state, install 전에 수동 health drop-in 디렉터리 `PROJECT-health.service.d/` 삭제와 `systemctl --user daemon-reload`, backup·restore-check 타이머 다시 끄기, `BACKUP_MISSING`/`BACKUP_STALE`가 정상).
+12. 위 배포 2~5단계로 자동화를 전환한다(새 운영 checkout·state, install 전에 기존 수동 health drop-in 정리와 `systemctl --user daemon-reload`). 새 schedule의 `install`까지 끝난 뒤 **`wrg services autostart-on compose-sallimbook-prod` → `ops.schedule activate`** 순서로 재개한다. backup·restore-check 타이머도 유지하고 새 설정의 백업·격리 복원·health를 검증한다. 끝으로 `wrg services status compose-sallimbook-prod`가 **자동 실행 켜짐, active, 시작 절차 (active)**이며 오류가 없는지 확인한다.
 13. 앱의 고정 납부 화면 "예정 회차 생성"을 **오늘부터** 이전에 생성해 둔 가장 먼 달까지 다시 실행한다(요청당 366일, 규칙 100개 이내). 0015는 예외가 풀린 회차의 `manual_override`를 실제 예외 여부로 정규화한다. 재생성은 그중 오늘 이후의 납부 기록 없는 회차를 현재 규칙으로 다시 맞춘다. 오늘 이전 회차는 다시 계산하지 않는다.
 
 **되돌리기 — 11단계(폰 업데이트) 전까지만.** 그 뒤에는 되돌리지 않고 앞으로 고친다.
 
-1. `docker compose -f NEW/compose.json stop web api inspector scanner`
+1. 점검 5단계에서 끈 WRG 자동 실행과 예약을 계속 꺼 둔다. 이미 다시 켰다면 먼저 `wrg services autostart-off compose-sallimbook-prod`를 성공시킨 뒤 점검 5단계의 `systemctl --user disable --now`로 startup·모든 예약을 멈춘다. 그다음 `docker compose -f NEW/compose.json stop web api inspector scanner`를 실행한다.
 2. DB를 **새** 이미지의 스크립트로 내린다(이전 이미지에는 0015 이후 스크립트가 없다). 위 9단계 명령의 `upgrade head`를 `downgrade 0014_vault`(이전 릴리스의 revision)로 바꿔 실행한다.
    - 0018 downgrade는 기기 행의 설치 key 해시와 마지막 설치 세션 열을 지운다. 폰을 업데이트하기 전에는 새 APK가 보낸 설치 key가 없어 잃는 값이 없다.
    - 0017 downgrade는 규칙 이력 보호 트리거를 0015 본문으로 되돌린다. 데이터는 바뀌지 않는다.
@@ -218,7 +272,14 @@ WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·
    - 0015가 정규화한 `manual_override`는 되돌리지 않는다(예외가 이미 풀린 회차의 표시만 다르며 금액·납부 기록은 같다).
 3. 8단계와 같은 preflight(`--verify-database --sdk`)가 다시 `"upgrade-required"`인지 확인한다.
 4. `docker compose -f PREVIOUS/compose.json up -d --wait --remove-orphans`. `PREVIOUS`는 7단계의 `CURRENT`(이전 state의 `active-deployment.json`이 가리키는 렌더)다. 검사기를 처음 배포했다면 `docker volume rm PROJECT_inspector_socket`도 실행한다.
-5. 5단계에서 멈춘 이전 예약을 다시 켠다(`systemctl --user enable --now` 같은 세 unit). backup·restore-check 타이머는 켜지 않는다.
+5. DB와 이전 렌더 확인이 끝난 뒤, 점검 5단계에서 멈춘 startup·모든 예약을 다음 순서로 다시 켠다. `autostart-on` 성공 전에 startup을 시작하지 않는다. 끝으로 이전 설정의 health와 WRG 상태(**자동 실행 켜짐, active, 시작 절차 (active)**, 오류 없음)를 확인한다.
+
+   ```bash
+   wrg services autostart-on compose-sallimbook-prod
+   systemctl --user enable --now PROJECT-startup.service
+   systemctl --user enable --now PROJECT-health.timer PROJECT-cvd-refresh.timer PROJECT-backup.timer PROJECT-restore-check.timer
+   wrg services status compose-sallimbook-prod
+   ```
 
 리허설: `python3 -m ops.test_upgrade --old-image OLD_API_IMAGE --new-image NEW_API_IMAGE`는 새 `sallimbook-ops-smoke-*` Compose 프로젝트(호스트 포트·노드·실제 키 없음)에서 위 순서를 실제로 수행하고 그 프로젝트만 지운다.
 - 이전 릴리스: 자신의 `deploy.py` 렌더·마이그레이션·역할 준비, HTTP API로 합성 데이터(건너뛴/해제한 회차, 교체 기록) 입력, 자신의 `ops.backup create`로 완료 receipt까지 확인.
