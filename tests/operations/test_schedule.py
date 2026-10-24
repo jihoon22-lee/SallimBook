@@ -1,6 +1,7 @@
 """Validate systemd artifacts with synthetic files and mocked systemctl only."""
 
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -10,13 +11,24 @@ from unittest.mock import MagicMock, patch
 from ops import automation, backup, schedule
 from tests.operations.test_automation import configuration, private
 
+WRG_STARTUP = "sallimbook-prod-startup.service"
+# Published WRG launcher contract, intentionally independent of the implementation.
+WRG_LAUNCH = """# WSL Resource Guard decides whether this startup may run: autostart on, or an
+# explicit start in this boot, and not stopped in this boot. Keeps the user
+# manager and timers that Require= this unit from bypassing autostart-off.
+[Unit]
+ConditionPathExists=|/var/lib/wrg-shared/launch/compose-sallimbook-prod
+ConditionPathExists=|/run/wrg-services/launch/compose-sallimbook-prod.start
+ConditionPathExists=!/run/wrg-services/launch/compose-sallimbook-prod.stop
+"""
+
 
 class ScheduleTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.config = configuration(self.root)
+        self.config = configuration(self.root, project="sallimbook-prod")
         self.configuration = private(self.root / "configuration.json", self.config)
         self.sha = backup.digest(self.configuration)
         self.directory = self.root / "rendered"
@@ -231,3 +243,209 @@ class ScheduleTests(unittest.TestCase):
             schedule.install(self.directory, runner=self.runner)
         self.assertEqual(handmade.read_text(), "[Service]\nExecStartPre=/bin/true\n")
         self.assertEqual([path.name for path in self.destination.iterdir()], [existing.name])
+
+    def wrg_dropin(self, *, root=None, unit=WRG_STARTUP, content=WRG_LAUNCH):
+        folder = (root or self.destination) / (unit + ".d")
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0o755)
+        return private(folder / "wrg-launch.conf", content)
+
+    def assert_wrg_preserved(self, path, inode):
+        self.assertEqual(path.read_text(), WRG_LAUNCH)
+        self.assertEqual(path.stat().st_ino, inode)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(path.parent.stat().st_mode & 0o777, 0o755)
+
+    def test_exact_wrg_guard_survives_install_and_activate_without_rewriting(self):
+        dropin = self.wrg_dropin()
+        inode = dropin.stat().st_ino
+        self.assertEqual(schedule.install(self.directory, runner=self.runner)["units"], 9)
+        self.assertEqual(len(schedule.activate(self.directory, runner=self.runner)["units"]), 5)
+        self.assert_wrg_preserved(dropin, inode)
+
+    def test_install_refuses_changed_wrg_guard_without_writing_units(self):
+        dropin = self.wrg_dropin(content=WRG_LAUNCH.replace("ConditionPathExists=!", "# disabled "))
+        content = dropin.read_bytes()
+        with self.assertRaisesRegex(automation.AutomationError, "UNIT_ALREADY_EXISTS"):
+            schedule.install(self.directory, runner=self.runner)
+        self.assertEqual(dropin.read_bytes(), content)
+        self.assertFalse(any(self.destination.glob("*.service")))
+        self.assertFalse(any("daemon-reload" in call for call in self.calls))
+
+    def test_install_refuses_extra_files_or_directories_next_to_wrg_guard(self):
+        dropin = self.wrg_dropin()
+        for name, is_directory in (("extra.conf", False), (".hidden", False), ("nested", True)):
+            with self.subTest(name=name):
+                extra = dropin.parent / name
+                extra.mkdir() if is_directory else extra.write_text("unexpected")
+                with self.assertRaisesRegex(automation.AutomationError, "UNIT_ALREADY_EXISTS"):
+                    schedule.install(self.directory, runner=self.runner)
+                extra.rmdir() if is_directory else extra.unlink()
+        self.assertEqual(dropin.read_text(), WRG_LAUNCH)
+
+    def test_install_refuses_wrg_guard_with_unexpected_permissions(self):
+        dropin = self.wrg_dropin()
+        for file_mode, directory_mode in ((0o644, 0o755), (0o400, 0o755), (0o600, 0o777)):
+            with self.subTest(file_mode=file_mode, directory_mode=directory_mode):
+                dropin.chmod(file_mode)
+                dropin.parent.chmod(directory_mode)
+                with self.assertRaisesRegex(automation.AutomationError, "UNIT_ALREADY_EXISTS"):
+                    schedule.install(self.directory, runner=self.runner)
+
+    def test_install_refuses_symlinked_or_hardlinked_wrg_guard(self):
+        dropin = self.wrg_dropin()
+        target = self.root / "original.conf"
+        dropin.rename(target)
+        dropin.symlink_to(target)
+        with self.assertRaisesRegex(automation.AutomationError, "UNIT_ALREADY_EXISTS"):
+            schedule.install(self.directory, runner=self.runner)
+        dropin.unlink()
+        os.link(target, dropin)
+        with self.assertRaisesRegex(automation.AutomationError, "UNIT_ALREADY_EXISTS"):
+            schedule.install(self.directory, runner=self.runner)
+
+    def test_install_refuses_symlinked_wrg_directory(self):
+        dropin = self.wrg_dropin()
+        original_directory = self.root / "original-guard"
+        dropin.parent.rename(original_directory)
+        dropin.parent.symlink_to(original_directory, target_is_directory=True)
+        with self.assertRaisesRegex(automation.AutomationError, "UNIT_ALREADY_EXISTS"):
+            schedule.install(self.directory, runner=self.runner)
+
+    def test_install_refuses_wrg_guard_on_another_unit_or_search_path(self):
+        for unit in ("sallimbook-prod-health.service", "sallimbook-staging-startup.service"):
+            with self.subTest(unit=unit):
+                dropin = self.wrg_dropin(unit=unit)
+                with self.assertRaisesRegex(automation.AutomationError, "UNIT_ALREADY_EXISTS"):
+                    schedule.check_collisions([unit], self.runner)
+                shutil.rmtree(dropin.parent)
+        vendor = self.root / "vendor-units"
+        self.wrg_dropin(root=vendor)
+        original = self.runner.run.side_effect
+        self.runner.run.side_effect = lambda args, **kwargs: (
+            str(vendor) + "\n" + str(self.destination) + "\n"
+            if args[1:] == ["--user", "unit-paths"] else original(args, **kwargs)
+        )
+        with self.assertRaisesRegex(automation.AutomationError, "UNIT_ALREADY_EXISTS"):
+            schedule.install(self.directory, runner=self.runner)
+
+    def test_install_failure_keeps_wrg_guard_while_removing_only_new_units(self):
+        dropin = self.wrg_dropin()
+        inode = dropin.stat().st_ino
+        original = self.runner.run.side_effect
+
+        def command(args, **kwargs):
+            if "daemon-reload" in args:
+                raise automation.AutomationError("COMMAND_FAILED")
+            return original(args, **kwargs)
+
+        self.runner.run.side_effect = command
+        with self.assertRaisesRegex(automation.AutomationError, "COMMAND_FAILED"):
+            schedule.install(self.directory, runner=self.runner)
+        self.assertEqual(list(self.destination.iterdir()), [dropin.parent])
+        self.assert_wrg_preserved(dropin, inode)
+        self.assertFalse((self.directory / "installation.json").exists())
+
+    def test_activation_failure_keeps_wrg_guard_through_rollback(self):
+        dropin = self.wrg_dropin()
+        inode = dropin.stat().st_ino
+        schedule.install(self.directory, runner=self.runner)
+        original = self.runner.run.side_effect
+
+        def command(args, **kwargs):
+            if "enable" in args and args[-1].endswith("backup.timer"):
+                raise automation.AutomationError("COMMAND_FAILED")
+            return original(args, **kwargs)
+
+        self.runner.run.side_effect = command
+        with self.assertRaisesRegex(automation.AutomationError, "COMMAND_FAILED"):
+            schedule.activate(self.directory, runner=self.runner)
+        self.assert_wrg_preserved(dropin, inode)
+        self.assertTrue((self.directory / "activation-failed.json").exists())
+        self.assertFalse((self.directory / "activation.json").exists())
+
+    def test_guard_changed_during_install_reload_aborts_without_rewriting_it(self):
+        dropin = self.wrg_dropin()
+        original = self.runner.run.side_effect
+
+        def command(args, **kwargs):
+            if "daemon-reload" in args:
+                dropin.write_text("changed by its owner\n")
+            return original(args, **kwargs)
+
+        self.runner.run.side_effect = command
+        with self.assertRaisesRegex(automation.AutomationError, "WRG_LAUNCH_CHANGED"):
+            schedule.install(self.directory, runner=self.runner)
+        self.assertEqual(dropin.read_text(), "changed by its owner\n")
+        self.assertEqual(list(self.destination.iterdir()), [dropin.parent])
+        self.assertFalse((self.directory / "installation.json").exists())
+
+    def test_activate_rejects_guard_removed_since_install_before_enabling_any_unit(self):
+        dropin = self.wrg_dropin()
+        schedule.install(self.directory, runner=self.runner)
+        dropin.unlink()
+        dropin.parent.rmdir()
+        with self.assertRaisesRegex(automation.AutomationError, "INSTALLED_UNIT_CHANGED"):
+            schedule.activate(self.directory, runner=self.runner)
+        self.assertFalse(any("enable" in call for call in self.calls))
+
+    def test_activate_rejects_changed_guard_or_additional_loaded_override(self):
+        dropin = self.wrg_dropin()
+        schedule.install(self.directory, runner=self.runner)
+        dropin.write_text(WRG_LAUNCH + "ConditionPathExists=\n")
+        with self.assertRaisesRegex(automation.AutomationError, "INSTALLED_UNIT_CHANGED"):
+            schedule.activate(self.directory, runner=self.runner)
+        dropin.write_text(WRG_LAUNCH)
+        original = self.runner.run.side_effect
+        self.runner.run.side_effect = lambda args, **kwargs: (
+            str(dropin) + " /run/systemd/user/foreign.conf\n"
+            if args[1:4] == ["--user", "show", "--property=DropInPaths"]
+            and args[-1] == WRG_STARTUP else original(args, **kwargs)
+        )
+        with self.assertRaisesRegex(automation.AutomationError, "INSTALLED_UNIT_OVERRIDE"):
+            schedule.activate(self.directory, runner=self.runner)
+        self.assertFalse(any("enable" in call for call in self.calls))
+
+    def test_activate_requires_systemd_to_have_loaded_the_present_guard(self):
+        dropin = self.wrg_dropin()
+        schedule.install(self.directory, runner=self.runner)
+        original = self.runner.run.side_effect
+        self.runner.run.side_effect = lambda args, **kwargs: (
+            "" if args[1:4] == ["--user", "show", "--property=DropInPaths"]
+            else original(args, **kwargs)
+        )
+        with self.assertRaisesRegex(automation.AutomationError, "INSTALLED_UNIT_OVERRIDE"):
+            schedule.activate(self.directory, runner=self.runner)
+        self.assertEqual(dropin.read_text(), WRG_LAUNCH)
+        self.assertFalse(any("enable" in call for call in self.calls))
+
+    def test_activate_rejects_an_extra_file_added_beside_the_guard(self):
+        dropin = self.wrg_dropin()
+        schedule.install(self.directory, runner=self.runner)
+        private(dropin.parent / ".unexpected", "not even a systemd conf file")
+        with self.assertRaisesRegex(automation.AutomationError, "INSTALLED_UNIT_CHANGED"):
+            schedule.activate(self.directory, runner=self.runner)
+        self.assertFalse(any("enable" in call for call in self.calls))
+
+    def test_guard_changed_during_systemd_query_is_rechecked_before_activation(self):
+        dropin = self.wrg_dropin()
+        schedule.install(self.directory, runner=self.runner)
+        original = self.runner.run.side_effect
+
+        def command(args, **kwargs):
+            result = original(args, **kwargs)
+            if args[1:4] == ["--user", "show", "--property=DropInPaths"]:
+                dropin.write_text(WRG_LAUNCH + "ConditionPathExists=\n")
+            return result
+
+        self.runner.run.side_effect = command
+        with self.assertRaisesRegex(automation.AutomationError, "INSTALLED_UNIT_CHANGED"):
+            schedule.activate(self.directory, runner=self.runner)
+        self.assertFalse(any("enable" in call for call in self.calls))
+
+    def test_guard_added_after_standalone_install_is_allowed_when_loaded(self):
+        schedule.install(self.directory, runner=self.runner)
+        dropin = self.wrg_dropin()
+        inode = dropin.stat().st_ino
+        schedule.activate(self.directory, runner=self.runner)
+        self.assert_wrg_preserved(dropin, inode)

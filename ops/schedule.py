@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from ops.automation import (
     read_json,
     verify_operator_source,
 )
-from ops.backup import digest, private_directory, private_file, publish_json
+from ops.backup import OperationError, digest, private_directory, private_file, publish_json
 
 CALENDARS = {
     "backup": "*-*-* 03:15:00 Asia/Seoul",
@@ -26,6 +27,19 @@ CALENDARS = {
     "restore-check": "*-*-01 04:30:00 Asia/Seoul",
     "cvd-refresh": "*-*-* 05:00:00 Asia/Seoul",
 }
+
+# WRG owns this one restrictive launcher contract. Never create, remove or
+# rewrite it, and never access the launch markers referenced by its conditions.
+WRG_STARTUP_UNIT = "sallimbook-prod-startup.service"
+WRG_LAUNCH_CONTENT = (
+    "# WSL Resource Guard decides whether this startup may run: autostart on, or an\n"
+    "# explicit start in this boot, and not stopped in this boot. Keeps the user\n"
+    "# manager and timers that Require= this unit from bypassing autostart-off.\n"
+    "[Unit]\n"
+    "ConditionPathExists=|/var/lib/wrg-shared/launch/compose-sallimbook-prod\n"
+    "ConditionPathExists=|/run/wrg-services/launch/compose-sallimbook-prod.start\n"
+    "ConditionPathExists=!/run/wrg-services/launch/compose-sallimbook-prod.stop\n"
+)
 
 
 def units(config, configuration, sha256):
@@ -172,21 +186,56 @@ def unit_directory():
     return Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".config/systemd/user"
 
 
+def allowed_wrg_dropin(root, name):
+    """Admit only the exact owner-controlled production startup guard."""
+    if root != unit_directory() or name != WRG_STARTUP_UNIT:
+        return None
+    directory = root / (name + ".d")
+    path = directory / "wrg-launch.conf"
+    try:
+        info = directory.stat()
+        if (
+            directory.is_symlink()
+            or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o755
+            or set(directory.iterdir()) != {path}
+        ):
+            return None
+        private_file(path)  # Reject symlink paths, hard links and foreign ownership.
+        if stat.S_IMODE(path.stat().st_mode) != 0o600:
+            return None
+        expected = WRG_LAUNCH_CONTENT.encode("utf-8")
+        with path.open("rb") as stream:
+            if stream.read(len(expected) + 1) != expected:
+                return None
+    except (OSError, OperationError):
+        return None
+    return path
+
+
 def check_collisions(names, runner):
     # Include user, vendor and generator search paths reported by systemd itself.
     paths = runner.run(
         ["/usr/bin/systemd-analyze", "--user", "unit-paths"], timeout=15
     ).splitlines()
+    wrg_preserved = False
     for raw in paths:
         root = Path(raw)
         if not root.is_absolute():
             raise AutomationError("UNIT_SEARCH_PATH")
         for name in names:
-            for path in (root / name, root / (name + ".d")):
-                if path.exists() or path.is_symlink():
+            path = root / name
+            if path.exists() or path.is_symlink():
+                raise AutomationError("UNIT_ALREADY_EXISTS")
+            dropin_directory = root / (name + ".d")
+            if dropin_directory.exists() or dropin_directory.is_symlink():
+                if allowed_wrg_dropin(root, name) is None:
                     raise AutomationError("UNIT_ALREADY_EXISTS")
+                wrg_preserved = True
             if any(root.glob("*.wants/" + name)) or any(root.glob("*.requires/" + name)):
                 raise AutomationError("UNIT_ALREADY_ENABLED")
+    return wrg_preserved
 
 
 def install(directory, *, runner=None):
@@ -198,7 +247,7 @@ def install(directory, *, runner=None):
     destination = unit_directory()
     if any(path.is_symlink() for path in (destination, *destination.parents)):
         raise AutomationError("UNIT_DIRECTORY_SYMLINK")
-    check_collisions(expected, runner)
+    wrg_preserved = check_collisions(expected, runner)
     destination.mkdir(parents=True, exist_ok=True, mode=0o700)
     created = []
     try:
@@ -209,6 +258,8 @@ def install(directory, *, runner=None):
             path.chmod(0o600)
             created.append(path)
         runner.run(["/usr/bin/systemctl", "--user", "daemon-reload"], timeout=30)
+        if wrg_preserved and allowed_wrg_dropin(destination, WRG_STARTUP_UNIT) is None:
+            raise AutomationError("WRG_LAUNCH_CHANGED")
         publish_json(
             receipt,
             {
@@ -218,6 +269,7 @@ def install(directory, *, runner=None):
                 "schedule_sha256": digest(directory / "schedule.json"),
                 "directory": str(destination),
                 "files": record["files"],
+                **({"wrg_launch_preserved": True} if wrg_preserved else {}),
             },
         )
     except Exception:
@@ -234,27 +286,42 @@ def activate(directory, *, runner=None):
     config, record, expected, runner = validate(directory, runner=runner)
     receipt = read_json(directory / "installation.json")
     destination = unit_directory()
-    if receipt != {
+    expected_receipt = {
         "format": 1,
         "status": "installed-inactive",
         "project": config["project"],
         "schedule_sha256": digest(directory / "schedule.json"),
         "directory": str(destination),
         "files": record["files"],
-    }:
+    }
+    if receipt.get("wrg_launch_preserved") is True and config["project"] == "sallimbook-prod":
+        expected_receipt["wrg_launch_preserved"] = True
+    if receipt != expected_receipt:
         raise AutomationError("INSTALLATION_CHANGED")
     if (directory / "activation.json").exists():
         raise AutomationError("SCHEDULE_ALREADY_ACTIVATED")
     for name, value in expected.items():
         path = private_file(destination / name)
-        if path.read_text() != value or (destination / (name + ".d")).exists():
+        if path.read_text() != value:
             raise AutomationError("INSTALLED_UNIT_CHANGED")
         # Catch a vendor/runtime drop-in added between install and activation.
         dropins = runner.run(
             ["/usr/bin/systemctl", "--user", "show", "--property=DropInPaths", "--value", name],
             timeout=15,
         ).strip()
-        if dropins:
+        # Check the file after querying systemd as well: a guard changed during
+        # that query must not be accepted just because the loaded path matches.
+        wrg_dropin = allowed_wrg_dropin(destination, name)
+        folder = destination / (name + ".d")
+        if (
+            (folder.exists() or folder.is_symlink()) and wrg_dropin is None
+        ) or (
+            receipt.get("wrg_launch_preserved") is True
+            and name == WRG_STARTUP_UNIT
+            and wrg_dropin is None
+        ):
+            raise AutomationError("INSTALLED_UNIT_CHANGED")
+        if dropins != (str(wrg_dropin) if wrg_dropin is not None else ""):
             raise AutomationError("INSTALLED_UNIT_OVERRIDE")
     active = [config["project"] + "-startup.service"] + [
         config["project"] + "-" + task + ".timer" for task in CALENDARS

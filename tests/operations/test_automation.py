@@ -21,8 +21,7 @@ from ops import backup, build_context, restore_check
 from tests.operations.test_operations import config as deployment_config
 
 
-def configuration(root):
-    project = "sallimbook-staging"
+def configuration(root, project="sallimbook-staging"):
     value = {
         "format": 1,
         "project": project,
