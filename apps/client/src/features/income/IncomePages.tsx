@@ -1,3 +1,4 @@
+import { ExpectedIncomeSummary } from "./ExpectedIncomeSummary";
 import { formatSeoulDateTime } from "../../shared/format";
 import { RecordActor } from "../../shared/RecordActor";
 import { IncomeInsuranceLinks } from "../finance/RelatedRecords";
@@ -49,7 +50,7 @@ function IncomeSummaryView({
   const data = summary.data;
   return (
     <section className="card task-summary" aria-label="등록 수입 요약">
-      <h2>{formatMonth(month)} 등록 수입</h2>
+      <h2>{formatMonth(month)} 실제 입금</h2>
       {!combined && <CashflowError error={summary.error} />}
       {summary.loading && <p role="status">수입 요약을 확인하고 있어요.</p>}
       {summary.error && !combined && (
@@ -59,20 +60,26 @@ function IncomeSummaryView({
       )}
       {data && !summary.error && (
         <>
-          <dl className="metric-strip">
-            <div className="metric-primary">
-              <dt>근로·부수입 순액</dt>
-              <dd>{formatKrw(data.totals.earned_net_krw)}</dd>
-            </div>
-            <div>
-              <dt>등록 유입 순액</dt>
-              <dd>{formatKrw(data.totals.net_inflow_krw)}</dd>
-            </div>
-            <div>
-              <dt>보험금 순유입</dt>
-              <dd>{formatKrw(data.totals.insurance_net_krw)}</dd>
-            </div>
-          </dl>
+          {data.totals.record_count === 0 ? (
+            <p>
+              이 달에 기록한 실제 입금은 아직 없어요. 예상 월 수입은 위의 수입 기준을 참고하세요.
+            </p>
+          ) : (
+            <dl className="metric-strip">
+              <div className="metric-primary">
+                <dt>근로·부수입 순액</dt>
+                <dd>{formatKrw(data.totals.earned_net_krw)}</dd>
+              </div>
+              <div>
+                <dt>등록 유입 순액</dt>
+                <dd>{formatKrw(data.totals.net_inflow_krw)}</dd>
+              </div>
+              <div>
+                <dt>보험금 순유입</dt>
+                <dd>{formatKrw(data.totals.insurance_net_krw)}</dd>
+              </div>
+            </dl>
+          )}
           <details className="summary-details">
             <summary>수입 종류·구성원별 상세</summary>
             <dl className="metadata-grid compact-metadata">
@@ -240,6 +247,15 @@ function IncomeList() {
   const reloadIncome = () => Promise.all([summary.reload(), list.reload()]);
   return (
     <>
+      <section className="card">
+        {summary.loading ? (
+          <p role="status">월 수입 불러오는 중</p>
+        ) : (
+          !summary.error && (
+            <ExpectedIncomeSummary data={summary.data?.expected} members={members.members} />
+          )
+        )}
+      </section>
       <MonthPicker />
       <div className="form-actions">
         <Link className="button-link" to="/income/new">
@@ -323,7 +339,7 @@ function IncomeList() {
         </p>
       )}
       {!list.loading && !list.error && list.items.length === 0 && (
-        <p>조건에 맞는 수입 기록이 없어요.</p>
+        <p>선택한 달에 귀속된 수입 기록이 없어요. 예상 월 수입은 위에서 볼 수 있어요.</p>
       )}
       <ul className="finance-list task-records">
         {list.items.map((row) => (
@@ -444,6 +460,9 @@ function IncomeDetail({ id, edit }: { id: string; edit: boolean }) {
             <RecordActor memberId={row.updated_by_member_id} at={row.updated_at} />
             {row.note && <p>메모: {row.note}</p>}
             {row.reason && <p>변경 사유: {row.reason}</p>}
+            {row.kind === "bonus" && (
+              <Link to="/income/planning">성과연도 상여 상세 확인·정정</Link>
+            )}
             {row.reverses_id && <Link to={`/income/${row.reverses_id}`}>반환 원본 수입 확인</Link>}
             <RecordedMoneyNotice />
             {row.kind.startsWith("insurance") && <IncomeInsuranceLinks recordId={row.id} />}
@@ -488,7 +507,7 @@ function IncomeDetail({ id, edit }: { id: string; edit: boolean }) {
             )}
             {row.state === "active" && manualIncome(row) && !row.editable && (
               <p>
-                연결된 반환 등 현재 상태로 정정·무효가 제한돼요. 반환 내역을 먼저 확인해 주세요.
+                연결된 반환 또는 상여 상세 때문에 정정·무효가 제한돼요. 원본 기록을 확인해 주세요.
               </p>
             )}
           </section>
@@ -542,6 +561,9 @@ export function IncomeListPage() {
       title="월간 수입"
       description="등록한 수입과 반환, 보험금 유입을 나누어 확인해요."
     >
+      <p>
+        <Link to="/income/planning">예상 월 수입·성과연도 상여 관리</Link>
+      </p>
       <IncomeList />
     </AuthenticatedFinance>
   );

@@ -1,5 +1,7 @@
 # API 계약
 
+> 2026-10-31 #186: 카드 상세정보에 별도 암호 없는 서버 관리 경로를 추가합니다. 아래 기존 클라이언트 보관함 규칙은 기존 경로에 적용하며, 새 경로의 로그인·암호화 경계는 [최신 사용자 결정](adr/passwordless-card-details.md)을 따릅니다.
+
 상태: 구현 명세. health/readiness·공통 계약, SB-005/007 계정·가계 권한과 SB-006 패스키 서버 API를 구현했다.
 패스키의 PC/Android 인증 UI와 금융·보험·재고·보관함 업무 API는 후속 구현 대상이다.
 기본 경로 `/api/v1`, JSON UTF-8, 원화는 정수 문자열, ID는 UUID.
@@ -234,9 +236,17 @@ missing_value/unconfirmed/verified 금액 상태를 구분한다. `observed_amou
 계좌·구성원은 가계 FK와 API 권한을 함께 검증한다. 규칙(계획)에는 사용 중인 계좌/카드·부채만 연결한다. 실제 금전 기록(수입·반환·고정 납부·의료비·환불·보험금·반환)은 기록 날짜(일 단위는 실제 날짜, 월합계는 그 달 1일)가 계좌 자산·카드 종료일 이하이면 종료된 수단도 연결할 수 있고, 정정은 원래 연결을 유지할 수 있다. 계좌 개설일·카드 시작일이 있으면 그보다 앞선 날짜(월합계는 월 단위 비교, 시작일 당일은 허용)는 422 `ACCOUNT_UNAVAILABLE`/`CARD_UNAVAILABLE`이며, 시작일 앞에 이미 있던 기록(시작일을 검사하기 전에 입력한 기록)은 같은 계좌·카드에 연결한 채 정정할 수 있고 날짜가 시작일 앞에 남아도 된다. 시작일 당일 이후의 기록은 정정으로 시작일 앞으로 옮길 수 없다. 월합계↔일별 정밀도 전환의 대체 기록도 같은 규칙이며, 같은 달·같은 계좌·카드의 원본이 이미 시작일 앞이었던 경우에만 시작일 앞 날짜를 유지할 수 있다. 수입·반환 입력은 자산 월 스냅샷이나 계좌 잔액을 자동으로 변경하지 않는다.
 `editable`/`voidable`은 현재 상세·목록·중복 후보 조회에서 활성 반환까지 반영한 작업 가능 표시다. 반환을 모두 무효화하면 다시 허용된다. 변경 응답(재전송 포함)·전환 결과·과거 이력은 불변 영수증이므로 두 값이 항상 false이며, 작업 전 현재 상세를 조회한다. 현재 조회는 가계 잠금 안에서 원본과 반환 상태를 읽고 목록의 반환 상태는 일괄 조회한다.
 
-목록·이력은 cursor를 지원하고 요약은 근로·부수입과 실제 보험금 유입/반환을 분리한다. 웹/Android 수입 화면은 생성 계약의 10개 동작에 연결되며 변경 후 현재 상세를 다시 조회한다. [수입·고정 납부·카드 UI 검증 기록](testing/cashflow-client.md)을 따른다.
+목록·이력은 cursor를 지원하고 요약은 근로·부수입과 실제 보험금 유입/반환을 분리한다.
+Issue #184: `/income/summary`의 `expected`는 조회월과 무관한 현재 활성 예상 수입 기준이다. `known_amount_krw`는 입력된 금액의 정수 원 합계, `record_count`와 `unknown_count`는 활성 항목/금액 미입력 건수이며 `members`에 동일 기준의 구성원별 소계를 제공한다. 기존 `totals`/`members`는 선택한 귀속월의 실제 수입만 포함한다. 예상 기준을 실제 입금·자산 스냅샷으로 생성하지 않는다. Android는 이 필드를 검증하고 구버전 서버의 필드 생략도 허용한다.
+ 웹/Android 수입 화면은 생성 계약의 10개 동작에 연결되며 변경 후 현재 상세를 다시 조회한다. [수입·고정 납부·카드 UI 검증 기록](testing/cashflow-client.md)을 따른다.
 
 ### 10) 카드 일반정보와 결제수단 (SB-017)
+
+Issue #180: 카드 생성·수정·응답에 `annual_fee_krw`(0 이상 정수 원 단위 십진 문자열 또는 null)와
+`is_family_card`(true/false/null)를 추가한다. 생략은 생성 시 미확인, PATCH 시 기존 값 유지이고
+명시적 null은 미확인으로 되돌린다. 0원·false를 null과 구분하며 메모를 자동 해석하거나 지우지 않는다.
+등록된 연회비는 상품 관리정보이며 실제 납부나 월 잔액에 자동 반영하지 않는다.
+
 
 `GET/POST /cards`, `GET/PATCH/DELETE /cards/{id}`, `POST /cards/{id}/archive`를 제공한다.
 일반 요청·응답에는 소유자·카드사·상품명·별칭·신용/체크·마지막 4자리·결제일·결제계좌·사용 시작/종료일만 있다.
@@ -326,7 +336,7 @@ PATCH에는 `If-Match: "7"`처럼 version을 보내며 최신 버전이 아니�
 | 사용자 | GET /me, GET /household/members | 허용된 공동 가계만 |
 | 비밀번호 | POST /auth/password | 현재·새 비밀번호, 다른 기기 모두 폐기, 같은 트랜잭션 감사 |
 | 초대·기기 | POST /household/invitations, GET /devices, DELETE /devices/{id}, POST /devices/revoke-others | 최근 로그인 또는 X-Step-Up-Token, 기기 세션 폐기. 다른 기기 모두 로그아웃은 비밀번호 확인 |
-| 홈 | GET /asset-comparison?to=YYYY-MM&limit=1, GET /asset-trends?from=...&to=..., GET /homecare/status | 별도 dashboard API 없음. 자산은 선택 월 비교 또는 최근 24개월에서 연속 확정 두 달의 비교, 소모품은 서버 오늘 |
+| 홈 | GET /household-overview?month=YYYY-MM, GET /income/summary?month=..., GET /expense-plan-summary, GET /homecare/status | 보유 현황·월 계획 기준 여유는 현황 조회 한 번(§3). 월별 비교·추이(GET /asset-comparison, /asset-trends)는 접힌 영역을 열 때만 조회, 소모품은 서버 오늘 |
 | 자산 | GET/POST /assets, GET/PATCH/DELETE /assets/{id} | 종료/삭제 의미 구분 |
 | 계좌 | GET/POST /accounts, GET/PATCH/DELETE /accounts/{id} | 자산 원본과 1:1, 참조 없을 때만 삭제(`ACCOUNT_IN_USE`) |
 | 계좌번호 | POST /accounts/{id}/reveal | 서버 재인증, no-store, 반환 audit |
@@ -342,7 +352,7 @@ PATCH에는 `If-Match: "7"`처럼 version을 보내며 최신 버전이 아니�
 | 납부 확인 | POST /obligations/{id}/settlements, /skip | actual 금액·수단·분할 |
 | 카드 | GET/POST /cards, GET/PATCH/DELETE /cards/{id} | metadata only, 영향 확인 |
 | 보관함 | GET /vault/status, GET /vault/wrappings/me | 암호문과 키 파라미터만 |
-| 보관함 | GET/PUT /cards/{id}/secret-envelope | PAN/expiry 암호문만, CVC schema 없음 |
+| 보관함 | GET/PUT /cards/{id}/secret-envelope | PAN/expiry 및 선택적 CVC 암호문, payload schema 1/2 |
 | 키 관리 | POST /vault/initialize, /vault/recover, /vault/rotations(+ `/{id}/prepare`, `/finalize`, `/abort`); GET /vault/recovery-wrap; GET/POST /vault/shares, POST /vault/shares/{offer_id}/accept·cancel; POST /vault/members/{member_id}/revoke | 계정 step-up, 원자적 버전 전환 |
 | 계약 | GET/POST /insurance/policies, GET/PATCH /insurance/policies/{id} | 보험료는 연결 규칙 참조 |
 | 사건 | GET/POST /insurance/cases, GET/PATCH /insurance/cases/{id} | 치료·정산 상태 분리 |
@@ -359,28 +369,29 @@ PATCH에는 `If-Match: "7"`처럼 version을 보내며 최신 버전이 아니�
 | 내보내기 | POST /exports | 재인증, 기본 카드비밀·CVC 제외 |
 
 보험료 금액 편집은 별도 독립 API가 아니라 recurring-rules의 적용일 변경 서비스를 재사용한다.
-CVC의 업로드/동기화/다운로드 API는 **존재하지 않는다**.
+독립 CVC 평문 API는 **존재하지 않는다**. 선택적 공유 CVC는 secret-envelope v2에만 암호화되어 포함된다. [포맷 ADR](adr/web-cvc-vault-v2.md).
 
-## 3. 홈 응답 설계
+## 3. 홈 현황 조회
 
-아래는 초기 설계의 합성 예시이며 구현된 API가 아니다. 홈은 위 표의 비교·추이·소모품 API를 각각 호출한다.
+`GET /api/v1/household-overview?month=YYYY-MM`(`getHouseholdOverview`)는 읽기 전용이며 월 기록을 만들거나
+이어 쓰거나 바꾸지 않는다. OpenAPI의 `HouseholdOverviewResponse`가 계약 원본이고 공통 계산 예제는
+`packages/test-fixtures/household-overview.json`이다. 결정과 표시 원칙은 [대시보드 우선 ADR](adr/dashboard-first-household-status.md)을 따른다.
 
-```json
-{
-  "asset_month": "2026-10",
-  "asset_status": "draft",
-  "verified_count": 6,
-  "total_count": 8,
-  "net_assets_krw": "525000000",
-  "comparison": {"delta_krw": "8500000", "scope_changed": false},
-  "consumables_as_of": "2026-10-17",
-  "consumable_alerts": [],
-  "cash_summary": {"earned_income_krw": "7200000", "insurance_received_krw": "800000"},
-  "registered_fixed_payments_krw": "2850000"
-}
-```
-
-모든 값은 합성 예시다. 누락 데이터가 있으면 임시 합계와 경고를 함께 반환한다.
+- `holdings.items`: 선택 월 말일에 보유 중인 자산 한 행씩이다. 계좌는 연결된 자산 행 하나이고 `account_id`가 있으면
+  `group=accounts`다. `owned_amount_krw`는 선택 월까지의 각 월 현재 revision에서 마지막으로 직접 입력하거나 확인한
+  가계 보유분이며 없으면 null이다. 이어 온 뒤 확인하지 않은 값은 기준이 아니므로 `basis_month`는 원래 입력한 달이다.
+- `stale`: 합계에 포함한 금융·대출 항목의 `basis_month`가 선택 월보다 3개월 이상 앞서면 true다. 부동산·보증금·기타 평가는 표시하지 않는다.
+- 합계: 포함(`included`) 항목 중 금액이 있는 것만 더한 `assets_krw`·`liabilities_krw`·부호 있는 `net_assets_krw`,
+  그리고 `item_count`·`known_count`·`missing_count`·`stale_count`·`current_count`·`oldest_basis_month`다. `groups`는
+  accounts·financial·real_estate·deposit·loan·other 순서로 항목이 있는 분류만 count·known_count·자산·부채 합계를 준다.
+- `cards`·`appliances`: 종료하지 않은 등록 수와 이름순 앞 4개. `insurance`: 유지 중 계약 수와 앞 4개, 진행 중 사건,
+  진행 중 청구(작성·접수·서류 보완·심사), 서류 보완 청구 수.
+- `plan`: 서울 오늘(`as_of`) 기준 활성 예상 수입과 월 지출 계획의 월 환산이다. `margin_before_transfers_krw`는 확인된
+  예상 수입 − 소비성 비용 − 대출 원리금, `margin_after_transfers_krw`는 연금 납입·저축 같은 자산 이동까지 뺀 값이다.
+  금액 미확인 예상 수입·금액 미정 계획·월 환산 미정 개수와 별도 표시 금액(`excluded_known_krw`)을 따로 준다.
+  실제 잔액·저축액이 아니다.
+- 모든 금액은 정수 원 십진 문자열이고 다른 가계의 기록은 포함하지 않는다. 합계가 범위를 넘으면 422 `TOTAL_OUT_OF_RANGE`다.
+  Android는 같은 응답을 `householdOverview` bridge에서 형식·불변식 검증 후 전달한다.
 
 ## 4. 보험금 수동 입력 예시
 
@@ -403,7 +414,7 @@ CVC의 업로드/동기화/다운로드 API는 **존재하지 않는다**.
 ## 5. 비밀 API와 플랫폼 어댑터
 
 일반 카드 응답: card id, 소유자, 카드명, 마지막 4자리, has_secret.
-전체 카드번호·유효기간은 일반 응답에 없다. secret-envelope의 ciphertext에는 CVC가 포함되지 않는다.
+전체 카드번호·유효기간은 일반 응답에 없다. secret-envelope의 v2 ciphertext에는 선택적 CVC가 포함될 수 있다. v1은 43바이트, v2는 48바이트이며 schema와 길이 조합을 검증한다. v2에서 v1으로 덮어쓰기는 409 VAULT_CLIENT_UPGRADE_REQUIRED, 회전 schema 불일치도 거부한다.
 Android 네이티브 모듈이 별도로 인증된 경로로 암호문을 가져와 로컬 인증 후 표시한다.
 PC 웹에서는 별도 vault adapter가 암호문을 복호화하며 일반 Query cache나 URL로 전달하지 않는다.
 
@@ -758,3 +769,43 @@ Android는 생성 OpenAPI 타입에서 파생한 명명된 bridge와 고정 경�
 `POST /api/v1/payment-switch/rules/{rule_id}`는 같은 입력에 `preview_digest`, `reason`을 추가하고 `If-Match`와 `Idempotency-Key`를 요구한다. 결과는 `MutationReference`와 ETag다. 가계 잠금 안에서 전체 해당 규칙 상태와 원본·목표 버전을 재검증하여 미리보기 이후 납부/예외/조건/수단 변경은 409로 거부한다. 행별 저장이므로 한 규칙의 성공이 다른 규칙의 digest를 바꾸지 않는다. 권한은 멱등 결과 조회 전에도 검증한다.
 
 현재/미래의 금액·주기·기간·메모·부채 연결은 보존하며 결제수단만 바꾼다. 과거/납부/수동 예외 회차는 기존 조건 snapshot을 유지한다. 첫 시작일 당일/이전은 미리보기의 `INITIAL_PERIOD_START`로 제한하고 적용은 409 `RULE_PERIOD_OVERLAP`다. 사용 종료한 목표는 422, 지난 적용일은 409 `PAST_RULE_CHANGE`, 가계 밖 ID/커서는 404다. 실제 금융기관 변경이나 카드 결제계좌 변경은 수행하지 않는다. [동작·검증](testing/payment-method-switch.md).
+
+### 예상 월 수입과 성과연도 상여 (#182)
+
+`/api/v1/income-planning/expected` GET/POST, `/{record_id}` PUT은 현재 예상 기준을
+관리하며 현금 기록을 생성하지 않는다. member_id·label은 가계 내 고유하다.
+`amount_krw=null`과 `"0"`을 구분한다. active=false는 기준 종료이며 삭제하지 않는다.
+
+`/api/v1/income-planning/bonuses` GET/POST, `/{record_id}` PUT은 구성원·성과연도·
+award_kind(tai_h1/tai_h2/opi)당 한 항목이다. payment_month와 performance_year를 분리하며
+지급일은 만들지 않는다. gross_krw, net_cash_krw, stock_grant_value_krw는 nullable 원 문자열이다.
+주식은 수령 당시 평가액이며 현재 평가액·현금·자산 스냅샷에 합산하지 않는다.
+payout_rate_percent는 최대 소수 두 자리 십진 문자열(100% 초과 허용), null은 미확인이다.
+
+received=true는 지급월과 세후 현금을 확인하고 현금 연결에 동의한 상태다. active이며
+양수 현금인 경우만 해당 지급월의 month 정밀도 bonus cash를 같은 트랜잭션에서 생성한다.
+동일 구성원·지급월 활성 상여가 이미 있으면 중복 합산을 막기 위해409를 반환한다.
+0원은 보상 항목에만 남긴다. 정정으로 현금 조건이 바뀌면 기존 cash를 void하고 새 cash를
+만든다. 반환이 있으면 먼저 원본을 확인하도록409로 차단한다. 연결 cash의 일반 정정·무효·
+정밀도 전환은 차단하고 상세 상여에서 수행한다. 계좌·자산 스냅샷을 가감하지 않는다.
+
+`GET /api/v1/income-planning/bonus-summary`(`bonusAwardSummary`)는 활성 상여를 성과연도별로 최신 연도부터 묶어
+`record_count`, 세후 현금·주식 수령 평가액의 확인된 합계와 금액 미확인 건수, `known_total_krw`를 준다. 미확인 금액을
+0원으로 바꾸지 않고 건수로만 센다. 읽기 전용이며 현금 기록을 만들지 않는다. 합계가 범위를 넘으면 422 `AMOUNT_OUT_OF_RANGE`다.
+
+모든 생성/정정은 Idempotency-Key, 정정은 If-Match와 reason이 필수다. 변경마다 검증된
+응답 snapshot을 income_planning_revisions에 남겨 최초 응답을 재현한다. 목록은 가계 범위
+UUID cursor, limit1~200이다. 일반 감사에는 필드명만 남긴다. 내보내기의 revision snapshot은
+JSON 문자열로 보존한다. 웹과 Android는 같은 생성 API 계약을 사용한다.
+
+## 별도 암호 없는 카드 상세정보 (#186)
+
+- `PUT /api/v1/cards/{card_id}/stored-details`: `If-Match` 카드 버전, pan/expiry_year/expiry_month/cvc 전체 교체. cvc는 문자열 또는 명시적 null. 일반 CardResponse 반환.
+- `POST /api/v1/cards/{card_id}/stored-details/reveal`: 현재 가계 로그인으로 보호된 상세정보와 checksum_valid, version 반환. 별도 암호/재인증 없음.
+- `DELETE /api/v1/cards/{card_id}/stored-details`: `If-Match`, 기본 카드정보를 보존하고 상세정보만 삭제.
+- 일반 CardResponse는 `has_stored_details`만 추가. 번호·유효기간·CVC는 전용 경로 외에 반환하지 않음.
+- 기존 client vault와 동일 카드 중복 저장, 마지막 네 자리 불일치 수정은 409. 다른 가계는 404. 웹 mutation은 기존 Origin/CSRF 필수.
+
+## 월 지출 계획 (#189)
+
+날짜 없는 계획 CRUD, 월 환산 집계, 계획의 결제수단 변경 및 기존 일정 API 호환 규칙은 [월 지출 계획 계약](expense-plans.md)을 따른다. OpenAPI의 `PlanCreate`/`PlanChange`/`PlanResponse`와 `PlanSummaryResponse`가 계약 원본이며 `/expense-plans`와 `/expense-plan-summary`에서 사용한다. 실제 납부 집계와 자산 스냅샷 의미는 변경하지 않는다.

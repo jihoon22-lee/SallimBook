@@ -1,3 +1,5 @@
+import { formatKrw } from "../assets/months/model";
+import { familyCardLabel } from "./model";
 import { LastModified } from "../../shared/RecordActor";
 import { SearchableSelect } from "../../shared/SearchableSelect";
 import { NameSearch } from "../../shared/NameSearch";
@@ -26,6 +28,7 @@ import { useCardsApi } from "./api";
 import { cardEndDateError, cardTypes } from "./model";
 import type { Card, CardQuery } from "./model";
 import { CardEditor } from "./CardEditor";
+import { StoredCardDetails } from "./StoredCardDetails";
 import { CardVaultActions } from "../vault/CardVaultActions";
 export function CardSummary({
   card,
@@ -55,6 +58,14 @@ export function CardSummary({
         <div>
           <dt>카드 유형</dt>
           <dd>{cardTypes[card.card_type]}</dd>
+        </div>
+        <div>
+          <dt>연회비</dt>
+          <dd>{card.annual_fee_krw == null ? "연회비 미확인" : formatKrw(card.annual_fee_krw)}</dd>
+        </div>
+        <div>
+          <dt>가족카드 여부</dt>
+          <dd>{familyCardLabel(card.is_family_card)}</dd>
         </div>
         {showMask && (
           <div>
@@ -135,7 +146,7 @@ function CardList() {
         <Link className="button-link" to="/cards/new">
           카드 등록
         </Link>
-        <Link to="/fixed-payments">고정 납부 확인</Link>
+        <Link to="/fixed-payments">고정 지출 확인</Link>
       </div>
       <FilterPanel
         title="카드 찾기"
@@ -375,7 +386,11 @@ function CardDetail({ id, edit }: { id: string; edit: boolean }) {
             {!resource.error && (
               <PaymentConnections key={`links:${card.version}`} kind="card" id={id} />
             )}
-            <CardVaultActions cardId={id} onCompleted={() => void resource.reload()} />
+            <StoredCardDetails card={card} onCompleted={() => void resource.reload()} />
+            <details>
+              <summary>암호 보관함 관리</summary>
+              <CardVaultActions cardId={id} onCompleted={() => void resource.reload()} />
+            </details>
             {action && !resource.error && (
               <section className="card">
                 <h2>{action === "close" ? "사용 종료 확인" : "오등록 삭제 확인"}</h2>

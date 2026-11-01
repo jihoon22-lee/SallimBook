@@ -132,9 +132,28 @@ def _current_responses(
         if ids
         else set()
     )
-    return [
+    from sallimbook.cashflow.planning_models import BonusAward
+
+    linked = (
+        set(
+            session.scalars(
+                select(BonusAward.cash_record_id).where(
+                    BonusAward.household_id == principal.household_id,
+                    BonusAward.cash_record_id.in_(ids),
+                )
+            )
+        )
+        if ids
+        else set()
+    )
+    result = [
         _response(row, current=True, has_returns=row.cash_record_id in returned_ids) for row in rows
     ]
+    for item in result:
+        if item.id in linked:
+            item.editable = False
+            item.voidable = False
+    return result
 
 
 def _revision(session: Session, principal: Principal, record_id: UUID, version: int):
@@ -448,6 +467,9 @@ def correct_income(session, principal, record_id, payload: IncomePatch, if_match
     def execute():
         row = _income_record(session, principal, record_id, lock=True)
         require_version(row, if_match)
+        from sallimbook.cashflow.planning_service import guard_linked_cash
+
+        guard_linked_cash(session, principal, row.id)
         _manual_active(row)
         _no_returns(session, principal, row)
         values = {name: getattr(row, name) for name in IncomeInput.model_fields}
@@ -526,6 +548,9 @@ def void_income(session, principal, record_id, payload: IncomeVoid, if_match, ke
     def execute():
         row = _income_record(session, principal, record_id, lock=True)
         require_version(row, if_match)
+        from sallimbook.cashflow.planning_service import guard_linked_cash
+
+        guard_linked_cash(session, principal, row.id)
         _manual_active(row, allow_return=True)
         _no_returns(session, principal, row)
         _void(session, principal, row, payload.reason)
@@ -590,6 +615,9 @@ def convert_income(session, principal, payload: IncomeConvert, key):
         ]
         for row in sources:
             require_version(row, f'"{versions[row.id]}"')
+            from sallimbook.cashflow.planning_service import guard_linked_cash
+
+            guard_linked_cash(session, principal, row.id)
             _manual_active(row)
             _no_returns(session, principal, row)
         first = sources[0]
@@ -796,6 +824,46 @@ def duplicates(session, principal, *, month, kind, member_id, date_precision):
     return response
 
 
+def expected_summary(session, principal):
+    """Current baseline, independent of the selected historical cash month."""
+    from sallimbook.cashflow.planning_models import ExpectedIncome
+    from sallimbook.cashflow.schemas import ExpectedIncomeSummary, ExpectedMemberSummary
+
+    rows = list(
+        session.scalars(
+            select(ExpectedIncome).where(
+                ExpectedIncome.household_id == principal.household_id,
+                ExpectedIncome.active.is_(True),
+            )
+        )
+    )
+
+    def values(records):
+        try:
+            amount = krw_string(
+                sum(int(row.amount_krw) for row in records if row.amount_krw is not None)
+            )
+        except ValueError:
+            raise DomainError(
+                "AMOUNT_OUT_OF_RANGE", "집계 금액이 지원 범위를 초과합니다.", 422
+            ) from None
+        return dict(
+            known_amount_krw=amount,
+            record_count=len(records),
+            unknown_count=sum(row.amount_krw is None for row in records),
+        )
+
+    return ExpectedIncomeSummary(
+        **values(rows),
+        members=[
+            ExpectedMemberSummary(
+                member_id=member, **values([r for r in rows if r.member_id == member])
+            )
+            for member in sorted({r.member_id for r in rows}, key=str)
+        ],
+    )
+
+
 def summary(session, principal, month):
     rows = list(
         session.scalars(
@@ -823,6 +891,7 @@ def summary(session, principal, month):
     members = sorted({row.member_id for row in rows}, key=lambda value: str(value or ""))
     response = IncomeSummaryResponse(
         period_month=month,
+        expected=expected_summary(session, principal),
         totals=totals(rows),
         members=[
             MemberIncomeSummary(

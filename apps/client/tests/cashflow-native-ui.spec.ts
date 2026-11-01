@@ -113,12 +113,6 @@ test("native rule creation revision end and explicit generation use typed DTO an
   await page.getByLabel("원화 예정금액 (원)", { exact: true }).fill("101");
   await page.getByLabel("적용 시작일", { exact: true }).fill("2025-03-01");
   await page.getByLabel("규칙 변경 사유", { exact: true }).fill("합성 앱 새 요금");
-  await page
-    .getByLabel(
-      "새 적용기간의 미래 미납 회차가 바뀌며, 과거·실제 납부·수동 예외는 보존됨을 확인했어요.",
-      { exact: true },
-    )
-    .check();
   await page.getByRole("button", { name: "새 적용기간 저장", exact: true }).click();
   await page.getByRole("button", { name: "납부 규칙 종료 검토", exact: true }).click();
   await page.getByLabel("규칙 종료 적용일", { exact: true }).fill("2025-04-01");
@@ -128,7 +122,7 @@ test("native rule creation revision end and explicit generation use typed DTO an
     .check();
   await page.getByRole("button", { name: "납부 규칙 종료 저장", exact: true }).click();
   await expect(page.getByText("종료 사유: 합성 앱 종료", { exact: true })).toBeVisible();
-  await page.goto("/fixed-payments");
+  await page.goto("/fixed-payments/rules");
   await page.getByRole("button", { name: "예정 회차 생성 열기", exact: true }).click();
   await page.getByRole("button", { name: "선택 기간 회차 생성", exact: true }).click();
   await expect(
@@ -136,6 +130,9 @@ test("native rule creation revision end and explicit generation use typed DTO an
       exact: true,
     }),
   ).toBeVisible();
+  await page.goto("/fixed-payments?view=payments");
+  for (const method of ["listObligations", "fixedCostSummary"])
+    await expect.poll(() => native.calls.some((call) => call.method === method)).toBe(true);
   for (const method of [
     "listRecurringRules",
     "getRecurringRule",

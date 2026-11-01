@@ -1,4 +1,7 @@
-import { useCallback } from "react";
+import { CurrentExpensePlanSummary } from "../fixed/ExpensePlanSummary";
+import { ExpectedIncomeSummary } from "../income/ExpectedIncomeSummary";
+import { useHouseholdMembers } from "../finance/FinanceSupport";
+import { useCallback, useState } from "react";
 import { Link } from "react-router";
 import { formatMonth, useMonth } from "../../shared/MonthContext";
 import { RelatedLinks } from "../../shared/RelatedLinks";
@@ -8,22 +11,32 @@ import { CashflowError } from "../finance/FinancialFeedback";
 import { useResource } from "../finance/queries";
 import { useFixedApi } from "../fixed/api";
 import { useIncomeApi } from "../income/api";
+import { useRetryReport } from "../../shared/RetryFailed";
+import { PlanMargin } from "./PlanMargin";
+import type { OverviewResource } from "./overviewApi";
 
 function IncomeSummary() {
   const api = useIncomeApi();
+  const members = useHouseholdMembers();
   const { month } = useMonth();
   const result = useResource(useCallback(() => api.summary(month), [api, month]));
+  const quiet = useRetryReport("home-income", result.error, result.reload);
   const ready = result.data && !result.loading && !result.error;
   return (
     <section className="home-summary-part" aria-label="홈 등록 수입 요약">
-      <h3>등록 수입</h3>
-      <CashflowError error={result.error} />
+      {ready && (
+        <ExpectedIncomeSummary data={result.data!.expected} members={members.members} level={3} />
+      )}
+      <h3>{formatMonth(month)} 실제 입금</h3>
+      {!quiet && <CashflowError error={result.error} />}
       {result.loading && <p role="status">등록 수입 확인 중</p>}
-      {result.error && <button onClick={() => void result.reload()}>홈 수입 다시 확인</button>}
+      {result.error && !quiet && (
+        <button onClick={() => void result.reload()}>홈 수입 다시 확인</button>
+      )}
       {ready &&
         (result.data!.totals.record_count === 0 ? (
           <p>
-            이 달에 등록한 수입 기록이 없어요. <Link to="/income/new">수입 입력</Link>
+            이 달에 귀속된 실제 수입 기록은 아직 없어요. <Link to="/income/new">수입 입력</Link>
           </p>
         ) : (
           <dl className="metadata-grid compact-metadata">
@@ -37,18 +50,18 @@ function IncomeSummary() {
             </div>
           </dl>
         ))}
-      <Link to="/income">수입 원본 확인</Link>
+      <Link to="/income">수입 내역 보기</Link>
     </section>
   );
 }
-function FixedSummary() {
+/** Scheduled and actual payments load only when opened; the plan above is the everyday view. */
+function PaymentFacts() {
   const api = useFixedApi();
   const { month } = useMonth();
   const result = useResource(useCallback(() => api.summary(month), [api, month]));
   const ready = result.data && !result.loading && !result.error;
   return (
-    <section className="home-summary-part" aria-label="홈 고정 납부 요약">
-      <h3>등록된 고정 납부</h3>
+    <>
       <CashflowError error={result.error} />
       {result.loading && <p role="status">고정 납부 확인 중</p>}
       {result.error && <button onClick={() => void result.reload()}>홈 고정 납부 다시 확인</button>}
@@ -74,18 +87,38 @@ function FixedSummary() {
           </p>
         </>
       )}
-      <Link to="/fixed-payments">예정·실제 납부 확인</Link>
+    </>
+  );
+}
+function FixedSummary() {
+  const { month } = useMonth();
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="home-summary-part" aria-label="홈 고정 납부 요약">
+      <CurrentExpensePlanSummary />
+      <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary>{formatMonth(month)} 예정·실제 납부</summary>
+        {open && <PaymentFacts />}
+      </details>
+      <Link to="/fixed-payments">월 지출 계획 보기</Link>
     </section>
   );
 }
-export function HomeSecondary() {
+export function HomeSecondary({
+  overview,
+  overviewQuiet = false,
+}: {
+  /** The household status read shared with the rest of the page, for the plan-based margin. */
+  overview?: OverviewResource;
+  overviewQuiet?: boolean;
+}) {
   const { state } = useAuth();
-  const { month, currentMonth } = useMonth();
   return (
     <section className="card secondary-summary" aria-label="다른 기록 살펴보기">
-      <h2>{month === currentMonth ? "이번 달 요약" : `${formatMonth(month)} 요약`}</h2>
+      <h2>수입·지출</h2>
       {state.status === "authenticated" ? (
         <>
+          {overview && <PlanMargin overview={overview} quiet={overviewQuiet} />}
           <div className="home-monthly-grid">
             <IncomeSummary />
             <FixedSummary />
@@ -94,8 +127,8 @@ export function HomeSecondary() {
             등록한 기록 기준 · 예정과 실제는 별도이며 계좌 잔액에 자동 반영하지 않아요.
           </p>
           <div className="form-actions">
-            <Link to="/insurance/claims">보험 청구 작업함</Link>
-            <Link to="/insurance/cases?financial=open">사건과 청구 원본 확인</Link>
+            <Link to="/insurance/claims">보험 청구 내역</Link>
+            <Link to="/insurance/cases?financial=open">진행 중인 보험 기록</Link>
           </div>
         </>
       ) : (

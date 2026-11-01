@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from sallimbook.accounts.models import FinancialAccount
 from sallimbook.assets.locking import lock_asset_scope
 from sallimbook.assets.models import Asset
-from sallimbook.cards.models import Card
+from sallimbook.cards.models import Card, CardStoredDetails
 from sallimbook.cards.schemas import CardCreate, CardListResponse, CardPatch, CardResponse
 from sallimbook.cashflow.payment_link_schemas import CLOSURE_FIELDS
 from sallimbook.cashflow.payment_links import require_closure
@@ -21,7 +21,7 @@ from sallimbook.core.authorization import Principal, require_version, scoped_ent
 from sallimbook.core.errors import DomainError
 from sallimbook.core.name_search import search_names
 from sallimbook.core.pagination import keyset_page
-from sallimbook.core.types import SEOUL
+from sallimbook.core.types import SEOUL, decimal_krw, krw_string
 from sallimbook.identity.auth_models import HouseholdMember
 from sallimbook.identity.service import utcnow
 from sallimbook.vault.models import CardSecretEnvelope, VaultState
@@ -47,12 +47,25 @@ def has_current_secret(session: Session, card: Card) -> bool:
     )
 
 
+def has_stored_details(session: Session, card: Card) -> bool:
+    return (
+        session.scalar(
+            select(CardStoredDetails.card_id).where(
+                CardStoredDetails.household_id == card.household_id,
+                CardStoredDetails.card_id == card.id,
+            )
+        )
+        is not None
+    )
+
+
 def card_response(
     session: Session,
     card: Card,
     *,
     account_statuses: Mapping[UUID, str] | None = None,
     secret_card_ids: set[UUID] | None = None,
+    stored_card_ids: set[UUID] | None = None,
 ) -> CardResponse:
     account_status = None
     if card.settlement_account_id is not None and account_statuses is not None:
@@ -75,12 +88,24 @@ def card_response(
         **{
             name: getattr(card, name)
             for name in CardResponse.model_fields
-            if name not in {"masked_number", "status", "settlement_account_status", "has_secret"}
+            if name
+            not in {
+                "masked_number",
+                "status",
+                "settlement_account_status",
+                "has_secret",
+                "has_stored_details",
+                "annual_fee_krw",
+            }
         },
+        annual_fee_krw=krw_string(card.annual_fee_krw) if card.annual_fee_krw is not None else None,
         masked_number="**** " + card.last_four if card.last_four is not None else None,
         has_secret=(card.id in secret_card_ids)
         if secret_card_ids is not None
         else has_current_secret(session, card),
+        has_stored_details=(card.id in stored_card_ids)
+        if stored_card_ids is not None
+        else has_stored_details(session, card),
         status="closed" if card.ended_on is not None else "active",
         settlement_account_status=account_status,
     )
@@ -112,7 +137,14 @@ def create_card(session: Session, principal: Principal, payload: CardCreate) -> 
     lock_asset_scope(session, principal)
     _validate_links(session, principal, payload)
     card = Card(
-        **payload.model_dump(),
+        **(
+            payload.model_dump()
+            | {
+                "annual_fee_krw": decimal_krw(payload.annual_fee_krw)
+                if payload.annual_fee_krw is not None
+                else None
+            }
+        ),
         household_id=principal.household_id,
         created_by_member_id=principal.member_id,
         updated_by_member_id=principal.member_id,
@@ -146,11 +178,15 @@ def update_card(
     lock_asset_scope(session, principal)
     card = scoped_entity(session, Card, card_id, principal, for_update=True)
     require_version(card, if_match)
-    if "last_four" in payload.model_fields_set and has_current_secret(session, card):
+    if "last_four" in payload.model_fields_set and (
+        has_current_secret(session, card) or has_stored_details(session, card)
+    ):
         raise DomainError(
             "CARD_SECRET_PROTECTED", "카드 끝자리는 보관함에서 함께 수정해 주세요.", 409
         )
     values = {name: getattr(card, name) for name in CardCreate.model_fields}
+    if values["annual_fee_krw"] is not None:
+        values["annual_fee_krw"] = krw_string(values["annual_fee_krw"])
     try:
         candidate = CardCreate.model_validate(
             values | payload.model_dump(exclude_unset=True, exclude=CLOSURE_FIELDS)
@@ -164,7 +200,10 @@ def update_card(
         require_closure(session, principal, "card", card.id, payload, candidate.ended_on)
     previous_version = card.version
     for name in payload.model_fields_set - CLOSURE_FIELDS:
-        setattr(card, name, getattr(candidate, name))
+        value = getattr(candidate, name)
+        if name == "annual_fee_krw" and value is not None:
+            value = decimal_krw(value)
+        setattr(card, name, value)
     card.version += 1
     card.updated_by_member_id = principal.member_id
     card.updated_at = datetime.now(UTC)
@@ -276,6 +315,18 @@ def list_cards(
         if page_ids
         else set()
     )
+    stored_card_ids = (
+        set(
+            session.scalars(
+                select(CardStoredDetails.card_id).where(
+                    CardStoredDetails.household_id == principal.household_id,
+                    CardStoredDetails.card_id.in_(page_ids),
+                )
+            )
+        )
+        if page_ids
+        else set()
+    )
     account_ids = {
         row.settlement_account_id for row in rows if row.settlement_account_id is not None
     }
@@ -299,7 +350,11 @@ def list_cards(
     result = CardListResponse(
         items=[
             card_response(
-                session, row, account_statuses=account_statuses, secret_card_ids=secret_card_ids
+                session,
+                row,
+                account_statuses=account_statuses,
+                secret_card_ids=secret_card_ids,
+                stored_card_ids=stored_card_ids,
             )
             for row in rows
         ],

@@ -13,13 +13,16 @@ test("fixed summary separates known plans, unknown amounts and actuals without a
   page,
 }) => {
   const state = await mockCashflow(page);
-  await page.goto("/fixed-payments");
+  await page.goto("/fixed-payments?view=payments");
   const summary = page.getByRole("region", { name: "고정 납부 월 요약", exact: true });
   await expect(summary).toContainText("1,033,000원");
   await expect(summary).toContainText("예정액 미정1개");
   await expect(summary).toContainText("실제 납부액0원");
   await expect(page.getByRole("link", { name: "합성 미정 납부", exact: true })).toBeVisible();
   expect(state.writes).toHaveLength(0);
+  await expect(page.getByRole("button", { name: "예정 회차 생성 열기" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "납부 규칙 등록" })).toHaveCount(0);
+  await page.getByRole("link", { name: "적용기간·납부 일정 관리", exact: true }).click();
   await page.getByRole("button", { name: "예정 회차 생성 열기", exact: true }).click();
   await page.getByLabel("회차 생성 종료일", { exact: true }).fill("2026-02-02");
   await page.getByRole("button", { name: "선택 기간 회차 생성", exact: true }).click();
@@ -33,7 +36,7 @@ test("explicit generation retries the same key after a committed response is los
 }) => {
   const state = await mockCashflow(page);
   state.failure = "after";
-  await page.goto("/fixed-payments");
+  await page.goto("/fixed-payments/rules");
   await page.getByRole("button", { name: "예정 회차 생성 열기", exact: true }).click();
   await page.getByRole("button", { name: "선택 기간 회차 생성", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("처리 결과를 확인하지 못했어요");
@@ -98,24 +101,12 @@ test("future scheduled end permits new terms before the cutoff without rewriting
   await page.getByLabel("원화 예정금액 (원)", { exact: true }).fill("34000");
   await page.getByLabel("적용 시작일", { exact: true }).fill("2025-12-31");
   await page.getByLabel("규칙 변경 사유", { exact: true }).fill("합성 요금 변경");
-  await page
-    .getByLabel(
-      "새 적용기간의 미래 미납 회차가 바뀌며, 과거·실제 납부·수동 예외는 보존됨을 확인했어요.",
-      { exact: true },
-    )
-    .check();
   await page.getByRole("button", { name: "새 적용기간 저장", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText(
     "필수 정보·날짜·금액과 적용 범위를 확인해 주세요.",
   );
   expect(state.writes).toHaveLength(0);
   await page.getByLabel("적용 시작일", { exact: true }).fill("2025-03-01");
-  await page
-    .getByLabel(
-      "새 적용기간의 미래 미납 회차가 바뀌며, 과거·실제 납부·수동 예외는 보존됨을 확인했어요.",
-      { exact: true },
-    )
-    .check();
   await page.getByRole("button", { name: "새 적용기간 저장", exact: true }).click();
   await expect(page.getByRole("heading", { name: "납부 규칙 상세", exact: true })).toBeVisible();
   expect(state.rules[0]!.ended_on).toBe("2025-12-31");
@@ -287,7 +278,7 @@ test("calendar loads every page and places occurrences by scheduled day without 
   state.pageSize = 1;
   state.obligations[0]!.scheduled_date = "2025-02-25";
   state.obligations[0]!.manual_override = true;
-  await page.goto("/fixed-payments");
+  await page.goto("/fixed-payments?view=payments");
   await page.getByRole("button", { name: "달력 보기", exact: true }).click();
   const calendar = page.getByRole("region", { name: "월 납부 달력", exact: true });
   await expect(calendar).toContainText("이 달의 생성된 회차 3개");
@@ -350,12 +341,6 @@ test("a pending amount typo is replaced at its own start date", async ({ page })
     page.getByText("2025.12.01 적용 예정 변경은 함께 철회돼요.", { exact: true }),
   ).toBeVisible();
   await page.getByLabel("규칙 변경 사유", { exact: true }).fill("합성 금액 오타 수정");
-  await page
-    .getByLabel(
-      "새 적용기간의 미래 미납 회차가 바뀌며, 과거·실제 납부·수동 예외는 보존됨을 확인했어요.",
-      { exact: true },
-    )
-    .check();
   await page.getByRole("button", { name: "새 적용기간 저장", exact: true }).click();
   await expect(page.getByRole("heading", { name: "납부 규칙 상세", exact: true })).toBeVisible();
   expect(
@@ -380,12 +365,6 @@ test("the rule change form starts from the terms in effect today", async ({ page
 async function confirmRuleChange(page: Page, reason = "합성 이후 변경") {
   // Role names leave out a textarea's own value; label text would include it.
   await page.getByRole("textbox", { name: "규칙 변경 사유", exact: true }).fill(reason);
-  await page
-    .getByLabel(
-      "새 적용기간의 미래 미납 회차가 바뀌며, 과거·실제 납부·수동 예외는 보존됨을 확인했어요.",
-      { exact: true },
-    )
-    .check();
 }
 test("a change dated after a pending change starts from the pending terms", async ({ page }) => {
   const state = await mockCashflow(page);
@@ -556,7 +535,7 @@ test("a paid occurrence asks before recording an additional payment", async ({ p
       member_id: null,
     }),
   });
-  await page.goto("/fixed-payments");
+  await page.goto("/fixed-payments?view=payments");
   const paidRow = page
     .getByRole("listitem")
     .filter({ has: page.getByRole("link", { name: "합성 AI 구독", exact: true }) });
@@ -710,7 +689,7 @@ test("actual payment accepts grouped amounts and sends digits only", async ({ pa
 });
 test("the occurrence list title names the selected month", async ({ page }) => {
   await mockCashflow(page);
-  await page.goto("/fixed-payments");
+  await page.goto("/fixed-payments?view=payments");
   await page.getByLabel("확인할 월").fill("2025-01");
   await expect(
     page.getByRole("heading", { name: "2025년 1월 납부 목록", exact: true }),

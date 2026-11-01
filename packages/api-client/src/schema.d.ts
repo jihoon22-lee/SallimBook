@@ -963,6 +963,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cards/{card_id}/stored-details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Stored Details */
+        put: operations["putCardStoredDetails"];
+        post?: never;
+        /** Delete Stored Details */
+        delete: operations["deleteCardStoredDetails"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cards/{card_id}/stored-details/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reveal Stored Details */
+        post: operations["revealCardStoredDetails"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cards/{resource_id}/payment-links": {
         parameters: {
             query?: never;
@@ -1344,6 +1379,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/expense-plan-payment-switch/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch Preview */
+        post: operations["previewExpensePlanPaymentSwitch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/expense-plan-payment-switch/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch Apply */
+        post: operations["applyExpensePlanPaymentSwitch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/expense-plan-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Summary */
+        get: operations["expensePlanSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/expense-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plans */
+        get: operations["listExpensePlans"];
+        put?: never;
+        /** Create */
+        post: operations["createExpensePlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/expense-plans/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get */
+        get: operations["getExpensePlan"];
+        put?: never;
+        post?: never;
+        /** Delete */
+        delete: operations["deleteExpensePlan"];
+        options?: never;
+        head?: never;
+        /** Change */
+        patch: operations["changeExpensePlan"];
+        trace?: never;
+    };
+    "/api/v1/expense-plans/{plan_id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End */
+        post: operations["endExpensePlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/exports": {
         parameters: {
             query?: never;
@@ -1407,6 +1547,23 @@ export interface paths {
         };
         /** Get Status */
         get: operations["getHomecareStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/household-overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Household Overview */
+        get: operations["getHouseholdOverview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1530,6 +1687,93 @@ export interface paths {
         put?: never;
         /** Create */
         post: operations["createIncome"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/income-planning/bonus-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bonus Summary */
+        get: operations["bonusAwardSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/income-planning/bonuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Bonuses */
+        get: operations["listBonusAwards"];
+        put?: never;
+        /** Create Bonus */
+        post: operations["createBonusAward"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/income-planning/bonuses/{record_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change Bonus */
+        put: operations["changeBonusAward"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/income-planning/expected": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Expected */
+        get: operations["listExpectedIncome"];
+        put?: never;
+        /** Create Expected */
+        post: operations["createExpectedIncome"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/income-planning/expected/{record_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change Expected */
+        put: operations["changeExpectedIncome"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3859,6 +4103,185 @@ export interface components {
         };
         /** @enum {string} */
         BenefitType: "reimbursement" | "fixed" | "other";
+        /** BonusChange */
+        BonusChange: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /**
+             * Award Kind
+             * @enum {string}
+             */
+            award_kind: "tai_h1" | "tai_h2" | "opi";
+            /** Gross Krw */
+            gross_krw?: string | null;
+            /**
+             * Member Id
+             * Format: uuid
+             */
+            member_id: string;
+            /** Net Cash Krw */
+            net_cash_krw?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Payment Month */
+            payment_month?: string | null;
+            /** Payout Rate Percent */
+            payout_rate_percent?: string | null;
+            /** Performance Year */
+            performance_year: number;
+            /** Reason */
+            reason: string;
+            /**
+             * Received
+             * @default false
+             */
+            received: boolean;
+            /** Stock Grant Value Krw */
+            stock_grant_value_krw?: string | null;
+        };
+        /** BonusInput */
+        BonusInput: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /**
+             * Award Kind
+             * @enum {string}
+             */
+            award_kind: "tai_h1" | "tai_h2" | "opi";
+            /** Gross Krw */
+            gross_krw?: string | null;
+            /**
+             * Member Id
+             * Format: uuid
+             */
+            member_id: string;
+            /** Net Cash Krw */
+            net_cash_krw?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Payment Month */
+            payment_month?: string | null;
+            /** Payout Rate Percent */
+            payout_rate_percent?: string | null;
+            /** Performance Year */
+            performance_year: number;
+            /**
+             * Received
+             * @default false
+             */
+            received: boolean;
+            /** Stock Grant Value Krw */
+            stock_grant_value_krw?: string | null;
+        };
+        /** BonusList */
+        BonusList: {
+            /** Items */
+            items: components["schemas"]["BonusResponse"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** BonusResponse */
+        BonusResponse: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /**
+             * Award Kind
+             * @enum {string}
+             */
+            award_kind: "tai_h1" | "tai_h2" | "opi";
+            /** Cash Record Id */
+            cash_record_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Created By Member Id
+             * Format: uuid
+             */
+            created_by_member_id: string;
+            /** Gross Krw */
+            gross_krw?: string | null;
+            /**
+             * Household Id
+             * Format: uuid
+             */
+            household_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Member Id
+             * Format: uuid
+             */
+            member_id: string;
+            /** Net Cash Krw */
+            net_cash_krw?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Payment Month */
+            payment_month?: string | null;
+            /** Payout Rate Percent */
+            payout_rate_percent?: string | null;
+            /** Performance Year */
+            performance_year: number;
+            /**
+             * Received
+             * @default false
+             */
+            received: boolean;
+            /** Stock Grant Value Krw */
+            stock_grant_value_krw?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Updated By Member Id
+             * Format: uuid
+             */
+            updated_by_member_id: string;
+            /** Version */
+            version: number;
+        };
+        /** BonusSummary */
+        BonusSummary: {
+            /** Years */
+            years: components["schemas"]["BonusYearSummary"][];
+        };
+        /**
+         * BonusYearSummary
+         * @description Active awards of one performance year; an unknown amount is counted, never treated as 0.
+         */
+        BonusYearSummary: {
+            /** Known Total Krw */
+            known_total_krw: string;
+            /** Net Cash Known Krw */
+            net_cash_known_krw: string;
+            /** Net Cash Unknown Count */
+            net_cash_unknown_count: number;
+            /** Performance Year */
+            performance_year: number;
+            /** Record Count */
+            record_count: number;
+            /** Stock Grant Known Krw */
+            stock_grant_known_krw: string;
+            /** Stock Grant Unknown Count */
+            stock_grant_unknown_count: number;
+        };
         /** CardArchive */
         CardArchive: {
             /**
@@ -3878,9 +4301,13 @@ export interface components {
         CardCreate: {
             /** Alias */
             alias?: string | null;
+            /** Annual Fee Krw */
+            annual_fee_krw?: string | null;
             card_type: components["schemas"]["CardType"];
             /** Ended On */
             ended_on?: string | null;
+            /** Is Family Card */
+            is_family_card?: boolean | null;
             /** Issuer Name */
             issuer_name: string;
             /** Last Four */
@@ -3918,9 +4345,9 @@ export interface components {
             nonce: string;
             /**
              * Payload Schema Version
-             * @constant
+             * @enum {integer}
              */
-            payload_schema_version: 1;
+            payload_schema_version: 1 | 2;
         };
         /** CardListResponse */
         CardListResponse: {
@@ -3933,6 +4360,8 @@ export interface components {
         CardPatch: {
             /** Alias */
             alias?: string | null;
+            /** Annual Fee Krw */
+            annual_fee_krw?: string | null;
             /** Card Type */
             card_type?: components["schemas"]["CardType"];
             /**
@@ -3942,6 +4371,8 @@ export interface components {
             closure_ack: boolean;
             /** Ended On */
             ended_on?: string | null;
+            /** Is Family Card */
+            is_family_card?: boolean | null;
             /** Issuer Name */
             issuer_name?: string;
             /** Last Four */
@@ -3968,6 +4399,8 @@ export interface components {
         CardResponse: {
             /** Alias */
             alias: string | null;
+            /** Annual Fee Krw */
+            annual_fee_krw: string | null;
             card_type: components["schemas"]["CardType"];
             /**
              * Created At
@@ -3984,6 +4417,11 @@ export interface components {
             /** Has Secret */
             has_secret: boolean;
             /**
+             * Has Stored Details
+             * @default false
+             */
+            has_stored_details: boolean;
+            /**
              * Household Id
              * Format: uuid
              */
@@ -3993,6 +4431,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Is Family Card */
+            is_family_card: boolean | null;
             /** Issuer Name */
             issuer_name: string;
             /** Last Four */
@@ -4068,11 +4508,50 @@ export interface components {
             nonce: string;
             /**
              * Payload Schema Version
-             * @constant
+             * @enum {integer}
              */
-            payload_schema_version: 1;
+            payload_schema_version: 1 | 2;
             /** Revision */
             revision: number;
+            /** Version */
+            version: number;
+        };
+        /** CardStoredDetailsInput */
+        CardStoredDetailsInput: {
+            /** Cvc */
+            cvc: string | null;
+            /** Expiry Month */
+            expiry_month: number;
+            /** Expiry Year */
+            expiry_year: number;
+            /**
+             * Pan
+             * Format: password
+             */
+            pan: string;
+        };
+        /** CardStoredDetailsResponse */
+        CardStoredDetailsResponse: {
+            /**
+             * Card Id
+             * Format: uuid
+             */
+            card_id: string;
+            /** Checksum Valid */
+            checksum_valid: boolean;
+            /** Cvc */
+            cvc: string | null;
+            /** Expiry Month */
+            expiry_month: number;
+            /** Expiry Year */
+            expiry_year: number;
+            /**
+             * Household Id
+             * Format: uuid
+             */
+            household_id: string;
+            /** Pan */
+            pan: string;
             /** Version */
             version: number;
         };
@@ -5403,6 +5882,129 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ExpectedChange */
+        ExpectedChange: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /** Amount Krw */
+            amount_krw?: string | null;
+            /** Label */
+            label: string;
+            /**
+             * Member Id
+             * Format: uuid
+             */
+            member_id: string;
+            /** Note */
+            note?: string | null;
+            /** Reason */
+            reason: string;
+        };
+        /** ExpectedIncomeSummary */
+        ExpectedIncomeSummary: {
+            /** Known Amount Krw */
+            known_amount_krw: string;
+            /** Members */
+            members: components["schemas"]["ExpectedMemberSummary"][];
+            /** Record Count */
+            record_count: number;
+            /** Unknown Count */
+            unknown_count: number;
+        };
+        /** ExpectedInput */
+        ExpectedInput: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /** Amount Krw */
+            amount_krw?: string | null;
+            /** Label */
+            label: string;
+            /**
+             * Member Id
+             * Format: uuid
+             */
+            member_id: string;
+            /** Note */
+            note?: string | null;
+        };
+        /** ExpectedList */
+        ExpectedList: {
+            /** Items */
+            items: components["schemas"]["ExpectedResponse"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** ExpectedMemberSummary */
+        ExpectedMemberSummary: {
+            /** Known Amount Krw */
+            known_amount_krw: string;
+            /**
+             * Member Id
+             * Format: uuid
+             */
+            member_id: string;
+            /** Record Count */
+            record_count: number;
+            /** Unknown Count */
+            unknown_count: number;
+        };
+        /** ExpectedResponse */
+        ExpectedResponse: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /** Amount Krw */
+            amount_krw?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Created By Member Id
+             * Format: uuid
+             */
+            created_by_member_id: string;
+            /**
+             * Household Id
+             * Format: uuid
+             */
+            household_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Member Id
+             * Format: uuid
+             */
+            member_id: string;
+            /** Note */
+            note?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Updated By Member Id
+             * Format: uuid
+             */
+            updated_by_member_id: string;
+            /** Version */
+            version: number;
+        };
         /** ExpenseCorrection */
         ExpenseCorrection: {
             /** Account Id */
@@ -5710,6 +6312,48 @@ export interface components {
              */
             status: "ok";
         };
+        /** @enum {string} */
+        HoldingGroup: "accounts" | "financial" | "real_estate" | "deposit" | "loan" | "other";
+        /** HoldingGroupTotal */
+        HoldingGroupTotal: {
+            /** Assets Krw */
+            assets_krw: string;
+            /** Count */
+            count: number;
+            group: components["schemas"]["HoldingGroup"];
+            /** Known Count */
+            known_count: number;
+            /** Liabilities Krw */
+            liabilities_krw: string;
+        };
+        /**
+         * HoldingsOverview
+         * @description Totals use each included item's latest saved amount; unsaved items are counted apart.
+         */
+        HoldingsOverview: {
+            /** Assets Krw */
+            assets_krw: string;
+            /** Current Count */
+            current_count: number;
+            /** Groups */
+            groups: components["schemas"]["HoldingGroupTotal"][];
+            /** Item Count */
+            item_count: number;
+            /** Items */
+            items: components["schemas"]["OverviewHolding"][];
+            /** Known Count */
+            known_count: number;
+            /** Liabilities Krw */
+            liabilities_krw: string;
+            /** Missing Count */
+            missing_count: number;
+            /** Net Assets Krw */
+            net_assets_krw: string;
+            /** Oldest Basis Month */
+            oldest_basis_month: string | null;
+            /** Stale Count */
+            stale_count: number;
+        };
         /** HomecareStatusItem */
         HomecareStatusItem: {
             /**
@@ -5822,6 +6466,16 @@ export interface components {
             items: components["schemas"]["HomecareStatusItem"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** HouseholdOverviewResponse */
+        HouseholdOverviewResponse: {
+            appliances: components["schemas"]["RegisteredItems"];
+            cards: components["schemas"]["RegisteredItems"];
+            holdings: components["schemas"]["HoldingsOverview"];
+            insurance: components["schemas"]["InsuranceOverview"];
+            /** Month */
+            month: string;
+            plan: components["schemas"]["MonthlyPlanOverview"];
         };
         /** @enum {string} */
         InclusionStatus: "included" | "excluded";
@@ -5983,6 +6637,7 @@ export interface components {
         };
         /** IncomeSummaryResponse */
         IncomeSummaryResponse: {
+            expected: components["schemas"]["ExpectedIncomeSummary"];
             /** Members */
             members: components["schemas"]["MemberIncomeSummary"][];
             /** Period Month */
@@ -6036,6 +6691,19 @@ export interface components {
             device_id: string;
             /** Key */
             key?: string | null;
+        };
+        /** InsuranceOverview */
+        InsuranceOverview: {
+            /** Active Policy Count */
+            active_policy_count: number;
+            /** Claims In Progress Count */
+            claims_in_progress_count: number;
+            /** Documents Required Count */
+            documents_required_count: number;
+            /** Open Case Count */
+            open_case_count: number;
+            /** Policies */
+            policies: components["schemas"]["NamedItem"][];
         };
         /** @enum {string} */
         IntervalUnit: "manual" | "days" | "months";
@@ -6725,6 +7393,39 @@ export interface components {
              */
             value_id: string;
         };
+        /**
+         * MonthlyPlanOverview
+         * @description A plan-based estimate from the expected income and the monthly plan, never a balance.
+         */
+        MonthlyPlanOverview: {
+            /**
+             * As Of
+             * Format: date
+             */
+            as_of: string;
+            /** Excluded Known Krw */
+            excluded_known_krw: string;
+            /** Expected Income Count */
+            expected_income_count: number;
+            /** Expected Income Known Krw */
+            expected_income_known_krw: string;
+            /** Expected Income Unknown Count */
+            expected_income_unknown_count: number;
+            /** Loan Known Krw */
+            loan_known_krw: string;
+            /** Margin After Transfers Krw */
+            margin_after_transfers_krw: string;
+            /** Margin Before Transfers Krw */
+            margin_before_transfers_krw: string;
+            /** Planned Unknown Count */
+            planned_unknown_count: number;
+            /** Spending Known Krw */
+            spending_known_krw: string;
+            /** Transfer Known Krw */
+            transfer_known_krw: string;
+            /** Unconverted Count */
+            unconverted_count: number;
+        };
         /** @enum {string} */
         MovementKind: "receipt" | "replacement" | "return_in" | "return_out" | "adjustment" | "reversal";
         /** MutationReference */
@@ -6736,6 +7437,16 @@ export interface components {
             id: string;
             /** Version */
             version: number;
+        };
+        /** NamedItem */
+        NamedItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** NativeLoginRequest */
         NativeLoginRequest: {
@@ -7066,6 +7777,34 @@ export interface components {
             items: components["schemas"]["ObligationResponse"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /**
+         * OverviewHolding
+         * @description One asset held at the selected month's end and its latest saved household amount.
+         */
+        OverviewHolding: {
+            /** Account Id */
+            account_id: string | null;
+            /** As Of Date */
+            as_of_date: string | null;
+            /**
+             * Asset Id
+             * Format: uuid
+             */
+            asset_id: string;
+            /** Basis Month */
+            basis_month: string | null;
+            category: components["schemas"]["AssetCategory"];
+            group: components["schemas"]["HoldingGroup"];
+            /** Included */
+            included: boolean;
+            kind: components["schemas"]["AssetKind"];
+            /** Name */
+            name: string;
+            /** Owned Amount Krw */
+            owned_amount_krw: string | null;
+            /** Stale */
+            stale: boolean;
         };
         /** @enum {string} */
         OwnershipKind: "individual" | "joint";
@@ -7424,6 +8163,329 @@ export interface components {
             updated_by_member_id: string;
             /** Version */
             version: number;
+        };
+        /** PlanChange */
+        PlanChange: {
+            /** Account Id */
+            account_id?: string | null;
+            /**
+             * Amount Mode
+             * @enum {string}
+             */
+            amount_mode: "fixed" | "variable";
+            /** Anchor Date */
+            anchor_date?: string | null;
+            /** Annual Month */
+            annual_month?: number | null;
+            /**
+             * Budget Treatment
+             * @default included
+             * @enum {string}
+             */
+            budget_treatment: "included" | "external_support" | "payroll" | "reference_only";
+            /** Card Id */
+            card_id?: string | null;
+            /** Category */
+            category: string;
+            /** Currency Reference */
+            currency_reference?: string | null;
+            economic_type: components["schemas"]["EconomicType"];
+            /** Effective From */
+            effective_from?: string | null;
+            /** Expected Amount Krw */
+            expected_amount_krw?: string | null;
+            /** Foreign Amount Reference */
+            foreign_amount_reference?: string | null;
+            /**
+             * Frequency
+             * @enum {string}
+             */
+            frequency: "monthly" | "annual" | "days";
+            /**
+             * Interval Count
+             * @default 1
+             */
+            interval_count: number;
+            /** Loan Asset Id */
+            loan_asset_id?: string | null;
+            /** Note */
+            note?: string | null;
+            /**
+             * Plan Kind
+             * @default recurring
+             * @enum {string}
+             */
+            plan_kind: "recurring" | "budget";
+            /**
+             * Reason
+             * @default 월 계획 수정
+             */
+            reason: string;
+            /** Subject Member Id */
+            subject_member_id?: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Tracking Mode
+             * @default plan_only
+             * @enum {string}
+             */
+            tracking_mode: "plan_only" | "scheduled";
+        };
+        /** PlanCreate */
+        PlanCreate: {
+            /** Account Id */
+            account_id?: string | null;
+            /**
+             * Amount Mode
+             * @enum {string}
+             */
+            amount_mode: "fixed" | "variable";
+            /** Anchor Date */
+            anchor_date?: string | null;
+            /** Annual Month */
+            annual_month?: number | null;
+            /**
+             * Budget Treatment
+             * @default included
+             * @enum {string}
+             */
+            budget_treatment: "included" | "external_support" | "payroll" | "reference_only";
+            /** Card Id */
+            card_id?: string | null;
+            /** Category */
+            category: string;
+            /** Currency Reference */
+            currency_reference?: string | null;
+            economic_type: components["schemas"]["EconomicType"];
+            /** Effective From */
+            effective_from?: string | null;
+            /** Expected Amount Krw */
+            expected_amount_krw?: string | null;
+            /** Foreign Amount Reference */
+            foreign_amount_reference?: string | null;
+            /**
+             * Frequency
+             * @enum {string}
+             */
+            frequency: "monthly" | "annual" | "days";
+            /**
+             * Interval Count
+             * @default 1
+             */
+            interval_count: number;
+            /** Loan Asset Id */
+            loan_asset_id?: string | null;
+            /** Note */
+            note?: string | null;
+            /**
+             * Plan Kind
+             * @default recurring
+             * @enum {string}
+             */
+            plan_kind: "recurring" | "budget";
+            /** Subject Member Id */
+            subject_member_id?: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Tracking Mode
+             * @default plan_only
+             * @enum {string}
+             */
+            tracking_mode: "plan_only" | "scheduled";
+        };
+        /** PlanListResponse */
+        PlanListResponse: {
+            /** Items */
+            items: components["schemas"]["PlanResponse"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** PlanPaymentSwitchPreview */
+        PlanPaymentSwitchPreview: {
+            /** Items */
+            items: components["schemas"]["PlanPaymentSwitchRow"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** PlanPaymentSwitchRow */
+        PlanPaymentSwitchRow: {
+            /** Blocked Reason */
+            blocked_reason: "INITIAL_PERIOD_START" | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Periods */
+            periods: components["schemas"]["PlanVersionResponse"][];
+            /** Preserved Manual Count */
+            preserved_manual_count: number;
+            /** Preserved Paid Count */
+            preserved_paid_count: number;
+            /** Preserved Past Count */
+            preserved_past_count: number;
+            /** Preview Digest */
+            preview_digest: string;
+            /** Title */
+            title: string;
+            /** Unchanged Period Count */
+            unchanged_period_count: number;
+            /** Update Occurrence Count */
+            update_occurrence_count: number;
+            /** Version */
+            version: number;
+        };
+        /** PlanResponse */
+        PlanResponse: {
+            /** End Reason */
+            end_reason: string | null;
+            /** Ended On */
+            ended_on: string | null;
+            /** History */
+            history: components["schemas"]["PlanVersionResponse"][];
+            /**
+             * Household Id
+             * Format: uuid
+             */
+            household_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version */
+            version: number;
+            /** Versions */
+            versions: components["schemas"]["PlanVersionResponse"][];
+        };
+        /** PlanSubtotal */
+        PlanSubtotal: {
+            /** Count */
+            count: number;
+            /** Key */
+            key: string;
+            /** Known Krw */
+            known_krw: string;
+            /** Unconverted Count */
+            unconverted_count: number;
+            /** Unknown Count */
+            unknown_count: number;
+        };
+        /** PlanSummaryResponse */
+        PlanSummaryResponse: {
+            /**
+             * As Of
+             * Format: date
+             */
+            as_of: string;
+            /** Budget Known Krw */
+            budget_known_krw: string;
+            /** Categories */
+            categories: components["schemas"]["PlanSubtotal"][];
+            /** Combined Known Krw */
+            combined_known_krw: string;
+            /** Economic Types */
+            economic_types: components["schemas"]["PlanSubtotal"][];
+            /** Excluded Known Krw */
+            excluded_known_krw: string;
+            /** Excluded Unknown Count */
+            excluded_unknown_count: number;
+            /** Fixed Known Krw */
+            fixed_known_krw: string;
+            /** Included Unknown Count */
+            included_unknown_count: number;
+            /** Plan Count */
+            plan_count: number;
+            /** Treatments */
+            treatments: components["schemas"]["PlanSubtotal"][];
+            /** Unconverted Count */
+            unconverted_count: number;
+        };
+        /** PlanVersionResponse */
+        PlanVersionResponse: {
+            /** Account Id */
+            account_id?: string | null;
+            /**
+             * Amount Mode
+             * @enum {string}
+             */
+            amount_mode: "fixed" | "variable";
+            /** Anchor Date */
+            anchor_date?: string | null;
+            /** Annual Month */
+            annual_month?: number | null;
+            /**
+             * Budget Treatment
+             * @default included
+             * @enum {string}
+             */
+            budget_treatment: "included" | "external_support" | "payroll" | "reference_only";
+            /** Card Id */
+            card_id?: string | null;
+            /** Category */
+            category: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Currency Reference */
+            currency_reference?: string | null;
+            economic_type: components["schemas"]["EconomicType"];
+            /**
+             * Effective From
+             * Format: date
+             */
+            effective_from: string;
+            /** Effective Until */
+            effective_until: string | null;
+            /** Expected Amount Krw */
+            expected_amount_krw?: string | null;
+            /** Foreign Amount Reference */
+            foreign_amount_reference?: string | null;
+            /**
+             * Frequency
+             * @enum {string}
+             */
+            frequency: "monthly" | "annual" | "days";
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Interval Count
+             * @default 1
+             */
+            interval_count: number;
+            /** Loan Asset Id */
+            loan_asset_id?: string | null;
+            /** Monthly Equivalent Krw */
+            monthly_equivalent_krw: string | null;
+            /** Note */
+            note?: string | null;
+            /**
+             * Plan Kind
+             * @default recurring
+             * @enum {string}
+             */
+            plan_kind: "recurring" | "budget";
+            /** Reason */
+            reason: string | null;
+            /** Revoked At */
+            revoked_at: string | null;
+            /** Subject Member Id */
+            subject_member_id?: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Tracking Mode
+             * @default plan_only
+             * @enum {string}
+             */
+            tracking_mode: "plan_only" | "scheduled";
         };
         /** PolicyCreate */
         PolicyCreate: {
@@ -7906,6 +8968,13 @@ export interface components {
              */
             challenge_id: string;
             credential: components["schemas"]["RegistrationCredential"];
+        };
+        /** RegisteredItems */
+        RegisteredItems: {
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["NamedItem"][];
         };
         /** RegistrationAttestation */
         RegistrationAttestation: {
@@ -16627,6 +17696,323 @@ export interface operations {
             };
         };
     };
+    putCardStoredDetails: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardStoredDetailsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description Quoted card version for If-Match. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteCardStoredDetails: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    revealCardStoredDetails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardStoredDetailsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     getCardPaymentLinks: {
         parameters: {
             query?: {
@@ -19913,6 +21299,978 @@ export interface operations {
             };
         };
     };
+    previewExpensePlanPaymentSwitch: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentSwitchInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanPaymentSwitchPreview"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    applyExpensePlanPaymentSwitch: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                "Idempotency-Key": string;
+            };
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentSwitchApply"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MutationReference"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    expensePlanSummary: {
+        parameters: {
+            query?: {
+                as_of?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanSummaryResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listExpensePlans: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                cursor?: string | null;
+                limit?: number;
+                account_id?: string | null;
+                card_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanListResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    createExpensePlan: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    /** @description Quoted resource version for If-Match. */
+                    ETag?: string;
+                    /** @description Created expense plan path. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MutationReference"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getExpensePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description Quoted resource version for If-Match. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteExpensePlan: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "If-Match": string;
+            };
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    changeExpensePlan: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "If-Match": string;
+            };
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description Quoted resource version for If-Match. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MutationReference"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    endExpensePlan: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "If-Match": string;
+            };
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleEnd"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description Quoted resource version for If-Match. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MutationReference"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     createUserExport: {
         parameters: {
             query?: never;
@@ -20266,6 +22624,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HomecareStatusResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getHouseholdOverview: {
+        parameters: {
+            query: {
+                month: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseholdOverviewResponse"];
                 };
             };
             /** @description Bad Request */
@@ -21217,6 +23678,749 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CashResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    bonusAwardSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BonusSummary"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listBonusAwards: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BonusList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    createBonusAward: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BonusInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BonusResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    changeBonusAward: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "If-Match": string;
+            };
+            path: {
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BonusChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BonusResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listExpectedIncome: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpectedList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    createExpectedIncome: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpectedInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpectedResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    changeExpectedIncome: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "If-Match": string;
+            };
+            path: {
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpectedChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpectedResponse"];
                 };
             };
             /** @description Bad Request */

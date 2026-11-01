@@ -114,7 +114,6 @@ test("native receipt cancellation and replacement cancellation call eight stock 
   await expect(page.getByText("취소 보정 · -2 개")).toBeVisible();
   await page.goto(`${device}/replace`);
   await page.getByLabel("실제 교체일", { exact: true }).fill("2025-03-02");
-  await page.getByLabel("실제 교체일·사용 수량과 다음 확인일 적용 방식을 확인했어요").check();
   await page.getByRole("button", { name: "실제 교체·재고 사용 저장" }).click();
   await page.getByRole("link", { name: /2025.03.02.*반영됨/ }).click();
   await cancelRecord(page, "교체 기록 취소 검토");
@@ -137,21 +136,21 @@ test("native receipt cancellation and replacement cancellation call eight stock 
   expect(write.args.input.link_version).toBe(3);
   expect(write.args.idempotencyKey).toBeTruthy();
 });
-test("native dashboard uses status asset comparison and secondary source APIs with independent month", async ({
+test("native dashboard uses the status read and secondary source APIs with independent month", async ({
   page,
 }) => {
   const state = await mockHomecare(page);
   const native = await mockNativeHomecare(page, state);
   await page.goto("/");
+  await page.getByText("예정일과 진행 중인 기록 살펴보기", { exact: true }).click();
   await page.getByLabel("확인할 월").fill("2025-01");
   await expect(page.getByText("오늘 기준 · 2026.10.17", { exact: true })).toBeVisible();
   await called(native, [
     "getHomecareStatus",
-    "getAssetComparison",
+    "householdOverview",
     "incomeSummary",
-    "fixedCostSummary",
+    "expensePlanSummary",
     "listOverdueObligations",
-    "getAssetTrends",
     "listMedicalExpenses",
     "listInsuranceClaims",
   ]);
@@ -160,8 +159,24 @@ test("native dashboard uses status asset comparison and secondary source APIs wi
       .filter((c) => c.method === "getHomecareStatus")
       .every((c) => !Object.hasOwn(c.args.query, "month")),
   ).toBe(true);
+  await expect
+    .poll(() =>
+      native.calls.some(
+        (c) => c.method === "householdOverview" && c.args.query.month === "2025-01",
+      ),
+    )
+    .toBe(true);
+  // Month comparison and scheduled payments load only once their sections are opened.
+  for (const method of ["getAssetComparison", "fixedCostSummary"])
+    expect(native.calls.map((c) => c.method)).not.toContain(method);
+  await page.getByText("월별 자산 변화·기록 관리", { exact: true }).click();
+  await page.getByText("2025년 1월 예정·실제 납부", { exact: true }).click();
+  await called(native, ["getAssetComparison", "fixedCostSummary"]);
   expect(
     native.calls.some((c) => c.method === "getAssetComparison" && c.args.query.to === "2025-01"),
+  ).toBe(true);
+  expect(
+    native.calls.some((c) => c.method === "fixedCostSummary" && c.args.query.month === "2025-01"),
   ).toBe(true);
 });
 for (const failure of ["APP_LOCKED", "SESSION_EXPIRED", "NETWORK_UNAVAILABLE"] as const)

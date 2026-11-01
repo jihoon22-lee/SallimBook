@@ -58,6 +58,8 @@ class AuditEvent(Base):
 
 
 AuditEntityType = Literal[
+    "expected_income",
+    "bonus_award",
     "household_person",
     "asset",
     "financial_account",
@@ -168,6 +170,7 @@ KNOWN_FIELDS = (
         "key_check",
         "cards",
         "secret_envelope",
+        "stored_details",
         "formats",
         "selected_documents",
         "account_number",
