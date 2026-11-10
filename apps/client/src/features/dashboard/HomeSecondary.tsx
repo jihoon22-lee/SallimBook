@@ -12,8 +12,9 @@ import { useResource } from "../finance/queries";
 import { useFixedApi } from "../fixed/api";
 import { useIncomeApi } from "../income/api";
 import { useRetryReport } from "../../shared/RetryFailed";
+import { StaleNotice } from "../../shared/StaleNotice";
 import { PlanMargin } from "./PlanMargin";
-import type { OverviewResource } from "./overviewApi";
+import type { HouseholdTrends, OverviewResource } from "./overviewApi";
 
 function IncomeSummary() {
   const api = useIncomeApi();
@@ -21,18 +22,20 @@ function IncomeSummary() {
   const { month } = useMonth();
   const result = useResource(useCallback(() => api.summary(month), [api, month]));
   const quiet = useRetryReport("home-income", result.error, result.reload);
-  const ready = result.data && !result.loading && !result.error;
+  // Records already loaded stay visible while a refresh runs or after it fails.
+  const ready = result.data !== null;
   return (
     <section className="home-summary-part" aria-label="홈 등록 수입 요약">
       {ready && (
         <ExpectedIncomeSummary data={result.data!.expected} members={members.members} level={3} />
       )}
       <h3>{formatMonth(month)} 실제 입금</h3>
-      {!quiet && <CashflowError error={result.error} />}
-      {result.loading && <p role="status">등록 수입 확인 중</p>}
-      {result.error && !quiet && (
+      {!quiet && !ready && <CashflowError error={result.error} />}
+      {result.loading && !ready && <p role="status">등록 수입 확인 중</p>}
+      {result.error && !quiet && !ready && (
         <button onClick={() => void result.reload()}>홈 수입 다시 확인</button>
       )}
+      {result.error && !quiet && ready && <StaleNotice retry={() => void result.reload()} />}
       {ready &&
         (result.data!.totals.record_count === 0 ? (
           <p>
@@ -59,12 +62,15 @@ function PaymentFacts() {
   const api = useFixedApi();
   const { month } = useMonth();
   const result = useResource(useCallback(() => api.summary(month), [api, month]));
-  const ready = result.data && !result.loading && !result.error;
+  const ready = result.data !== null;
   return (
     <>
-      <CashflowError error={result.error} />
-      {result.loading && <p role="status">고정 납부 확인 중</p>}
-      {result.error && <button onClick={() => void result.reload()}>홈 고정 납부 다시 확인</button>}
+      {!ready && <CashflowError error={result.error} />}
+      {result.loading && !ready && <p role="status">고정 납부 확인 중</p>}
+      {result.error && !ready && (
+        <button onClick={() => void result.reload()}>홈 고정 납부 다시 확인</button>
+      )}
+      {result.error && ready && <StaleNotice retry={() => void result.reload()} />}
       {ready && (
         <>
           <dl className="metadata-grid compact-metadata">
@@ -107,18 +113,22 @@ function FixedSummary() {
 export function HomeSecondary({
   overview,
   overviewQuiet = false,
+  trend,
 }: {
   /** The household status read shared with the rest of the page, for the plan-based margin. */
   overview?: OverviewResource;
   overviewQuiet?: boolean;
+  trend?: HouseholdTrends["plan"] | null;
 }) {
   const { state } = useAuth();
-  return (
-    <section className="card secondary-summary" aria-label="다른 기록 살펴보기">
-      <h2>수입·지출</h2>
-      {state.status === "authenticated" ? (
-        <>
-          {overview && <PlanMargin overview={overview} quiet={overviewQuiet} />}
+  if (state.status === "authenticated")
+    return (
+      <>
+        <section className="card secondary-summary" aria-label="다른 기록 살펴보기">
+          <h2>이번 달 돈의 흐름</h2>
+          {overview && <PlanMargin overview={overview} quiet={overviewQuiet} trend={trend} />}
+        </section>
+        <section className="card home-records" aria-label="이번 달 수입·지출 기록">
           <div className="home-monthly-grid">
             <IncomeSummary />
             <FixedSummary />
@@ -130,20 +140,23 @@ export function HomeSecondary({
             <Link to="/insurance/claims">보험 청구 내역</Link>
             <Link to="/insurance/cases?financial=open">진행 중인 보험 기록</Link>
           </div>
-        </>
-      ) : (
-        <RelatedLinks
-          links={[
-            { to: "/income", label: "이번 달 수입", description: "등록 수입과 실제 반환" },
-            {
-              to: "/fixed-payments",
-              label: "등록된 고정 납부",
-              description: "예정 회차와 실제 납부",
-            },
-            { to: "/insurance/cases", label: "진행 보험 사건", description: "치료·청구·실제 지급" },
-          ]}
-        />
-      )}
+        </section>
+      </>
+    );
+  return (
+    <section className="card secondary-summary" aria-label="다른 기록 살펴보기">
+      <h2>이번 달 돈의 흐름</h2>
+      <RelatedLinks
+        links={[
+          { to: "/income", label: "이번 달 수입", description: "등록 수입과 실제 반환" },
+          {
+            to: "/fixed-payments",
+            label: "등록된 고정 납부",
+            description: "예정 회차와 실제 납부",
+          },
+          { to: "/insurance/cases", label: "진행 보험 사건", description: "치료·청구·실제 지급" },
+        ]}
+      />
     </section>
   );
 }
