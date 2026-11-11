@@ -274,8 +274,8 @@
       "git_sha1": "a85905d3e91a2c7b88acb06459f1737bcb8ca831"
     },
     "docs/operations-runbook.md": {
-      "sha256": "cc2c85e64e4f5727c848c592b54834affc91cb0646e6150ea257bfc660c73dd8",
-      "git_sha1": "87dc87b14b97c0b51cf9084ae65525b266f9281c"
+      "sha256": "b13a6c08d5c86defe1c5ca1caf1de91ff24c5e6841ca2fe6a7289056128c45db",
+      "git_sha1": "b9afe5479c0466985a4957eccae365e7233209ce"
     },
     "docs/adr/vault-format-v1.md": {
       "sha256": "b3fc4a6057210832b367f5bdb41bdfe8f4400ee5edfae4923320bbe0ccfa251a",
