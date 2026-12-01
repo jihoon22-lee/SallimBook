@@ -259,40 +259,12 @@ class DeploymentTests(unittest.TestCase):
                 self.assertIn(f'{build_context.ROLE_LABEL}="{role}"', dockerfile)
                 self.assertNotIn("ARG", dockerfile)
 
-    def test_container_health_requires_scanner_inspector_and_database_readiness(self):
-        with (
-            patch.object(health, "scanner_ready") as scanner,
-            patch.object(health, "inspector_ready") as inspector,
-            patch.object(health.urllib.request, "urlopen") as http,
-        ):
+    def test_container_health_requires_api_database_readiness(self):
+        with patch.object(health.urllib.request, "urlopen") as http:
             response = MagicMock(status=200)
             http.return_value.__enter__.return_value = response
-            health.check("inspector")
-            inspector.assert_called_once()
-            scanner.assert_not_called()
-            http.assert_not_called()
-            inspector.reset_mock()
-            health.check("scanner")
-            inspector.assert_not_called()
-            http.assert_not_called()
             health.check("api")
-            inspector.assert_called_once()
             http.assert_called_once()
-            for reason in ("scanner-down", "scanner-stale"):
-                scanner.side_effect = RuntimeError(reason)
-                http.reset_mock()
-                for mode in ("scanner", "api"):
-                    with self.subTest(reason=reason, mode=mode), self.assertRaises(RuntimeError):
-                        health.check(mode)
-                http.assert_not_called()
-            scanner.side_effect = None
-            inspector.side_effect = RuntimeError("inspector-down")
-            http.reset_mock()
-            for mode in ("inspector", "api"):
-                with self.subTest(mode=mode), self.assertRaises(RuntimeError):
-                    health.check(mode)
-            http.assert_not_called()
-            inspector.side_effect = None
             response.status = 503
             with self.assertRaises(RuntimeError):
                 health.check("api")
@@ -301,14 +273,12 @@ class DeploymentTests(unittest.TestCase):
         rendered = deploy.render(config())
         compose = rendered["compose.json"]
         self.assertEqual(compose["services"]["node"]["logging"], {"driver": "none"})
+        self.assertNotIn("scanner", compose["services"])
+        self.assertNotIn("inspector", compose["services"])
         self.assertEqual(
-            compose["services"]["api"]["depends_on"]["scanner"]["condition"], "service_healthy"
+            compose["services"]["api"]["healthcheck"]["test"],
+            ["CMD", "python", "-m", "ops.health", "api"],
         )
-        for role in ("api", "scanner", "inspector"):
-            self.assertEqual(
-                compose["services"][role]["healthcheck"]["test"],
-                ["CMD", "python", "-m", "ops.health", role],
-            )
         for service in compose["services"].values():
             self.assertNotIn("ports", service)
             self.assertNotIn("container_name", service)
@@ -362,46 +332,22 @@ class DeploymentTests(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 deploy.render({**config(), key: value})
 
-    def test_document_inspector_is_isolated_from_network_secrets_and_storage(self):
-        compose = deploy.render(config())["compose.json"]
-        inspector, api = compose["services"]["inspector"], compose["services"]["api"]
-        self.assertEqual(inspector["image"], config()["api_image"])
-        self.assertEqual(inspector["network_mode"], "none")
-        self.assertEqual(inspector["user"], "10002:10003")
-        self.assertTrue(inspector["read_only"])
-        self.assertEqual(inspector["cap_drop"], ["ALL"])
-        self.assertIn("no-new-privileges:true", inspector["security_opt"])
-        self.assertEqual(inspector["volumes"], ["inspector_socket:/run/inspector"])
-        for key in ("env_file", "environment", "networks", "depends_on", "group_add", "ports"):
-            self.assertNotIn(key, inspector)
-        self.assertEqual(inspector["mem_limit"], inspector["memswap_limit"])
-        self.assertEqual(inspector["pids_limit"], 32)
-        self.assertIs(inspector["init"], True)
-        self.assertEqual(
-            inspector["command"],
-            ["python", "-B", "-m", "sallimbook.documents.inspector", "--socket",
-             "/run/inspector/inspector.sock"],
-        )
-        self.assertEqual(api["group_add"], ["10003"])
-        self.assertIn("inspector_socket:/run/inspector:ro", api["volumes"])
-        self.assertEqual(
-            api["environment"]["SALLIMBOOK_DOCUMENT_INSPECTOR_SOCKET"],
-            "/run/inspector/inspector.sock",
-        )
-        self.assertEqual(api["depends_on"]["inspector"], {"condition": "service_healthy"})
-        self.assertEqual(compose["volumes"]["inspector_socket"], {})
-        for name, service in compose["services"].items():
-            if name not in {"api", "inspector"}:
-                self.assertFalse(any("inspector" in v for v in service.get("volumes", [])), name)
+    def test_v2_stack_removes_clamav_tesseract_and_enforces_body_limits(self):
+        rendered = deploy.render(config())
+        compose = rendered["compose.json"]
+        self.assertNotIn("scanner", compose["services"])
+        self.assertNotIn("inspector", compose["services"])
+        self.assertIn("max_size 55MB", rendered["private.Caddyfile"])
+        self.assertIn("max_size 2MB", rendered["private.Caddyfile"])
         dockerfile = (Path(__file__).resolve().parents[2] / "ops/Dockerfile.api").read_text()
-        self.assertIn("install -d -o 10002 -g 10003 -m 0750 /run/inspector", dockerfile)
+        self.assertNotIn("clamav", dockerfile)
+        self.assertNotIn("tesseract", dockerfile)
 
     def test_full_local_image_ids_are_preserved_without_repository_prefix(self):
         local = {**config(), "api_image": "sha256:" + "a" * 64,
                  "web_image": "sha256:" + "b" * 64}
         services = deploy.render(local)["compose.json"]["services"]
-        for name in ("api", "scanner", "inspector"):
-            self.assertEqual(services[name]["image"], local["api_image"])
+        self.assertEqual(services["api"]["image"], local["api_image"])
         for name in ("web", "public"):
             self.assertEqual(services[name]["image"], local["web_image"])
 

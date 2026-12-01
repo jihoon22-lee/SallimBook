@@ -1,0 +1,962 @@
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+
+const MEMBER_ME = {
+  user_id: "00000000-0000-4000-8000-000000000001",
+  member_id: "00000000-0000-4000-8000-000000000011",
+  household_id: "00000000-0000-4000-8000-000000000100",
+  display_name: "지훈",
+  role: "owner",
+};
+
+const PERSON_ME = {
+  id: "00000000-0000-4000-8000-000000000011",
+  household_id: MEMBER_ME.household_id,
+  member_id: MEMBER_ME.member_id,
+  display_name: "지훈",
+  relation: "member",
+  active: true,
+  archived_at: null,
+  version: 1,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+  created_by_member_id: MEMBER_ME.member_id,
+  updated_by_member_id: MEMBER_ME.member_id,
+};
+
+const PERSON_SPOUSE = {
+  ...PERSON_ME,
+  id: "00000000-0000-4000-8000-000000000012",
+  member_id: "00000000-0000-4000-8000-000000000012",
+  display_name: "수진",
+  relation: "member",
+};
+
+const PERSON_PARENT = {
+  ...PERSON_ME,
+  id: "00000000-0000-4000-8000-000000000013",
+  member_id: null,
+  display_name: "어머니",
+  relation: "parent",
+};
+
+const ASSET_CHECKING = "00000000-0000-4000-8000-000000000201";
+const ASSET_LOAN = "00000000-0000-4000-8000-000000000202";
+const ACCOUNT_ID = "00000000-0000-4000-8000-000000000301";
+const CARD_ID = "00000000-0000-4000-8000-000000000401";
+const PLAN_ID = "00000000-0000-4000-8000-000000000501";
+const POLICY_ID = "00000000-0000-4000-8000-000000000601";
+const CASE_ID = "00000000-0000-4000-8000-000000000701";
+const LINK_ID = "00000000-0000-4000-8000-000000000801";
+const REPLACEMENT_ID = "00000000-0000-4000-8000-000000000899";
+
+async function mockV2Api(page: Page) {
+  let calendarChecked = false;
+  let batchSavedCount = 0;
+  let quickVisitCreated = false;
+  let replacementCancelled = false;
+
+  await page.route("**/api/v1/**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    const method = req.method();
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({
+        status,
+        contentType: "application/json",
+        body: JSON.stringify(body),
+      });
+
+    if (path === "/api/v1/me") return json(MEMBER_ME);
+    if (path === "/api/v1/auth/web/csrf") return json({ csrf_token: "synthetic-csrf-token" });
+    if (path === "/api/v1/household/people") {
+      return json({ items: [PERSON_ME, PERSON_SPOUSE, PERSON_PARENT], next_cursor: null });
+    }
+
+    if (path === "/api/v1/household-overview") {
+      return json({
+        month: url.searchParams.get("month") || "2026-12",
+        holdings: {
+          assets_krw: "280000000",
+          liabilities_krw: "100000000",
+          net_assets_krw: "180000000",
+          item_count: 2,
+          known_count: 2,
+          current_count: 1,
+          stale_count: 1,
+          missing_count: 0,
+          oldest_basis_month: "2026-11",
+          groups: [
+            {
+              group: "accounts",
+              assets_krw: "280000000",
+              liabilities_krw: "0",
+              count: 1,
+              known_count: 1,
+            },
+            {
+              group: "loan",
+              assets_krw: "0",
+              liabilities_krw: "100000000",
+              count: 1,
+              known_count: 1,
+            },
+          ],
+          items: [
+            {
+              asset_id: ASSET_CHECKING,
+              account_id: ACCOUNT_ID,
+              name: "우리집 생활비 통장",
+              kind: "asset",
+              category: "financial",
+              group: "accounts",
+              ownership_kind: "joint",
+              owner_member_id: null,
+              included: true,
+              owned_amount_krw: "280000000",
+              basis_month: "2026-12",
+              as_of_date: "2026-12-01",
+              stale: false,
+            },
+            {
+              asset_id: ASSET_LOAN,
+              account_id: null,
+              name: "주택담보대출",
+              kind: "liability",
+              category: "loan",
+              group: "loan",
+              ownership_kind: "individual",
+              owner_member_id: PERSON_ME.id,
+              included: true,
+              owned_amount_krw: "100000000",
+              basis_month: "2026-11",
+              as_of_date: "2026-11-30",
+              stale: true,
+            },
+          ],
+        },
+        investments: {
+          count: 2,
+          value_krw: "85000000",
+          contributed_krw: "75000000",
+          gain_krw: "10000000",
+          return_percent: "13.3",
+          missing_contribution_count: 0,
+          items: [],
+        },
+        cards: { count: 2, items: [] },
+        appliances: { count: 3, items: [] },
+        insurance: {
+          active_policy_count: 3,
+          open_case_count: 1,
+          claims_in_progress_count: 1,
+          documents_required_count: 1,
+          policies: [],
+        },
+        homecare: {
+          overdue_count: 1,
+          due_soon_count: 0,
+          warranty_expiring_count: 1,
+        },
+        plan: {
+          as_of: "2026-12-01",
+          expected_income_count: 2,
+          expected_income_known_krw: "8200000",
+          expected_income_unknown_count: 0,
+          spending_known_krw: "3200000",
+          loan_known_krw: "1100000",
+          transfer_known_krw: "2000000",
+          excluded_known_krw: "0",
+          planned_unknown_count: 0,
+          unconverted_count: 0,
+          margin_before_transfers_krw: "3900000",
+          margin_after_transfers_krw: "1900000",
+        },
+        recent_activity: [
+          {
+            id: "act-1",
+            action: "asset_month.batch_update",
+            entity_type: "asset_month",
+            entity_id: "m1",
+            actor_user_id: PERSON_SPOUSE.id,
+            occurred_at: new Date(Date.now() - 180_000).toISOString(),
+          },
+        ],
+      });
+    }
+
+    if (path === "/api/v1/household-trends") {
+      return json({
+        to_month: "2026-12",
+        months: 12,
+        net_assets: [
+          {
+            month: "2026-10",
+            assets_krw: "260000000",
+            liabilities_krw: "102000000",
+            net_assets_krw: "158000000",
+            confirmed: true,
+            item_count: 2,
+            known_count: 2,
+            entered_count: 2,
+          },
+          {
+            month: "2026-11",
+            assets_krw: "270000000",
+            liabilities_krw: "101000000",
+            net_assets_krw: "169000000",
+            confirmed: true,
+            item_count: 2,
+            known_count: 2,
+            entered_count: 2,
+          },
+          {
+            month: "2026-12",
+            assets_krw: "280000000",
+            liabilities_krw: "100000000",
+            net_assets_krw: "180000000",
+            confirmed: false,
+            item_count: 2,
+            known_count: 2,
+            entered_count: 2,
+          },
+        ],
+        plan: [
+          {
+            month: "2026-11",
+            as_of: "2026-11-30",
+            income_count: 2,
+            income_known_krw: "8200000",
+            income_unknown_count: 0,
+            actual_income_krw: "8200000",
+            spending_known_krw: "3100000",
+            loan_known_krw: "1100000",
+            transfer_known_krw: "2000000",
+            planned_unknown_count: 0,
+            margin_before_transfers_krw: "4000000",
+            margin_after_transfers_krw: "2000000",
+          },
+          {
+            month: "2026-12",
+            as_of: "2026-12-01",
+            income_count: 2,
+            income_known_krw: "8200000",
+            income_unknown_count: 0,
+            actual_income_krw: "8500000",
+            spending_known_krw: "3200000",
+            loan_known_krw: "1100000",
+            transfer_known_krw: "2000000",
+            planned_unknown_count: 0,
+            margin_before_transfers_krw: "3900000",
+            margin_after_transfers_krw: "1900000",
+          },
+        ],
+      });
+    }
+
+    if (path === "/api/v1/accounts") {
+      return json({
+        items: [
+          {
+            id: ACCOUNT_ID,
+            household_id: MEMBER_ME.household_id,
+            asset_id: ASSET_CHECKING,
+            institution_name: "국민은행",
+            account_type: "checking",
+            masked_number: "110-***-7890",
+            has_number: true,
+            purpose: "생활비 자동이체",
+            opened_on: "2024-01-01",
+            closed_on: null,
+            status: "active",
+            version: 1,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+            created_by_member_id: MEMBER_ME.member_id,
+            updated_by_member_id: MEMBER_ME.member_id,
+            asset: {
+              id: ASSET_CHECKING,
+              household_id: MEMBER_ME.household_id,
+              name: "우리집 생활비 통장",
+              kind: "asset",
+              category: "financial",
+              ownership_kind: "joint",
+              owner_member_id: null,
+              household_share: "1",
+              amount_basis: "owned",
+              inclusion_status: "included",
+              started_on: "2024-01-01",
+              ended_on: null,
+              status: "active",
+              archived_at: null,
+              note: null,
+              version: 1,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+              created_by_member_id: MEMBER_ME.member_id,
+              updated_by_member_id: MEMBER_ME.member_id,
+            },
+          },
+        ],
+        next_cursor: null,
+      });
+    }
+
+    if (path === `/api/v1/accounts/${ACCOUNT_ID}/reveal` && method === "POST") {
+      return json({ id: ACCOUNT_ID, account_number: "110-123-456789", display_for_seconds: 60 });
+    }
+
+    if (path === "/api/v1/assets") {
+      return json({
+        items: [
+          {
+            id: ASSET_CHECKING,
+            household_id: MEMBER_ME.household_id,
+            name: "우리집 생활비 통장",
+            kind: "asset",
+            category: "financial",
+            ownership_kind: "joint",
+            owner_member_id: null,
+            household_share: "1",
+            amount_basis: "owned",
+            inclusion_status: "included",
+            started_on: "2024-01-01",
+            ended_on: null,
+            status: "active",
+            archived_at: null,
+            note: null,
+            version: 1,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+            created_by_member_id: MEMBER_ME.member_id,
+            updated_by_member_id: MEMBER_ME.member_id,
+          },
+          {
+            id: ASSET_LOAN,
+            household_id: MEMBER_ME.household_id,
+            name: "주택담보대출",
+            kind: "liability",
+            category: "loan",
+            ownership_kind: "individual",
+            owner_member_id: PERSON_ME.id,
+            household_share: "1",
+            amount_basis: "owned",
+            inclusion_status: "included",
+            started_on: "2024-01-01",
+            ended_on: null,
+            status: "active",
+            archived_at: null,
+            note: "고정금리 3.8%",
+            version: 1,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+            created_by_member_id: MEMBER_ME.member_id,
+            updated_by_member_id: MEMBER_ME.member_id,
+          },
+        ],
+        next_cursor: null,
+      });
+    }
+
+    if (
+      path.startsWith("/api/v1/asset-months/") &&
+      path.endsWith("/batch-values") &&
+      method === "PUT"
+    ) {
+      batchSavedCount++;
+      return json({
+        month: "2026-12",
+        revision_id: "rev-2",
+        revision_no: 2,
+        version: 2,
+        state: "draft",
+        previous_revision_id: null,
+        reopened_reason: null,
+        confirmed_at: null,
+        confirmed_by_member_id: null,
+        created_at: "2026-12-01T00:00:00Z",
+        scope_stale: false,
+        totals: {
+          assets_krw: "285000000",
+          liabilities_krw: "100000000",
+          net_assets_krw: "185000000",
+        },
+        values: [],
+        next_cursor: null,
+      });
+    }
+
+    if (path.startsWith("/api/v1/asset-months/")) {
+      const m = path.split("/").pop() || "2026-12";
+      return json({
+        month: m,
+        revision_id: `rev-${m}`,
+        revision_no: 1,
+        version: 1,
+        state: m === "2026-11" ? "confirmed" : "draft",
+        previous_revision_id: null,
+        reopened_reason: null,
+        confirmed_at: null,
+        confirmed_by_member_id: null,
+        created_at: "2026-12-01T00:00:00Z",
+        scope_stale: false,
+        totals: {
+          assets_krw: "280000000",
+          liabilities_krw: "100000000",
+          net_assets_krw: "180000000",
+        },
+        values: [
+          {
+            id: "mv-1",
+            asset_id: ASSET_CHECKING,
+            name: "우리집 생활비 통장",
+            kind: "asset",
+            category: "financial",
+            ownership_kind: "joint",
+            owner_member_id: null,
+            household_share: "1",
+            amount_basis: "owned",
+            inclusion_status: "included",
+            started_on: "2024-01-01",
+            ended_on: null,
+            source_asset_version: 1,
+            input_amount_krw: m === "2026-11" ? "270000000" : "280000000",
+            owned_amount_krw: m === "2026-11" ? "270000000" : "280000000",
+            as_of_date: "2026-12-01",
+            verification_state: "entered",
+            origin: "manual",
+            origin_revision_id: null,
+            change_reason: null,
+            version: 1,
+          },
+        ],
+        next_cursor: null,
+      });
+    }
+
+    if (path === "/api/v1/household-comparison") {
+      return json({
+        from_month: "2026-11",
+        to_month: "2026-12",
+        from_confirmed: true,
+        to_confirmed: false,
+        from_assets_krw: "270000000",
+        from_liabilities_krw: "101000000",
+        from_net_assets_krw: "169000000",
+        to_assets_krw: "280000000",
+        to_liabilities_krw: "100000000",
+        to_net_assets_krw: "180000000",
+        net_delta_krw: "11000000",
+        change_percent: "6.51",
+        filters: {},
+        items: [
+          {
+            asset_id: ASSET_CHECKING,
+            name: "우리집 생활비 통장",
+            kind: "asset",
+            category: "financial",
+            ownership_kind: "joint",
+            owner_member_id: null,
+            included: true,
+            from_amount_krw: "270000000",
+            from_basis_month: "2026-11",
+            to_amount_krw: "280000000",
+            to_basis_month: "2026-12",
+            delta_krw: "10000000",
+            net_assets_delta_krw: "10000000",
+            status: "changed",
+          },
+        ],
+      });
+    }
+
+    if (path === "/api/v1/expense-plans") {
+      return json({
+        items: [
+          {
+            id: PLAN_ID,
+            household_id: MEMBER_ME.household_id,
+            version: 1,
+            ended_on: null,
+            end_reason: null,
+            history: [],
+            versions: [
+              {
+                id: "pv-1",
+                title: "아파트 관리비",
+                category: "주거·관리비",
+                economic_type: "expense",
+                frequency: "monthly",
+                interval_count: 1,
+                due_day: 25,
+                expected_amount_krw: "320000",
+                subject_member_id: null,
+              },
+            ],
+          },
+        ],
+        next_cursor: null,
+      });
+    }
+
+    if (path === "/api/v1/expense-plans/calendar") {
+      return json({
+        month: "2026-12",
+        total_due_krw: "320000",
+        paid_krw: calendarChecked ? "320000" : "0",
+        remaining_krw: calendarChecked ? "0" : "320000",
+        checked_count: calendarChecked ? 1 : 0,
+        total_count: 1,
+        items: [
+          {
+            rule_id: PLAN_ID,
+            version_id: "pv-1",
+            title: "아파트 관리비",
+            category: "주거·관리비",
+            economic_type: "expense",
+            plan_kind: "recurring",
+            budget_treatment: "included",
+            subject_member_id: null,
+            account_id: ACCOUNT_ID,
+            card_id: null,
+            expected_amount_krw: "320000",
+            due_date: "2026-12-25",
+            due_day: 25,
+            checked: calendarChecked,
+            paid_on: calendarChecked ? "2026-12-01" : null,
+            checked_by_member_id: calendarChecked ? MEMBER_ME.member_id : null,
+          },
+        ],
+      });
+    }
+
+    if (path === `/api/v1/expense-plans/${PLAN_ID}/paid-check`) {
+      calendarChecked = method === "POST";
+      return json({ checked: calendarChecked });
+    }
+
+    if (path === "/api/v1/cards") {
+      return json({
+        items: [
+          {
+            id: CARD_ID,
+            household_id: MEMBER_ME.household_id,
+            owner_member_id: PERSON_ME.id,
+            issuer_name: "현대카드",
+            product_name: "ZERO Edition3",
+            alias: "생활비 주력카드",
+            card_type: "credit",
+            annual_fee_krw: "15000",
+            is_family_card: false,
+            last_four: "0002",
+            masked_number: "4000-****-****-0002",
+            has_secret: true,
+            has_stored_details: true,
+            settlement_day: 14,
+            settlement_account_id: ACCOUNT_ID,
+            settlement_account_status: "active",
+            started_on: "2025-01-01",
+            ended_on: null,
+            status: "active",
+            note: null,
+            version: 1,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+            created_by_member_id: MEMBER_ME.member_id,
+            updated_by_member_id: MEMBER_ME.member_id,
+          },
+        ],
+        next_cursor: null,
+      });
+    }
+
+    if (path === `/api/v1/cards/${CARD_ID}/stored-details/reveal` && method === "POST") {
+      return json({
+        card_id: CARD_ID,
+        household_id: MEMBER_ME.household_id,
+        pan: "4000000000000002",
+        expiry_month: 12,
+        expiry_year: 2029,
+        cvc: "789",
+        checksum_valid: true,
+        version: 1,
+      });
+    }
+
+    if (path === "/api/v1/insurance/cases") {
+      return json({
+        items: [
+          {
+            id: CASE_ID,
+            household_id: MEMBER_ME.household_id,
+            title: "발목 염좌 통원 치료",
+            patient_member_id: PERSON_ME.id,
+            start_on: "2026-11-20",
+            end_on: null,
+            treatment_state: "ongoing",
+            financial_state: "open",
+            net_burden_krw: "57500",
+            version: 1,
+            created_at: "2026-11-20T00:00:00Z",
+            updated_at: "2026-11-20T00:00:00Z",
+            created_by_member_id: MEMBER_ME.member_id,
+            updated_by_member_id: MEMBER_ME.member_id,
+          },
+        ],
+        next_cursor: null,
+      });
+    }
+
+    if (path === `/api/v1/insurance/cases/${CASE_ID}`) {
+      return json({
+        id: CASE_ID,
+        household_id: MEMBER_ME.household_id,
+        title: "발목 염좌 통원 치료",
+        patient_member_id: PERSON_ME.id,
+        start_on: "2026-11-20",
+        end_on: null,
+        diagnosis_note: "정형외과 물리치료",
+        treatment_state: "ongoing",
+        financial_state: "open",
+        version: 1,
+        created_at: "2026-11-20T00:00:00Z",
+        updated_at: "2026-11-20T00:00:00Z",
+        created_by_member_id: MEMBER_ME.member_id,
+        updated_by_member_id: MEMBER_ME.member_id,
+      });
+    }
+
+    if (path === `/api/v1/insurance/cases/${CASE_ID}/summary`) {
+      return json({
+        case_id: CASE_ID,
+        medical_paid_krw: quickVisitCreated ? "115000" : "57500",
+        medical_refunded_krw: "0",
+        net_medical_krw: quickVisitCreated ? "115000" : "57500",
+        insurance_received_krw: "30000",
+        insurance_returned_krw: "0",
+        net_received_krw: "30000",
+        net_burden_krw: quickVisitCreated ? "85000" : "27500",
+        benefits: [],
+      });
+    }
+
+    if (path === `/api/v1/insurance/cases/${CASE_ID}/quick-visit` && method === "POST") {
+      quickVisitCreated = true;
+      return json({ hospital_node: {}, pharmacy_node: {}, expenses: [] }, 201);
+    }
+
+    if (path === `/api/v1/insurance/cases/${CASE_ID}/nodes`) {
+      return json({ items: [], next_cursor: null });
+    }
+
+    if (path === "/api/v1/insurance/medical-expenses" || path === "/api/v1/insurance/claims") {
+      return json({ items: [], next_cursor: null });
+    }
+
+    if (path === "/api/v1/insurance/policies") {
+      return json({
+        items: [
+          {
+            id: POLICY_ID,
+            household_id: MEMBER_ME.household_id,
+            insurer: "삼성화재",
+            product_name: "4세대 실손의료보험",
+            coverage_start: "2023-01-01",
+            coverage_end: null,
+            insured_member_id: PERSON_ME.id,
+            policyholder_member_id: PERSON_ME.id,
+            has_number: true,
+            masked_number: "1234-****-9012",
+            status: "active",
+            version: 1,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+            created_by_member_id: MEMBER_ME.member_id,
+            updated_by_member_id: MEMBER_ME.member_id,
+          },
+        ],
+        next_cursor: null,
+      });
+    }
+
+    if (path === `/api/v1/insurance/policies/${POLICY_ID}/reveal` && method === "POST") {
+      return json({ id: POLICY_ID, policy_number: "1234-5678-9012", display_for_seconds: 60 });
+    }
+
+    if (path === "/api/v1/documents") {
+      return json({ items: [], next_cursor: null });
+    }
+
+    if (path === "/api/v1/homecare/status") {
+      return json({
+        as_of: "2026-12-01",
+        items: [
+          {
+            id: LINK_ID,
+            household_id: MEMBER_ME.household_id,
+            appliance_id: "app-1",
+            appliance_name: "주방 정수기",
+            appliance_location: "주방",
+            consumable_id: "con-1",
+            consumable_name: "나노필터",
+            unit: "개",
+            quantity_per_replacement: 1,
+            interval_count: 6,
+            interval_unit: "months",
+            last_replaced_on: "2026-05-01",
+            last_replacement_id: null,
+            next_check_on: "2026-11-01",
+            next_check_override: null,
+            next_check_source: "interval",
+            stock_quantity: 2,
+            stock_version: 3,
+            as_of: "2026-12-01",
+            replacement_due: true,
+            purchase_needed: false,
+            low_stock: false,
+            low_stock_threshold: 1,
+            active: true,
+            sku_or_model: null,
+            note: null,
+            version: 1,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+            created_by_member_id: MEMBER_ME.member_id,
+            updated_by_member_id: MEMBER_ME.member_id,
+          },
+        ],
+        next_cursor: null,
+      });
+    }
+
+    if (path === `/api/v1/appliance-consumables/${LINK_ID}/replacements` && method === "POST") {
+      return json({ id: REPLACEMENT_ID, stock_version: 4 }, 201);
+    }
+
+    if (
+      path === `/api/v1/appliance-consumables/${LINK_ID}/replacements/${REPLACEMENT_ID}/cancel` &&
+      method === "POST"
+    ) {
+      replacementCancelled = true;
+      return json({ cancelled: true });
+    }
+
+    if (path === "/api/v1/search") {
+      return json({
+        query: url.searchParams.get("q") || "",
+        total: 1,
+        items: [
+          {
+            kind: "insurance_case",
+            id: CASE_ID,
+            title: "발목 염좌 통원 치료",
+            subtitle: "2026-11-20 · 진행 중",
+            route: `/insurance/cases/${CASE_ID}`,
+          },
+        ],
+      });
+    }
+
+    if (path === "/api/v1/reports/annual") {
+      return json({
+        year: 2026,
+        as_of_month: "2026-12",
+        start_net_assets_krw: "145000000",
+        end_net_assets_krw: "180000000",
+        net_assets_change_krw: "35000000",
+        total_actual_income_krw: "96000000",
+        total_bonus_received_krw: "12000000",
+        annual_planned_spending_krw: "38400000",
+        annual_planned_loan_krw: "13200000",
+        annual_planned_transfer_krw: "24000000",
+        annual_card_fees_krw: "45000",
+        medical: {
+          medical_paid_krw: "1200000",
+          medical_refunded_krw: "0",
+          net_medical_krw: "1200000",
+          insurance_received_krw: "900000",
+          insurance_returned_krw: "0",
+          net_received_krw: "900000",
+          recovery_percent: "75.0",
+        },
+        months: [
+          {
+            month: "2026-01",
+            assets_krw: "245000000",
+            liabilities_krw: "100000000",
+            net_assets_krw: "145000000",
+            actual_income_krw: "8000000",
+            planned_spending_krw: "3200000",
+            planned_loan_krw: "1100000",
+            planned_transfer_krw: "2000000",
+          },
+          {
+            month: "2026-12",
+            assets_krw: "280000000",
+            liabilities_krw: "100000000",
+            net_assets_krw: "180000000",
+            actual_income_krw: "8500000",
+            planned_spending_krw: "3200000",
+            planned_loan_krw: "1100000",
+            planned_transfer_krw: "2000000",
+          },
+        ],
+        owners: [
+          {
+            owner_member_id: null,
+            ownership_kind: "joint",
+            display_name: "공동",
+            assets_krw: "280000000",
+            liabilities_krw: "0",
+            net_assets_krw: "280000000",
+            included_count: 1,
+          },
+        ],
+      });
+    }
+
+    return json({ items: [], next_cursor: null });
+  });
+
+  return {
+    getBatchSavedCount: () => batchSavedCount,
+    isCalendarChecked: () => calendarChecked,
+    isQuickVisitCreated: () => quickVisitCreated,
+    isReplacementCancelled: () => replacementCancelled,
+  };
+}
+
+test.describe("SallimBook v2 Overhaul E2E", () => {
+  test("Home dashboard, owner filter, theme toggle & zero horizontal overflow", async ({
+    page,
+  }) => {
+    await mockV2Api(page);
+    await page.goto("/");
+
+    await expect(page.getByText("180,000,000원").first()).toBeVisible();
+    await expect(page.getByText("오늘 챙길 일")).toBeVisible();
+    await expect(page.getByText("소모품 교체 기한 경과 1건")).toBeVisible();
+    await expect(page.getByText("우리 집 최근 활동")).toBeVisible();
+
+    // Filter by 공동
+    await page.getByRole("button", { name: "공동", exact: true }).click();
+    await expect(page.getByText("280,000,000원").first()).toBeVisible();
+
+    // Toggle theme (system -> light -> dark)
+    const themeBtn = page.getByRole("button", { name: /화면 테마 전환/ });
+    await themeBtn.click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await themeBtn.click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+    // Verify no horizontal overflow on viewport (critical for mobile!)
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+  });
+
+  test("Assets: frictionless account reveal, batch balance update & live comparison", async ({
+    page,
+  }) => {
+    const state = await mockV2Api(page);
+    await page.goto("/assets");
+
+    // 1-tap account reveal (no 5-min re-login!)
+    await expect(page.getByText("우리집 생활비 통장")).toBeVisible();
+    await page.getByRole("button", { name: "계좌번호 보기" }).click();
+    await expect(page.getByText("110-123-456789")).toBeVisible();
+
+    // Switch to inline batch balance update
+    await page.getByRole("tab", { name: "월말 업데이트" }).click();
+    const input = page.getByLabel("우리집 생활비 통장 금액 (원)");
+    await input.fill("285000000");
+    await page.getByRole("button", { name: "변경사항 일괄 저장" }).click();
+    await expect(page.getByText("변경사항을 일괄 저장했어요.")).toBeVisible();
+    expect(state.getBatchSavedCount()).toBe(1);
+
+    // Switch to unconfirmed live comparison
+    await page.getByRole("tab", { name: "월간 비교" }).click();
+    await expect(page.getByText("실시간 월간 순자산 비교")).toBeVisible();
+    await expect(page.getByText("+11,000,000원 (6.51%)")).toBeVisible();
+  });
+
+  test("Money Flow: auto payment calendar 1-tap toggle & passwordless card reveal", async ({
+    page,
+  }) => {
+    const state = await mockV2Api(page);
+    await page.goto("/living?tab=calendar");
+
+    await expect(page.getByText("0 / 1건 완료 (0%)")).toBeVisible();
+    await page.getByRole("button", { name: /아파트 관리비/ }).click();
+    await expect(page.getByText("1 / 1건 완료 (100%)")).toBeVisible();
+    expect(state.isCalendarChecked()).toBe(true);
+
+    // Cards tab: passwordless 1-tap PAN + CVC reveal
+    await page.getByRole("tab", { name: "카드" }).click();
+    await page.getByRole("button", { name: /생활비 주력카드/ }).click();
+    await page.getByRole("button", { name: "카드번호·CVC 보기" }).click();
+    await expect(page.getByText("4000 0000 0000 0002")).toBeVisible();
+    await expect(page.getByText("CVC 789")).toBeVisible();
+  });
+
+  test("Insurance: policy reveal & one-stop Case Workspace quick-visit", async ({ page }) => {
+    const state = await mockV2Api(page);
+    await page.goto("/insurance?tab=policies");
+
+    await page.getByRole("button", { name: "증권번호 보기" }).click();
+    await expect(page.getByText("1234-5678-9012")).toBeVisible();
+
+    await page.goto(`/insurance/cases/${CASE_ID}`);
+    await expect(page.getByText("발목 염좌 통원 치료")).toBeVisible();
+    // Ensure NO "no card photo" upload checkbox exists
+    await expect(page.getByText("카드 사진이 아님")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "진료 + 약국 한 번에 추가" }).click();
+    await page.getByLabel("병원 이름 *").fill("연세정형외과");
+    await page.getByLabel("병원비 (원)").fill("45000");
+    await page.getByLabel("약국 이름 (선택)").fill("온누리약국");
+    await page.getByLabel("약제비 (원)").fill("12500");
+    await page.getByRole("button", { name: "한 번에 저장" }).click();
+
+    await expect(page.getByText("진료·약국 기록을 한 번에 저장했어요.")).toBeVisible();
+    expect(state.isQuickVisitCreated()).toBe(true);
+  });
+
+  test("Homecare 1-tap replace with 5s Undo, Global Search & Annual Report", async ({ page }) => {
+    const state = await mockV2Api(page);
+    await page.goto("/homecare");
+
+    await page.getByRole("button", { name: "지금 교체 완료" }).click();
+    await expect(page.getByText(/나노필터 교체 완료!/)).toBeVisible();
+    await page.getByRole("button", { name: "되돌리기" }).click();
+    await expect(page.getByText("교체 기록을 되돌렸어요.")).toBeVisible();
+    expect(state.isReplacementCancelled()).toBe(true);
+
+    // Global Search modal
+    await page.getByRole("button", { name: "전체 검색 열기" }).click();
+    await page.getByPlaceholder("계좌, 카드, 지출, 보험, 가전·소모품 검색...").fill("발목");
+    await page.getByRole("button", { name: /발목 염좌 통원 치료/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/insurance/cases/${CASE_ID}`));
+
+    // Annual Report
+    await page.goto("/reports/annual");
+    await expect(page.getByText("2026년 우리 집 결산")).toBeVisible();
+    await expect(page.getByText("+35,000,000원")).toBeVisible();
+    await expect(page.getByText("회수율 75.0%")).toBeVisible();
+  });
+
+  test("Offline read-only banner displays cleanly when network drops", async ({
+    page,
+    context,
+  }) => {
+    await mockV2Api(page);
+    await page.goto("/");
+    await expect(page.getByText("180,000,000원").first()).toBeVisible();
+
+    await context.setOffline(true);
+    await expect(page.getByText(/오프라인 읽기 전용 모드예요/)).toBeVisible();
+    await context.setOffline(false);
+  });
+});

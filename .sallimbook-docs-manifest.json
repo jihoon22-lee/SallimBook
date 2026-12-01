@@ -206,8 +206,8 @@
       "git_sha1": "f0b61e34ad240976219d1abf815c3e565e1c2bcd"
     },
     "scripts/test_database.py": {
-      "sha256": "aca1601b09f488d12786295f88cc7969ee117ef97a00fc06be3a2bf2776c01f1",
-      "git_sha1": "101f25d2f5ca681c37a4dcf04e8e174041e3a1a8"
+      "sha256": "416908417d09159377d1d7f681ceb2da02607f79f983a38965327f4b75c3ff6a",
+      "git_sha1": "3b15c391bed029ff853281f57cf6393340c9974a"
     },
     "packages/test-fixtures/README.md": {
       "sha256": "2924cebf650305e8436536ab2a056d883890681a4892050b3ed61458b03b3da3",
@@ -390,8 +390,8 @@
       "git_sha1": "26f1dc6e74359ee5673ed2ee8d5db18231821ad8"
     },
     "docs/testing/threat-model-review.md": {
-      "sha256": "87f017d4be120d5ea7053999fa7b5d94bfec3703d86a19c71cc7033985aa8e0b",
-      "git_sha1": "300204c49343785b527dc511b6dc28c7360b0999"
+      "sha256": "ec1b8f051ad2ea05cdc78623b85dfa8d8649ff9785f603906e2b71e6bd79a35e",
+      "git_sha1": "6fb8f89f5af6c6c0a45b8d81fa3f5df8a0a9a7f0"
     },
     "docs/testing/scenario-ux.md": {
       "sha256": "520bd09d458990f49352994cf83b639e58cb20a47823ae09f8a29fa2c384f345",
