@@ -9,6 +9,7 @@ from sqlalchemy.orm import aliased
 
 from sallimbook.assets.locking import lock_asset_scope
 from sallimbook.core.authorization import require_version, scoped_entity
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.idempotency import IdempotentResult, run_idempotent
 from sallimbook.core.name_search import search_names
@@ -79,7 +80,7 @@ def _query(principal):
 
 
 def get_order(session, principal, order_id):
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, ConsumableOrder, order_id, principal)
     row, stock, reversed_by = session.execute(
         _query(principal).where(ConsumableOrder.id == order_id)
@@ -90,7 +91,7 @@ def get_order(session, principal, order_id):
 def list_orders(
     session, principal, *, state="open", consumable_id=None, q=None, cursor=None, limit=50
 ):
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     query = _query(principal)
     if state == "open":
         query = query.where(ConsumableOrder.state.in_(("planned", "ordered")))
@@ -251,7 +252,7 @@ def order_command(session, principal, order_id, payload, if_match, key, action):
 
 
 def purchase_plan(session, principal, *, through=None, q=None, cursor=None, limit=50):
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     as_of = inventory.today()
     through = as_of if through is None else through
     if not 0 <= (through - as_of).days <= 365:

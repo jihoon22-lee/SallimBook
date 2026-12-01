@@ -40,6 +40,7 @@ from sallimbook.cashflow.scheduling import occurrence_dates, payment_breakdown, 
 from sallimbook.cashflow.schemas import CashInput
 from sallimbook.core.audit import record_event
 from sallimbook.core.authorization import require_version, scoped_entity
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.idempotency import IdempotentResult, run_idempotent
 from sallimbook.core.name_search import search_names
@@ -565,18 +566,17 @@ def delete_rule(session, principal, rule_id, if_match, key, *, plan=False):
 
 
 def get_rule(session, principal, rule_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     response = _rule_response(
         session, principal, scoped_entity(session, RecurringRule, rule_id, principal)
     )
     if not response.versions:
         _require_legacy(session, principal, rule_id)
-    session.commit()
     return response
 
 
 def list_rules(session, principal, *, q=None, cursor=None, limit=50):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     query = select(RecurringRule).where(RecurringRule.household_id == principal.household_id)
     latest_mode = (
         select(RecurringRuleVersion.tracking_mode)
@@ -620,12 +620,10 @@ def list_rules(session, principal, *, q=None, cursor=None, limit=50):
             .order_by(RecurringRuleVersion.rule_id, RecurringRuleVersion.effective_from)
         ):
             versions[version.rule_id].append(version)
-    response = RuleListResponse(
+    return RuleListResponse(
         items=[_rule_response(session, principal, row, versions=versions[row.id]) for row in rows],
         next_cursor=next_cursor,
     )
-    session.commit()
-    return response
 
 
 def _remember(session, principal, row, action, *, reason=None, before=None):
@@ -748,6 +746,26 @@ def _generate_rows(session, principal, start, end, rules):
                 .with_for_update()
             )
         }
+        existing_ids = [row.id for row in existing.values()]
+        settled_ids = (
+            set(
+                session.scalars(
+                    select(FixedSettlement.obligation_id)
+                    .join(
+                        CashRecord,
+                        (CashRecord.id == FixedSettlement.cash_record_id)
+                        & (CashRecord.household_id == FixedSettlement.household_id),
+                    )
+                    .where(
+                        FixedSettlement.household_id == principal.household_id,
+                        FixedSettlement.obligation_id.in_(existing_ids),
+                        CashRecord.state == "active",
+                    )
+                )
+            )
+            if existing_ids
+            else set()
+        )
         for nominal in sorted(set(desired) | set(existing)):
             version, row = desired.get(nominal), existing.get(nominal)
             if row is None:
@@ -764,7 +782,7 @@ def _generate_rows(session, principal, start, end, rules):
             elif (
                 nominal >= today()
                 and not row.manual_override
-                and not _active_settlements(session, principal, row.id)
+                and row.id not in settled_ids
             ):
                 changed = False
                 if version is None and row.schedule_state != "superseded":
@@ -900,11 +918,9 @@ def _obligation_response(session, principal, row, *, actuals=None):
 
 
 def get_obligation(session, principal, obligation_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, ScheduledObligation, obligation_id, principal)
-    response = _obligation_response(session, principal, row)
-    session.commit()
-    return response
+    return _obligation_response(session, principal, row)
 
 
 def _month_bounds(month):
@@ -913,7 +929,7 @@ def _month_bounds(month):
 
 
 def list_obligations(session, principal, month, *, cursor=None, limit=50):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     start, end = _month_bounds(month)
     query = select(ScheduledObligation).where(
         ScheduledObligation.household_id == principal.household_id,
@@ -930,19 +946,17 @@ def list_obligations(session, principal, month, *, cursor=None, limit=50):
         descending=False,
     )
     actuals = _active_settlements_by_obligation(session, principal, [row.id for row in rows])
-    response = ObligationListResponse(
+    return ObligationListResponse(
         items=[
             _obligation_response(session, principal, row, actuals=actuals[row.id]) for row in rows
         ],
         next_cursor=next_cursor,
     )
-    session.commit()
-    return response
 
 
 def list_overdue_obligations(session, principal, *, cursor=None, limit=50):
     """All earlier dates, with the same paid/partial rules as the ordinary monthly response."""
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     as_of = today()
     paid = (
         select(FixedSettlement.obligation_id, func.sum(CashRecord.amount_krw).label("actual"))
@@ -987,15 +1001,13 @@ def list_overdue_obligations(session, principal, *, cursor=None, limit=50):
         descending=False,
     )
     actuals = _active_settlements_by_obligation(session, principal, [row.id for row in rows])
-    result = OverdueObligationListResponse(
+    return OverdueObligationListResponse(
         as_of=as_of,
         items=[
             _obligation_response(session, principal, row, actuals=actuals[row.id]) for row in rows
         ],
         next_cursor=next_cursor,
     )
-    session.commit()
-    return result
 
 
 def obligation_action(session, principal, obligation_id, payload, if_match, key, *, action):
@@ -1226,7 +1238,7 @@ def void_settlement(session, principal, settlement_id, payload, if_match, key):
 
 
 def list_settlements(session, principal, obligation_id, *, cursor=None, limit=50):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, ScheduledObligation, obligation_id, principal)
     query = (
         select(FixedSettlement, CashRecordRevision)
@@ -1261,20 +1273,17 @@ def list_settlements(session, principal, obligation_id, *, cursor=None, limit=50
         scalars=False,
         cursor_of=lambda row: row[0].id,
     )
-    response = SettlementListResponse(
+    return SettlementListResponse(
         items=[
             _settlement_response(session, principal, payment, revision=revision)
             for payment, revision in rows
         ],
         next_cursor=next_cursor,
     )
-    session.commit()
-    return response
 
 
 def summary(session, principal, month):
-    # Share the mutation barrier so planned and actual queries agree.
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     start, end = _month_bounds(month)
     expected = list(
         session.scalars(
@@ -1304,7 +1313,7 @@ def summary(session, principal, month):
         )
     )
     try:
-        response = FixedSummaryResponse(
+        return FixedSummaryResponse(
             expected_known_krw=krw_string(
                 sum(
                     int(row.expected_amount_krw)
@@ -1324,5 +1333,3 @@ def summary(session, principal, month):
         raise DomainError(
             "AMOUNT_OUT_OF_RANGE", "집계 금액이 지원 범위를 초과합니다.", 422
         ) from None
-    session.commit()
-    return response

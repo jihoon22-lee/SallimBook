@@ -1,15 +1,20 @@
 import logging
+import traceback
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from sallimbook.core.errors import DomainError, ErrorDetail, ErrorResponse, FieldError
 
 logger = logging.getLogger("sallimbook.requests")
+_SRC_MARKER = "sallimbook"
 
 
 def error_response(
@@ -32,21 +37,87 @@ def error_response(
     return JSONResponse(status_code=status, content=body.model_dump(exclude_none=True))
 
 
-def install_http_contract(app: FastAPI) -> None:
-    @app.middleware("http")
-    async def request_context(request: Request, call_next):
-        request.state.request_id = str(uuid4())
+def _safe_error_location(exc: BaseException) -> str:
+    """Return only static app module:line without ever touching exception text or variables."""
+    tb = traceback.extract_tb(exc.__traceback__)
+    for frame in reversed(tb):
+        if _SRC_MARKER in frame.filename:
+            return f"{Path(frame.filename).name}:{frame.lineno}"
+    if tb:
+        last = tb[-1]
+        return f"{Path(last.filename).name}:{last.lineno}"
+    return "unknown"
+
+
+def _declared_field_names(request: Request) -> set[str]:
+    """Collect static schema-declared field names for the matched route so user keys never echo."""
+    route = request.scope.get("route")
+    dependant = getattr(route, "dependant", None)
+    if dependant is None:
+        return set()
+    names: set[str] = set()
+    for param in (*dependant.query_params, *dependant.path_params):
+        names.add(param.alias or param.name)
+    for param in dependant.body_params:
+        ann = getattr(getattr(param, "field_info", None), "annotation", None) or getattr(
+            param, "type_", None
+        )
+        if isinstance(ann, type) and issubclass(ann, BaseModel):
+            for fname, finfo in ann.model_fields.items():
+                names.add(finfo.alias or fname)
+    return names
+
+
+class RequestContextMiddleware:
+    """Pure ASGI middleware for request_id, safe 500 handling, and Cache-Control: no-store."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request_id = str(uuid4())
+        scope.setdefault("state", {})["request_id"] = request_id
+        response_started = False
+
+        async def send_with_headers(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+                headers = [
+                    (k, v)
+                    for k, v in message.get("headers", [])
+                    if k.lower() not in {b"x-request-id", b"cache-control"}
+                ]
+                headers.append((b"x-request-id", request_id.encode("ascii")))
+                headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
         try:
-            response = await call_next(request)
+            await self.app(scope, receive, send_with_headers)
         except Exception as exc:
-            # Never log the exception text/traceback: DB errors may embed input parameters.
+            route = scope.get("route")
+            route_path = getattr(route, "path", "unmatched")
+            # Never log exception text/traceback values: DB errors may embed user parameters.
             logger.error(
-                "request_failed id=%s type=%s", request.state.request_id, type(exc).__name__
+                "request_failed id=%s method=%s route=%s type=%s loc=%s",
+                request_id,
+                scope.get("method", "?"),
+                route_path,
+                type(exc).__name__,
+                _safe_error_location(exc),
             )
-            response = error_response(request, 500, "INTERNAL_ERROR", "요청을 처리하지 못했습니다.")
-        response.headers["X-Request-ID"] = request.state.request_id
-        response.headers["Cache-Control"] = "no-store"
-        return response
+            if not response_started:
+                request = Request(scope, receive)
+                resp = error_response(request, 500, "INTERNAL_ERROR", "요청을 처리하지 못했습니다.")
+                await resp(scope, receive, send_with_headers)
+
+
+def install_http_contract(app: FastAPI) -> None:
+    app.add_middleware(RequestContextMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
@@ -62,17 +133,26 @@ def install_http_contract(app: FastAPI) -> None:
             return error_response(
                 request, 400, "INVALID_IDEMPOTENCY_KEY", "재시도 식별자를 확인해 주세요."
             )
-        fields = [
-            # Later loc segments can be submitted dict keys, extra field names,
-            # or discriminator values. Return only the framework-owned source.
-            FieldError(
-                field=item["loc"][0]
-                if item["loc"] and item["loc"][0] in {"body", "query", "path", "header", "cookie"}
-                else "request",
-                code=item["type"],
+        declared = _declared_field_names(request)
+        fields = []
+        for item in exc.errors():
+            loc = item["loc"]
+            source = (
+                loc[0]
+                if loc and loc[0] in {"body", "query", "path", "header", "cookie"}
+                else "request"
             )
-            for item in exc.errors()
-        ]
+            # Only expose schema-declared top-level field names; never echo extra keys or dict keys.
+            if (
+                item["type"] != "extra_forbidden"
+                and len(loc) == 2
+                and isinstance(loc[1], str)
+                and loc[1] in declared
+            ):
+                field_name = loc[1]
+            else:
+                field_name = source
+            fields.append(FieldError(field=field_name, code=item["type"]))
         return error_response(
             request, 422, "VALIDATION_ERROR", "입력값을 확인해 주세요.", fields=fields
         )

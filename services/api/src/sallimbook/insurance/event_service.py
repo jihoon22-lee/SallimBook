@@ -13,6 +13,7 @@ from sallimbook.cashflow.models import CashRecord, CashRecordRevision
 from sallimbook.cashflow.schemas import CashInput
 from sallimbook.core.audit import record_event
 from sallimbook.core.authorization import require_version, scoped_entity
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.idempotency import IdempotentResult, run_idempotent
 from sallimbook.core.pagination import keyset_page
@@ -321,9 +322,9 @@ def create_expense(session, principal, payload, key):
 
 
 def get_expense(session, principal, expense_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, MedicalExpense, expense_id, principal)
-    return _finish(session, _expense_responses(session, principal, [row], detail=True)[0])
+    return _expense_responses(session, principal, [row], detail=True)[0]
 
 
 def list_expenses(
@@ -339,7 +340,7 @@ def list_expenses(
     cursor=None,
     limit=50,
 ):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     query = select(MedicalExpense).where(MedicalExpense.household_id == principal.household_id)
     if case_id is not None:
         scoped_entity(session, InsuranceCase, case_id, principal)
@@ -526,13 +527,13 @@ def create_refund(session, principal, expense_id, payload, if_match, key):
 
 
 def get_refund(session, principal, refund_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, MedicalRefund, refund_id, principal)
-    return _finish(session, _simple_cash_responses(session, principal, [row], RefundResponse)[0])
+    return _simple_cash_responses(session, principal, [row], RefundResponse)[0]
 
 
 def list_refunds(session, principal, expense_id, *, cursor=None, limit=50):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, MedicalExpense, expense_id, principal)
     rows, next_cursor = _page(
         session,
@@ -778,9 +779,9 @@ def _claim_at(session, principal, result):
 
 
 def get_claim(session, principal, claim_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, InsuranceClaim, claim_id, principal)
-    return _finish(session, _claim_responses(session, principal, [row], detail=True)[0])
+    return _claim_responses(session, principal, [row], detail=True)[0]
 
 
 def list_claims(
@@ -794,7 +795,7 @@ def list_claims(
     cursor=None,
     limit=50,
 ):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     query = select(InsuranceClaim).where(InsuranceClaim.household_id == principal.household_id)
     for field, value, model in (
         ("case_id", case_id, InsuranceCase),
@@ -1071,9 +1072,9 @@ def create_payout(session, principal, payload, key):
 
 
 def get_payout(session, principal, payout_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, InsurancePayout, payout_id, principal)
-    return _finish(session, _payout_responses(session, principal, [row], detail=True)[0])
+    return _payout_responses(session, principal, [row], detail=True)[0]
 
 
 def list_payouts(
@@ -1087,7 +1088,7 @@ def list_payouts(
     cursor=None,
     limit=50,
 ):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     query = select(InsurancePayout).where(InsurancePayout.household_id == principal.household_id)
     matching = select(PayoutAllocation.payout_id).where(
         PayoutAllocation.household_id == principal.household_id
@@ -1315,13 +1316,13 @@ def create_return(session, principal, payout_id, payload, if_match, key):
 
 
 def get_return(session, principal, return_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, InsuranceReturn, return_id, principal)
-    return _finish(session, _simple_cash_responses(session, principal, [row], ReturnResponse)[0])
+    return _simple_cash_responses(session, principal, [row], ReturnResponse)[0]
 
 
 def list_returns(session, principal, payout_id, *, cursor=None, limit=50):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, InsurancePayout, payout_id, principal)
     rows, next_cursor = _page(
         session,
@@ -1553,7 +1554,7 @@ def case_burdens(session, principal, case_ids):
     """Net cash burden per case for a list page, with the same queries for any page size."""
     if not case_ids:
         return {}
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     payments, refunds = _medical_sources(session, principal, case_ids)
     payouts, returns = _payout_sources(session, principal, case_ids)
     summary = _summary(payments, payouts, refunds, returns)
@@ -1566,7 +1567,7 @@ def case_burdens(session, principal, case_ids):
 
 
 def case_summary(session, principal, case_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, InsuranceCase, case_id, principal)
     payments, refunds = _medical_sources(session, principal, [case_id])
     payouts, returns = _payout_sources(session, principal, [case_id])
@@ -1580,7 +1581,7 @@ def case_summary(session, principal, case_id):
         original = allocations[row.allocation_id]
         if original.case_id == str(case_id):
             returned[original.benefit_type] += int(row.amount_krw)
-    result = CaseSummaryResponse(
+    return CaseSummaryResponse(
         case_id=case_id,
         **{
             name: krw_string(getattr(balance, name))
@@ -1597,11 +1598,10 @@ def case_summary(session, principal, case_id):
             for kind in ("reimbursement", "fixed", "other")
         ],
     )
-    return _finish(session, result)
 
 
 def node_summary(session, principal, case_id, node_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, InsuranceCase, case_id, principal)
     rows = session.execute(
         select(MedicalNode.id, MedicalNode.parent_id).where(
@@ -1623,14 +1623,11 @@ def node_summary(session, principal, case_id, node_id):
         pending.extend(children[identifier])
     payments, refunds = _medical_sources(session, principal, [case_id], node_ids=selected)
     balance = _balance(payments, [], refunds, [], case_id)
-    return _finish(
-        session,
-        NodeSummaryResponse(
-            case_id=case_id,
-            node_id=node_id,
-            subtree_node_count=len(selected),
-            medical_paid_krw=krw_string(balance.medical_paid_krw),
-            medical_refunded_krw=krw_string(balance.medical_refunded_krw),
-            net_medical_krw=krw_string(balance.net_medical_krw),
-        ),
+    return NodeSummaryResponse(
+        case_id=case_id,
+        node_id=node_id,
+        subtree_node_count=len(selected),
+        medical_paid_krw=krw_string(balance.medical_paid_krw),
+        medical_refunded_krw=krw_string(balance.medical_refunded_krw),
+        net_medical_krw=krw_string(balance.net_medical_krw),
     )

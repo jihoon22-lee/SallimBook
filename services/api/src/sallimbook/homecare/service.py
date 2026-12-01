@@ -12,6 +12,7 @@ from sqlalchemy.orm import aliased
 from sallimbook.assets.locking import lock_asset_scope
 from sallimbook.core.audit import record_event
 from sallimbook.core.authorization import require_version, scoped_entity
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.idempotency import IdempotentResult, run_idempotent
 from sallimbook.core.name_search import search_names
@@ -474,10 +475,9 @@ def create_appliance_consumable(session, principal, payload):
 
 
 def get_appliance_consumable(session, principal, link_id):
-    # Reads span stock and surviving history. The shared writer lock gives one coherent view.
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, ApplianceConsumable, link_id, principal)
-    return _finish(session, _get_link_response(session, principal, row))
+    return _get_link_response(session, principal, row)
 
 
 def update_appliance_consumable(session, principal, link_id, payload, if_match):
@@ -554,21 +554,20 @@ def _link_page(
 
 
 def list_appliance_consumables(session, principal, **query):
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     rows, cursor = _link_page(session, principal, **query)
     latest = _latest_replacements(session, principal, [row[0].id for row in rows])
     current = today()
-    result = ApplianceConsumableListResponse(
+    return ApplianceConsumableListResponse(
         items=[
             _link_response(link, stock, latest.get(link.id), current) for link, _, stock in rows
         ],
         next_cursor=cursor,
     )
-    return _finish(session, result)
 
 
 def homecare_status(session, principal, **query):
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     current = today()  # No selected asset month, request date, or purchase date can replace this.
     rows, cursor = _link_page(session, principal, usable_only=True, **query)
     latest = _latest_replacements(session, principal, [row[0].id for row in rows])
@@ -584,7 +583,7 @@ def homecare_status(session, principal, **query):
         )
         for link, appliance, stock in rows
     ]
-    return _finish(session, HomecareStatusResponse(as_of=current, items=items, next_cursor=cursor))
+    return HomecareStatusResponse(as_of=current, items=items, next_cursor=cursor)
 
 
 def _apply_movement(

@@ -18,7 +18,6 @@ from sallimbook.assets.comparison_schemas import (
     ComparisonPeriod,
     ObservationDates,
 )
-from sallimbook.assets.locking import lock_asset_scope
 from sallimbook.assets.models import Asset
 from sallimbook.assets.month_models import AssetMonthRecord, AssetMonthRevision, AssetMonthValue
 from sallimbook.assets.month_schemas import (
@@ -29,6 +28,7 @@ from sallimbook.assets.month_schemas import (
 )
 from sallimbook.assets.month_service import value_order
 from sallimbook.core.authorization import Principal, scoped_entity
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.pagination import page_after
 from sallimbook.core.types import krw_string, month_end, month_start
@@ -469,13 +469,13 @@ def get_comparison(
         raise DomainError(
             "INVALID_COMPARISON_RANGE", "비교할 이전 월은 확인 월보다 앞서야 합니다.", 422
         )
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     _validate_filters(session, principal, filters)
     snapshots = _load_snapshots(
         session, principal, [to_month] + ([from_month] if from_month else [])
     )
     try:
-        result = compare_snapshots(
+        return compare_snapshots(
             None if from_month is None else snapshots.get(from_month),
             snapshots.get(to_month),
             from_month,
@@ -488,8 +488,6 @@ def get_comparison(
         raise DomainError(
             "TOTAL_OUT_OF_RANGE", "비교 가능한 금액 범위를 확인해 주세요.", 422
         ) from None
-    session.commit()
-    return result
 
 
 def get_trend(
@@ -500,11 +498,11 @@ def get_trend(
     filters: ComparisonFilters,
 ) -> AssetTrendResponse:
     months = month_series(from_month, to_month)
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     _validate_filters(session, principal, filters)
     snapshots = _load_snapshots(session, principal, months)
     try:
-        result = AssetTrendResponse(
+        return AssetTrendResponse(
             from_month=from_month,
             to_month=to_month,
             filters=filters,
@@ -517,5 +515,3 @@ def get_trend(
         raise DomainError(
             "TOTAL_OUT_OF_RANGE", "추이를 조회할 금액 범위를 확인해 주세요.", 422
         ) from None
-    session.commit()
-    return result

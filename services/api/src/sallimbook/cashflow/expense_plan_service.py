@@ -22,6 +22,7 @@ from sallimbook.cashflow.recurring_models import (
     ScheduledObligation,
 )
 from sallimbook.core.authorization import require_version, scoped_entity
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.idempotency import IdempotentResult, run_idempotent
 from sallimbook.core.name_search import search_names
@@ -166,21 +167,7 @@ def change_plan(session, principal, rule_id, payload, if_match, key):
     )
 
 
-def _response(session, principal, row):
-    all_versions = list(
-        session.scalars(
-            select(RecurringRuleVersion)
-            .where(
-                RecurringRuleVersion.household_id == principal.household_id,
-                RecurringRuleVersion.rule_id == row.id,
-            )
-            .order_by(
-                RecurringRuleVersion.effective_from,
-                RecurringRuleVersion.created_at,
-                RecurringRuleVersion.id,
-            )
-        )
-    )
+def _build_plan_response(row, all_versions):
     history = [
         PlanVersionResponse(
             **(
@@ -210,17 +197,33 @@ def _response(session, principal, row):
     )
 
 
+def _response(session, principal, row):
+    all_versions = list(
+        session.scalars(
+            select(RecurringRuleVersion)
+            .where(
+                RecurringRuleVersion.household_id == principal.household_id,
+                RecurringRuleVersion.rule_id == row.id,
+            )
+            .order_by(
+                RecurringRuleVersion.effective_from,
+                RecurringRuleVersion.created_at,
+                RecurringRuleVersion.id,
+            )
+        )
+    )
+    return _build_plan_response(row, all_versions)
+
+
 def get_plan(session, principal, rule_id):
-    cash.lock_cash_household(session, principal)
-    result = _response(
+    begin_readonly_snapshot(session)
+    return _response(
         session, principal, scoped_entity(session, RecurringRule, rule_id, principal)
     )
-    session.commit()
-    return result
 
 
 def list_plans(session, principal, *, q=None, cursor=None, limit=50, account_id=None, card_id=None):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     query = select(RecurringRule).where(RecurringRule.household_id == principal.household_id)
     if q is not None or account_id is not None or card_id is not None:
         matching = select(RecurringRuleVersion.rule_id).where(
@@ -248,35 +251,34 @@ def list_plans(session, principal, *, q=None, cursor=None, limit=50, account_id=
         cursor=cursor,
         limit=limit,
     )
-    result = PlanListResponse(
-        items=[_response(session, principal, row) for row in rows], next_cursor=next_cursor
+    by_rule: dict = defaultdict(list)
+    if rows:
+        rule_ids = [row.id for row in rows]
+        for v in session.scalars(
+            select(RecurringRuleVersion)
+            .where(
+                RecurringRuleVersion.household_id == principal.household_id,
+                RecurringRuleVersion.rule_id.in_(rule_ids),
+            )
+            .order_by(
+                RecurringRuleVersion.effective_from,
+                RecurringRuleVersion.created_at,
+                RecurringRuleVersion.id,
+            )
+        ):
+            by_rule[v.rule_id].append(v)
+    return PlanListResponse(
+        items=[_build_plan_response(row, by_rule.get(row.id, [])) for row in rows],
+        next_cursor=next_cursor,
     )
-    session.commit()
-    return result
 
 
 def summary(session, principal, as_of=None):
-    cash.lock_cash_household(session, principal)
-    result = plan_summary(session, principal, as_of or recurring.today())
-    session.commit()
-    return result
+    begin_readonly_snapshot(session)
+    return plan_summary(session, principal, as_of or recurring.today())
 
 
-def plan_summary(session, principal, day):
-    """Totals of the versions in effect on `day`; the caller holds the household lock."""
-    versions = list(
-        session.scalars(
-            select(RecurringRuleVersion).where(
-                RecurringRuleVersion.household_id == principal.household_id,
-                RecurringRuleVersion.revoked_at.is_(None),
-                RecurringRuleVersion.effective_from <= day,
-                or_(
-                    RecurringRuleVersion.effective_until.is_(None),
-                    RecurringRuleVersion.effective_until > day,
-                ),
-            )
-        )
-    )
+def summarize_plan_versions(versions, day) -> PlanSummaryResponse:
     fixed = budget = excluded = included_unknown = excluded_unknown = unconverted = 0
     groups = {
         k: defaultdict(lambda: {"known": 0, "unknown": 0, "unconverted": 0, "count": 0})
@@ -309,7 +311,7 @@ def plan_summary(session, principal, day):
             group["known"] += amount or 0
             group["unknown"] += unknown
             group["unconverted"] += unsupported
-    result = PlanSummaryResponse(
+    return PlanSummaryResponse(
         as_of=day,
         fixed_known_krw=str(fixed),
         budget_known_krw=str(budget),
@@ -333,4 +335,21 @@ def plan_summary(session, principal, day):
             for k, data in groups.items()
         },
     )
-    return result
+
+
+def plan_summary(session, principal, day):
+    """Totals of the versions in effect on `day`."""
+    versions = list(
+        session.scalars(
+            select(RecurringRuleVersion).where(
+                RecurringRuleVersion.household_id == principal.household_id,
+                RecurringRuleVersion.revoked_at.is_(None),
+                RecurringRuleVersion.effective_from <= day,
+                or_(
+                    RecurringRuleVersion.effective_until.is_(None),
+                    RecurringRuleVersion.effective_until > day,
+                ),
+            )
+        )
+    )
+    return summarize_plan_versions(versions, day)

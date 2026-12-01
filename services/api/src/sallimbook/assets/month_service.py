@@ -29,6 +29,7 @@ from sallimbook.assets.month_schemas import (
 )
 from sallimbook.core.audit import record_event
 from sallimbook.core.authorization import Principal, require_version
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.idempotency import IdempotentResult, run_idempotent
 from sallimbook.core.pagination import page_after
@@ -236,12 +237,10 @@ def get_month(
     cursor: UUID | None = None,
     limit: int = 50,
 ) -> MonthResponse:
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     record = _record(session, principal, month)
     revision = _revision(session, record, revision_no)
-    result = _response(session, principal, record, revision, cursor=cursor, limit=limit)
-    session.commit()
-    return result
+    return _response(session, principal, record, revision, cursor=cursor, limit=limit)
 
 
 def _latest_previous_confirmation(session: Session, principal: Principal, month: str):
