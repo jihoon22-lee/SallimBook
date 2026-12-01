@@ -4,7 +4,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppLockPolicyTest {
-    private fun unlocked(): AppLockPolicy = AppLockPolicy().also {
+    private fun enabledPolicy(graceMillis: Long = 60_000L): AppLockPolicy =
+        AppLockPolicy(initialEnabled = true, initialGraceMillis = graceMillis)
+
+    private fun unlocked(graceMillis: Long = 60_000L): AppLockPolicy = enabledPolicy(graceMillis).also {
         it.resume(0, false)
         assertTrue(it.unlock(it.ticket(AppRequestKind.REAUTHENTICATE)))
     }
@@ -12,9 +15,24 @@ class AppLockPolicyTest {
         try { action(); fail("A locked request was accepted") }
         catch (failure: AuthFailure) { assertEquals(AuthCode.APP_LOCKED, failure.code) }
     }
-    @Test fun coldStartAndNewProcessNeverRestoreUnlockedState() {
+    @Test fun appLockDefaultsToOffAndSupportsGracePeriodConfiguration() {
+        val policy = AppLockPolicy().also { it.resume(0, false) }
+        assertFalse(policy.enabled)
+        assertFalse(policy.isLocked())
+        assertTrue(policy.allowed(policy.ticket(AppRequestKind.PROTECTED)))
+        policy.configure(enabled = true, graceMillis = 180_000L)
+        assertTrue(policy.enabled)
+        assertEquals(180_000L, policy.graceMillis)
+        policy.pause(); policy.background(1_000L)
+        policy.resume(180_999L, false)
+        assertFalse(policy.isLocked())
+        policy.pause(); policy.background(1_000L)
+        policy.resume(181_000L, false)
+        assertTrue(policy.isLocked())
+    }
+    @Test fun coldStartAndNewProcessNeverRestoreUnlockedStateWhenEnabled() {
         val old = unlocked()
-        val restarted = AppLockPolicy().also { it.resume(10, false) }
+        val restarted = enabledPolicy().also { it.resume(10, false) }
         assertFalse(old.isLocked()); assertTrue(restarted.isLocked())
         assertFalse(restarted.allowed(restarted.ticket(AppRequestKind.PROTECTED)))
     }
@@ -51,14 +69,14 @@ class AppLockPolicyTest {
         assertTrue(policy.isLocked())
     }
     @Test fun backgroundCannotConsumeServerOrOsAuthentication() {
-        val policy = AppLockPolicy().also { it.resume(0, false) }
+        val policy = enabledPolicy().also { it.resume(0, false) }
         val ticket = policy.ticket(AppRequestKind.REAUTHENTICATE)
         policy.pause()
         assertFalse(policy.unlock(ticket))
         assertFalse(policy.allowed(ticket))
     }
     @Test fun recoveryGrantsCannotFetchMetadataOrRevealNumbers() {
-        val policy = AppLockPolicy().also { it.resume(0, false) }
+        val policy = enabledPolicy().also { it.resume(0, false) }
         for (kind in AppRequestKind.entries) {
             val ticket = policy.ticket(kind)
             assertEquals(kind == AppRequestKind.ONBOARDING, policy.httpAllowed(ticket, "GET", "/api/v1/me"))
@@ -72,7 +90,7 @@ class AppLockPolicyTest {
         assertFalse(policy.httpAllowed(policy.ticket(AppRequestKind.LOGIN), "POST", "/api/v1/auth/native/refresh"))
     }
     @Test fun invitationLogoutAndProtectedTicketsNeverUnlock() {
-        val policy = AppLockPolicy().also { it.resume(0, false) }
+        val policy = enabledPolicy().also { it.resume(0, false) }
         for (kind in listOf(AppRequestKind.INVITATION, AppRequestKind.LOGOUT, AppRequestKind.PROTECTED, AppRequestKind.SETUP_STATUS))
             assertFalse(policy.unlock(policy.ticket(kind)))
     }
@@ -85,7 +103,7 @@ class AppLockPolicyTest {
         denied { gate.check() }
     }
     @Test fun boundRequestCannotChangeItsRecoveryScope() {
-        val policy = AppLockPolicy().also { it.resume(0, false) }
+        val policy = enabledPolicy().also { it.resume(0, false) }
         val gate = ForegroundRequest()
         gate.bindAppLock(policy, policy.ticket(AppRequestKind.INVITATION)) { true }
         gate.checkHttp("POST", "/api/v1/auth/invitations/accept")
@@ -106,7 +124,7 @@ class AppLockPolicyTest {
         denied { gate.whileActive { fail("Stale callback published metadata") } }
     }
     @Test fun cancelledServerProofCannotUnlockAfterAQuickPauseAndResume() {
-        val policy = AppLockPolicy().also { it.resume(0, false) }
+        val policy = enabledPolicy().also { it.resume(0, false) }
         val gate = ForegroundRequest()
         gate.bindAppLock(policy, policy.ticket(AppRequestKind.REAUTHENTICATE)) { true }
         gate.check() // HTTP succeeded; cancellation wins before final proof consumption.
@@ -118,7 +136,7 @@ class AppLockPolicyTest {
         assertTrue(policy.isLocked())
     }
     @Test fun setupAvailabilityTicketCannotEnrollAuthenticateRefreshOrUnlock() {
-        val policy = AppLockPolicy().also { it.resume(0, false) }; val ticket = policy.ticket(AppRequestKind.SETUP_STATUS)
+        val policy = enabledPolicy().also { it.resume(0, false) }; val ticket = policy.ticket(AppRequestKind.SETUP_STATUS)
         assertTrue(policy.httpAllowed(ticket, "GET", NativeOnboardingPolicy.STATUS_PATH))
         for (path in listOf(NativeOnboardingPolicy.SETUP_PATH, NativeOnboardingPolicy.CONNECT_PATH,
             NativeOnboardingPolicy.CODE_PATH, "/api/v1/auth/native/login", "/api/v1/auth/native/refresh"))
@@ -126,7 +144,7 @@ class AppLockPolicyTest {
         assertFalse(policy.unlock(ticket))
     }
     @Test fun onboardingTicketCanOnlyEnrollAndVerifyItsNewMeBeforeRealServerUnlock() {
-        val policy = AppLockPolicy().also { it.resume(0, false) }; val ticket = policy.ticket(AppRequestKind.ONBOARDING)
+        val policy = enabledPolicy().also { it.resume(0, false) }; val ticket = policy.ticket(AppRequestKind.ONBOARDING)
         assertTrue(policy.httpAllowed(ticket, "POST", NativeOnboardingPolicy.SETUP_PATH))
         assertTrue(policy.httpAllowed(ticket, "POST", NativeOnboardingPolicy.CONNECT_PATH))
         assertTrue(policy.httpAllowed(ticket, "GET", "/api/v1/me"))
@@ -137,7 +155,7 @@ class AppLockPolicyTest {
     }
 
     @Test fun onlyUnlockedProtectedRequestsCanChangeThePasswordOrSignOutOthers() {
-        val policy = AppLockPolicy().also { it.resume(0, false) }
+        val policy = enabledPolicy().also { it.resume(0, false) }
         for (kind in AppRequestKind.entries.filter { it != AppRequestKind.PROTECTED }) {
             for (path in listOf("/api/v1/auth/password", "/api/v1/devices/revoke-others")) {
                 assertFalse(policy.httpAllowed(policy.ticket(kind), "POST", path))

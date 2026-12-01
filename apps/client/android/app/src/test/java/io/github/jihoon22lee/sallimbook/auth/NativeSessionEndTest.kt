@@ -22,7 +22,7 @@ class NativeSessionEndTest {
 
     @Test fun everyCancelledRequestInTheSignedInScreensChecksForASessionEnd() {
         val root = File("src/main/java/io/github/jihoon22lee/sallimbook/auth")
-        val expected = mapOf("NativeAuthActivity.kt" to 2, "NativeAccountNumberActivity.kt" to 3, "NativePasskeyActivity.kt" to 5)
+        val expected = mapOf("NativeAuthActivity.kt" to 2, "NativePasskeyActivity.kt" to 4)
         for ((name, count) in expected) {
             val source = File(root, name).readText()
             assertEquals(name, count, Regex("closeIfSignedOut\\(").findAll(source).count() - 1)

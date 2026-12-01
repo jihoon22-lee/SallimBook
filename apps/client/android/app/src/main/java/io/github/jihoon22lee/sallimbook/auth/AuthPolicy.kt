@@ -362,7 +362,7 @@ internal object AuthPolicy {
             "ACCOUNT_NUMBER_NOT_SET" to (409 to "등록된 계좌번호가 없습니다."),
             "FIELD_ENCRYPTION_UNAVAILABLE" to (503 to "계좌번호 보호 설정을 확인해 주세요."),
             "ACCOUNT_NUMBER_UNAVAILABLE" to (503 to "계좌번호를 열 수 없습니다."),
-        ) + NativeDocumentPolicy.errorMessages
+        )
     }
     // Codes the server also returns at a second status, with the message for that status.
     private val alternates = mapOf(

@@ -1,17 +1,17 @@
 package io.github.jihoon22lee.sallimbook
 
 import android.os.Bundle
-import android.view.ViewGroup
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.TextView
 import androidx.webkit.WebViewFeature
 import com.getcapacitor.BridgeActivity
 import com.getcapacitor.CapConfig
-import io.github.jihoon22lee.sallimbook.auth.SallimBookAuthPlugin
 import io.github.jihoon22lee.sallimbook.auth.AppLockController
 import io.github.jihoon22lee.sallimbook.auth.AppLockScreen
+import io.github.jihoon22lee.sallimbook.auth.SallimBookAuthPlugin
 
 class MainActivity : BridgeActivity() {
     private var secureWebView: SecureBridgeWebView? = null
@@ -19,15 +19,18 @@ class MainActivity : BridgeActivity() {
     val secureBridgeReady: Boolean get() = secureWebView?.isBoundaryReady == true
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        AppLockController.get(this)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val lock = AppLockController.get(this)
+        applyPrivacyFlag(lock.enabled)
         registerPlugin(SallimBookAuthPlugin::class.java)
         super.onCreate(savedInstanceState)
     }
 
+    internal fun applyPrivacyFlag(enabled: Boolean) {
+        if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
     override fun load() {
-        // BridgeActivity has inflated its WebView, but has not created MessageHandler or
-        // navigated yet. Replacing it here preserves Capacitor's normal builder/lifecycle.
         val original = findViewById<WebView>(com.getcapacitor.android.R.id.webview)
         val parent = original.parent as ViewGroup
         val position = parent.indexOfChild(original)
@@ -35,7 +38,7 @@ class MainActivity : BridgeActivity() {
         parent.removeView(original)
         original.destroy()
         val secured = SecureBridgeWebView(this).also { it.id = com.getcapacitor.android.R.id.webview }
-        secured.visibility = View.INVISIBLE
+        secured.visibility = if (AppLockController.get(this).locked) View.INVISIBLE else View.VISIBLE
         secureWebView = secured
         parent.addView(secured, position, parameters)
         try {
@@ -58,14 +61,18 @@ class MainActivity : BridgeActivity() {
 
     internal fun setAppContentVisible(visible: Boolean) {
         secureWebView?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
-        secureWebView?.importantForAccessibility = if (visible) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        secureWebView?.importantForAccessibility = if (visible) {
+            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        } else {
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
     }
+
     override fun onResume() {
-        // super.onResume() runs AppLockController's lifecycle callback, which evaluates elapsed
-        // background time before a cached WebView can become visible.
         super.onResume()
         appLockScreen?.onResume()
     }
+
     override fun onPause() { appLockScreen?.onPause(); super.onPause() }
     override fun onStop() { appLockScreen?.onStop(); super.onStop() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); appLockScreen?.onFocusChanged(hasFocus) }

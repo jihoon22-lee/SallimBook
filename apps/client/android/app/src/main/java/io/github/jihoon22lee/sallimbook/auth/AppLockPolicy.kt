@@ -1,6 +1,6 @@
 package io.github.jihoon22lee.sallimbook.auth
 
-/** Local screen authorization only. No server freshness, credentials, or vault keys. */
+/** Local screen authorization only. Optional biometric App Lock defaults to OFF in v2. */
 internal enum class AppRequestKind { PROTECTED, LOGIN, INVITATION, REAUTHENTICATE, LOGOUT, SETUP_STATUS, ONBOARDING }
 internal data class AppLockTicket(val generation: Long, val kind: AppRequestKind)
 
@@ -9,38 +9,75 @@ internal object AppLockRequests {
     @Volatile var register: ((ForegroundRequest) -> Unit)? = null
 }
 
-internal class AppLockPolicy {
-    var locked = true; private set
+internal class AppLockPolicy(
+    initialEnabled: Boolean = false,
+    initialGraceMillis: Long = 60_000L,
+) {
+    var enabled: Boolean = initialEnabled; private set
+    var graceMillis: Long = initialGraceMillis; private set
+    var locked: Boolean = initialEnabled; private set
     var generation = 0L; private set
     private var backgroundAt: Long? = null
     private var foreground = false
 
+    @Synchronized fun configure(enabled: Boolean, graceMillis: Long) {
+        val clamped = graceMillis.coerceIn(60_000L, 300_000L)
+        this.enabled = enabled
+        this.graceMillis = clamped
+        if (!enabled) {
+            locked = false
+            backgroundAt = null
+        }
+        generation++
+    }
+
     @Synchronized fun resume(now: Long, deviceLocked: Boolean) {
         val away = backgroundAt
-        if (deviceLocked || away != null && (now < away || now - away >= 60_000)) lock()
+        if (enabled && (deviceLocked || (away != null && (now < away || now - away >= graceMillis)))) {
+            lock()
+        }
         backgroundAt = null
         foreground = true
     }
+
     @Synchronized fun pause() { foreground = false }
-    @Synchronized fun background(now: Long) { if (backgroundAt == null) backgroundAt = now }
+    @Synchronized fun background(now: Long) {
+        if (enabled && backgroundAt == null) backgroundAt = now
+    }
+
     @Synchronized fun expire(now: Long): Boolean {
+        if (!enabled) return false
         val away = backgroundAt ?: return false
-        if (!locked && (now < away || now - away >= 60_000)) { lock(); return true }
+        if (!locked && (now < away || now - away >= graceMillis)) {
+            lock()
+            return true
+        }
         return false
     }
-    @Synchronized fun lock() { locked = true; generation++ }
+
+    @Synchronized fun lock() {
+        if (!enabled) return
+        locked = true
+        generation++
+    }
+
     @Synchronized fun ticket(kind: AppRequestKind): AppLockTicket = AppLockTicket(generation, kind)
     @Synchronized fun allowed(ticket: AppLockTicket): Boolean =
         foreground && ticket.generation == generation && (!locked || ticket.kind != AppRequestKind.PROTECTED)
+
     @Synchronized fun unlock(ticket: AppLockTicket): Boolean {
-        if (ticket.kind !in setOf(AppRequestKind.LOGIN, AppRequestKind.REAUTHENTICATE, AppRequestKind.ONBOARDING) || !allowed(ticket)) return false
+        if (ticket.kind !in setOf(AppRequestKind.LOGIN, AppRequestKind.REAUTHENTICATE, AppRequestKind.ONBOARDING) || !allowed(ticket)) {
+            return false
+        }
         locked = false
         return true
     }
-    @Synchronized fun isLocked(): Boolean = locked
+
+    @Synchronized fun isLocked(): Boolean = enabled && locked
 
     /** Cancellation and the final unlock decision share the request's monitor. */
     fun unlockAfterServerProof(gate: ForegroundRequest, deviceUnlocked: () -> Boolean): Boolean = gate.whileActive {
+        if (!enabled) return@whileActive true
         val ticket = gate.appLockTicket()
         ticket != null && deviceUnlocked() && unlock(ticket)
     }
@@ -48,11 +85,13 @@ internal class AppLockPolicy {
     fun httpAllowed(ticket: AppLockTicket, method: String, path: String): Boolean {
         if (!allowed(ticket)) return false
         if (ticket.kind == AppRequestKind.PROTECTED) return true
-        if (ticket.kind == AppRequestKind.SETUP_STATUS)
+        if (ticket.kind == AppRequestKind.SETUP_STATUS) {
             return method == "GET" && path == NativeOnboardingPolicy.STATUS_PATH
-        if (ticket.kind == AppRequestKind.ONBOARDING)
+        }
+        if (ticket.kind == AppRequestKind.ONBOARDING) {
             return method == "POST" && path in setOf(NativeOnboardingPolicy.SETUP_PATH, NativeOnboardingPolicy.CONNECT_PATH) ||
                 method == "GET" && path == "/api/v1/me"
+        }
         if (method != "POST") return false
         val names = when (ticket.kind) {
             AppRequestKind.LOGIN -> setOf("/api/v1/auth/native/login", "/api/v1/auth/native/passkeys/options", "/api/v1/auth/native/passkeys/verify")
