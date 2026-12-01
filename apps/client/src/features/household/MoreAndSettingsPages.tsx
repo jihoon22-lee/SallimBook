@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { components } from "@sallimbook/api-client";
 import {
   ArrowRight,
   BarChart3,
@@ -12,10 +13,12 @@ import {
   LogOut,
   Monitor,
   Moon,
+  Pencil,
   Plus,
   Settings,
   Shield,
   Sun,
+  Trash2,
   UserPlus,
   Users,
   Wrench,
@@ -116,6 +119,9 @@ export function SettingsPage() {
   const { data: people } = useHouseholdPeople();
 
   const [addPersonOpen, setAddPersonOpen] = useState(false);
+  const [editingPerson, setEditingPerson] = useState<
+    components["schemas"]["PersonResponse"] | null
+  >(null);
   const [personName, setPersonName] = useState("");
   const [personRelation, setPersonRelation] = useState<"child" | "parent" | "other">("child");
   const [connectionCode, setConnectionCode] = useState<string | null>(null);
@@ -218,11 +224,23 @@ export function SettingsPage() {
           {(people ?? [])
             .filter((p) => p.active)
             .map((p) => (
-              <div key={p.id} className="flex items-center justify-between py-2.5 text-sm">
+              <div key={p.id} className="flex items-center justify-between gap-2 py-2.5 text-sm">
                 <span className="font-semibold text-[var(--text)]">{p.display_name}</span>
-                <Badge tone={p.relation === "member" ? "accent" : "neutral"}>
-                  {relationLabelKo(p.relation)}
-                </Badge>
+                <div className="flex items-center gap-1.5">
+                  <Badge tone={p.relation === "member" ? "accent" : "neutral"}>
+                    {relationLabelKo(p.relation)}
+                  </Badge>
+                  {p.relation !== "member" && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingPerson(p)}
+                      aria-label={`${p.display_name} 수정`}
+                      className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
         </div>
@@ -406,7 +424,132 @@ export function SettingsPage() {
           </div>
         </form>
       </BottomSheet>
+
+      <EditPersonSheet
+        person={editingPerson}
+        onClose={() => setEditingPerson(null)}
+        onSaved={() => {
+          setEditingPerson(null);
+          void qc.invalidateQueries({ queryKey: PEOPLE_QUERY_KEY });
+        }}
+      />
     </div>
+  );
+}
+
+function EditPersonSheet({
+  person,
+  onClose,
+  onSaved,
+}: {
+  person: components["schemas"]["PersonResponse"] | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { toast } = useToast();
+  const [name, setName] = useState("");
+  const [relation, setRelation] = useState<"child" | "parent" | "other">("child");
+  const [confirmRemove, setConfirmRemove] = useState(false);
+
+  useEffect(() => {
+    if (!person) return;
+    setName(person.display_name);
+    setRelation(
+      person.relation === "parent" || person.relation === "other" ? person.relation : "child",
+    );
+    setConfirmRemove(false);
+  }, [person]);
+
+  const mutation = useMutation({
+    mutationFn: (active: boolean) => {
+      if (!person) throw new Error("missing person");
+      return apiCall(() =>
+        apiClient.PATCH("/api/v1/household/people/{person_id}", {
+          params: {
+            path: { person_id: person.id },
+            header: { "If-Match": `"${person.version}"` },
+          },
+          body: active
+            ? { display_name: name.trim(), relation }
+            : { active: false },
+        }),
+      );
+    },
+    onSuccess: (_res, active) => {
+      toast(active ? "가족 구성원 정보를 수정했어요." : "가족 구성원을 비활성화했어요.");
+      onSaved();
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  if (!person) return null;
+
+  return (
+    <BottomSheet open={Boolean(person)} onClose={onClose} title="가족 구성원 수정">
+      <form
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          mutation.mutate(true);
+        }}
+        className="space-y-4"
+      >
+        <div className="space-y-1">
+          <label htmlFor="efp-name" className="text-xs font-semibold text-[var(--text-secondary)]">
+            이름 (표시명) *
+          </label>
+          <input
+            id="efp-name"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="sb-input"
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="efp-rel" className="text-xs font-semibold text-[var(--text-secondary)]">
+            관계
+          </label>
+          <select
+            id="efp-rel"
+            value={relation}
+            onChange={(e) => setRelation(e.target.value as "child" | "parent" | "other")}
+            className="sb-input"
+          >
+            <option value="child">자녀 (기본 합계 포함)</option>
+            <option value="parent">부모님 (기본 별도 관리)</option>
+            <option value="other">기타 가족</option>
+          </select>
+        </div>
+        <div className="flex items-center justify-between gap-2 pt-2">
+          {confirmRemove ? (
+            <button
+              type="button"
+              disabled={mutation.isPending}
+              onClick={() => mutation.mutate(false)}
+              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+            >
+              비활성화 확인
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmRemove(true)}
+              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> 비활성화
+            </button>
+          )}
+          <div className="flex gap-2">
+            <button type="button" onClick={onClose} className="sb-btn-secondary">
+              취소
+            </button>
+            <button type="submit" disabled={mutation.isPending} className="sb-btn-primary">
+              {mutation.isPending ? "저장 중..." : "저장"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </BottomSheet>
   );
 }
 

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
 import {
+  Archive,
   ArrowRightLeft,
   Check,
   Copy,
@@ -11,8 +12,10 @@ import {
   EyeOff,
   Landmark,
   Lock,
+  Pencil,
   Plus,
   RefreshCw,
+  Trash2,
   Unlock,
   Wallet,
 } from "lucide-react";
@@ -48,7 +51,9 @@ const ACCOUNT_TYPE_KO: Record<string, string> = {
   checking: "입출금",
   savings: "예·적금",
   term_deposit: "정기예금",
+  brokerage: "증권 위탁",
   cma: "증권·CMA",
+  isa: "ISA",
   pension_savings: "개인연금",
   irp: "IRP",
   dc_pension: "퇴직연금(DC)",
@@ -121,8 +126,16 @@ export function AssetsPage() {
 function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { month } = useMonth();
   const { data: people } = useHouseholdPeople();
   const [sheetKind, setSheetKind] = useState<"account" | "asset" | null>(null);
+  const [editingAccount, setEditingAccount] = useState<{
+    account: components["schemas"]["AccountResponse"];
+    focusNumber?: boolean;
+  } | null>(null);
+  const [editingAsset, setEditingAsset] = useState<components["schemas"]["AssetResponse"] | null>(
+    null,
+  );
   const [revealedNumbers, setRevealedNumbers] = useState<Record<string, string>>({});
 
   const accountsQuery = useQuery({
@@ -272,9 +285,17 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
                         {acc.purpose ? ` · ${acc.purpose}` : ""}
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingAccount({ account: acc })}
+                      aria-label={`${acc.asset.name} 수정`}
+                      className="shrink-0 rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
                   </div>
 
-                  {acc.has_number && (
+                  {acc.has_number ? (
                     <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--surface-subtle)] px-3 py-2">
                       <span className="truncate font-mono text-xs font-semibold text-[var(--text)] tabular-nums">
                         {revealed ?? acc.masked_number ?? "번호 저장됨"}
@@ -298,6 +319,18 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
                         </button>
                       </div>
                     </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setEditingAccount({ account: acc, focusNumber: true })}
+                      className="flex w-full items-center justify-between gap-2 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)]/60 px-3 py-2 text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
+                    >
+                      <span>계좌번호 미등록</span>
+                      <span className="inline-flex items-center gap-1 font-semibold text-[var(--accent-text)]">
+                        <Plus className="h-3.5 w-3.5" />
+                        번호 추가
+                      </span>
+                    </button>
                   )}
                 </article>
               );
@@ -339,6 +372,14 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
                     <p className="truncate text-xs text-[var(--text-muted)]">{asset.note}</p>
                   )}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingAsset(asset)}
+                  aria-label={`${asset.name} 수정`}
+                  className="shrink-0 rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                >
+                  <Pencil className="h-4 w-4" />
+                </button>
               </div>
             ))}
           </div>
@@ -348,11 +389,13 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
       {/* Create Account Sheet */}
       <CreateAccountSheet
         open={sheetKind === "account"}
+        month={month}
         onClose={() => setSheetKind(null)}
         onCreated={() => {
           setSheetKind(null);
           void qc.invalidateQueries({ queryKey: ["accounts"] });
           void qc.invalidateQueries({ queryKey: ["assets"] });
+          void qc.invalidateQueries({ queryKey: ["asset-month"] });
           void qc.invalidateQueries({ queryKey: ["overview"] });
         }}
       />
@@ -360,10 +403,44 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
       {/* Create Asset Sheet */}
       <CreateAssetSheet
         open={sheetKind === "asset"}
+        month={month}
         onClose={() => setSheetKind(null)}
         onCreated={() => {
           setSheetKind(null);
           void qc.invalidateQueries({ queryKey: ["assets"] });
+          void qc.invalidateQueries({ queryKey: ["asset-month"] });
+          void qc.invalidateQueries({ queryKey: ["overview"] });
+        }}
+      />
+
+      {/* Edit Account Sheet */}
+      <EditAccountSheet
+        target={editingAccount}
+        onClose={() => setEditingAccount(null)}
+        onSaved={(accountId) => {
+          setEditingAccount(null);
+          if (accountId) {
+            setRevealedNumbers((prev) => {
+              const next = { ...prev };
+              delete next[accountId];
+              return next;
+            });
+          }
+          void qc.invalidateQueries({ queryKey: ["accounts"] });
+          void qc.invalidateQueries({ queryKey: ["assets"] });
+          void qc.invalidateQueries({ queryKey: ["asset-month"] });
+          void qc.invalidateQueries({ queryKey: ["overview"] });
+        }}
+      />
+
+      {/* Edit Standalone Asset Sheet */}
+      <EditAssetSheet
+        asset={editingAsset}
+        onClose={() => setEditingAsset(null)}
+        onSaved={() => {
+          setEditingAsset(null);
+          void qc.invalidateQueries({ queryKey: ["assets"] });
+          void qc.invalidateQueries({ queryKey: ["asset-month"] });
           void qc.invalidateQueries({ queryKey: ["overview"] });
         }}
       />
@@ -373,10 +450,12 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
 
 function CreateAccountSheet({
   open,
+  month,
   onClose,
   onCreated,
 }: {
   open: boolean;
+  month: string;
   onClose: () => void;
   onCreated: () => void;
 }) {
@@ -388,6 +467,7 @@ function CreateAccountSheet({
     useState<components["schemas"]["AccountCreate"]["account_type"]>("checking");
   const [ownerId, setOwnerId] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
+  const [initialBalance, setInitialBalance] = useState("");
   const [purpose, setPurpose] = useState("");
   const [excluded, setExcluded] = useState(false);
 
@@ -401,8 +481,8 @@ function CreateAccountSheet({
   }, [selectedPerson]);
 
   const mutation = useMutation({
-    mutationFn: () => {
-      return apiCall(() =>
+    mutationFn: async () => {
+      const created = await apiCall(() =>
         apiClient.POST("/api/v1/accounts", {
           body: {
             institution_name: institution.trim(),
@@ -423,13 +503,39 @@ function CreateAccountSheet({
           },
         }),
       );
+      const cleanBal = sanitizeKrwInput(initialBalance);
+      let balanceSaved = false;
+      if (cleanBal !== "") {
+        try {
+          await apiCall(() =>
+            apiClient.PUT("/api/v1/asset-months/{month}/batch-values", {
+              params: { path: { month } },
+              body: {
+                items: [
+                  { asset_id: created.asset_id, input_amount_krw: cleanBal, verify_carried: false },
+                ],
+                confirm: false,
+              },
+            }),
+          );
+          balanceSaved = true;
+        } catch {
+          balanceSaved = false;
+        }
+      }
+      return { created, hadBalance: cleanBal !== "", balanceSaved };
     },
-    onSuccess: () => {
+    onSuccess: ({ hadBalance, balanceSaved }) => {
       setName("");
       setInstitution("");
       setAccountNumber("");
+      setInitialBalance("");
       setPurpose("");
-      toast("계좌를 등록했어요.");
+      toast(
+        hadBalance && !balanceSaved
+          ? "계좌는 등록했지만 마감된 월이라 잔액은 월말 업데이트에서 입력해 주세요."
+          : "계좌를 등록했어요.",
+      );
       onCreated();
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
@@ -507,18 +613,33 @@ function CreateAccountSheet({
           <OwnerSelect id="acc-owner" people={people} value={ownerId} onChange={setOwnerId} />
         </div>
 
-        <div className="space-y-1">
-          <label htmlFor="acc-num" className="text-xs font-semibold text-[var(--text-secondary)]">
-            계좌번호 (선택 · 서버 암호화 저장)
-          </label>
-          <input
-            id="acc-num"
-            inputMode="numeric"
-            value={accountNumber}
-            onChange={(e) => setAccountNumber(e.target.value)}
-            placeholder="예: 110-123-456789"
-            className="sb-input"
-          />
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label htmlFor="acc-num" className="text-xs font-semibold text-[var(--text-secondary)]">
+              계좌번호 (선택 · 암호화)
+            </label>
+            <input
+              id="acc-num"
+              inputMode="text"
+              value={accountNumber}
+              onChange={(e) => setAccountNumber(e.target.value)}
+              placeholder="예: 110-123-456789"
+              className="sb-input font-mono tabular-nums"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="acc-bal" className="text-xs font-semibold text-[var(--text-secondary)]">
+              현재 잔액 (원 · 선택)
+            </label>
+            <input
+              id="acc-bal"
+              inputMode="numeric"
+              value={formatKrwInputDisplay(initialBalance)}
+              onChange={(e) => setInitialBalance(sanitizeKrwInput(e.target.value))}
+              placeholder="예: 5,000,000"
+              className="sb-input text-right tabular-nums"
+            />
+          </div>
         </div>
 
         <div className="space-y-1">
@@ -562,10 +683,12 @@ function CreateAccountSheet({
 
 function CreateAssetSheet({
   open,
+  month,
   onClose,
   onCreated,
 }: {
   open: boolean;
+  month: string;
   onClose: () => void;
   onCreated: () => void;
 }) {
@@ -576,6 +699,7 @@ function CreateAssetSheet({
   const [category, setCategory] =
     useState<components["schemas"]["AssetCreate"]["category"]>("real_estate");
   const [ownerId, setOwnerId] = useState("");
+  const [initialBalance, setInitialBalance] = useState("");
   const [excluded, setExcluded] = useState(false);
   const [note, setNote] = useState("");
 
@@ -586,8 +710,8 @@ function CreateAssetSheet({
   }, [selectedPerson]);
 
   const mutation = useMutation({
-    mutationFn: () =>
-      apiCall(() =>
+    mutationFn: async () => {
+      const created = await apiCall(() =>
         apiClient.POST("/api/v1/assets", {
           body: {
             name: name.trim(),
@@ -602,11 +726,38 @@ function CreateAssetSheet({
             note: note.trim() || null,
           },
         }),
-      ),
-    onSuccess: () => {
+      );
+      const cleanBal = sanitizeKrwInput(initialBalance);
+      let balanceSaved = false;
+      if (cleanBal !== "") {
+        try {
+          await apiCall(() =>
+            apiClient.PUT("/api/v1/asset-months/{month}/batch-values", {
+              params: { path: { month } },
+              body: {
+                items: [
+                  { asset_id: created.id, input_amount_krw: cleanBal, verify_carried: false },
+                ],
+                confirm: false,
+              },
+            }),
+          );
+          balanceSaved = true;
+        } catch {
+          balanceSaved = false;
+        }
+      }
+      return { hadBalance: cleanBal !== "", balanceSaved };
+    },
+    onSuccess: ({ hadBalance, balanceSaved }) => {
       setName("");
+      setInitialBalance("");
       setNote("");
-      toast("항목을 등록했어요.");
+      toast(
+        hadBalance && !balanceSaved
+          ? "항목은 등록했지만 마감된 월이라 금액은 월말 업데이트에서 입력해 주세요."
+          : "항목을 등록했어요.",
+      );
       onCreated();
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
@@ -660,26 +811,50 @@ function CreateAssetSheet({
           />
         </div>
 
-        {kind === "asset" && (
+        <div className="grid grid-cols-2 gap-3">
+          {kind === "asset" ? (
+            <div className="space-y-1">
+              <label
+                htmlFor="ast-cat"
+                className="text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                분류
+              </label>
+              <select
+                id="ast-cat"
+                value={category}
+                onChange={(e) =>
+                  setCategory(e.target.value as components["schemas"]["AssetCreate"]["category"])
+                }
+                className="sb-input"
+              >
+                <option value="real_estate">부동산</option>
+                <option value="deposit">보증금·전세</option>
+                <option value="financial">금융·현금</option>
+                <option value="other">기타</option>
+              </select>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">분류</span>
+              <div className="sb-input flex items-center text-[var(--text-muted)]">대출·부채</div>
+            </div>
+          )}
+
           <div className="space-y-1">
-            <label htmlFor="ast-cat" className="text-xs font-semibold text-[var(--text-secondary)]">
-              분류
+            <label htmlFor="ast-bal" className="text-xs font-semibold text-[var(--text-secondary)]">
+              현재 금액 (원 · 선택)
             </label>
-            <select
-              id="ast-cat"
-              value={category}
-              onChange={(e) =>
-                setCategory(e.target.value as components["schemas"]["AssetCreate"]["category"])
-              }
-              className="sb-input"
-            >
-              <option value="real_estate">부동산</option>
-              <option value="deposit">보증금·전세</option>
-              <option value="financial">금융·현금</option>
-              <option value="other">기타</option>
-            </select>
+            <input
+              id="ast-bal"
+              inputMode="numeric"
+              value={formatKrwInputDisplay(initialBalance)}
+              onChange={(e) => setInitialBalance(sanitizeKrwInput(e.target.value))}
+              placeholder={kind === "liability" ? "예: 200,000,000" : "예: 500,000,000"}
+              className="sb-input text-right tabular-nums"
+            />
           </div>
-        )}
+        </div>
 
         <div className="space-y-1">
           <label htmlFor="ast-owner" className="text-xs font-semibold text-[var(--text-secondary)]">
@@ -718,6 +893,591 @@ function CreateAssetSheet({
           <button type="submit" disabled={mutation.isPending} className="sb-btn-primary">
             {mutation.isPending ? "저장 중..." : "저장"}
           </button>
+        </div>
+      </form>
+    </BottomSheet>
+  );
+}
+
+function EditAccountSheet({
+  target,
+  onClose,
+  onSaved,
+}: {
+  target: {
+    account: components["schemas"]["AccountResponse"];
+    focusNumber?: boolean;
+  } | null;
+  onClose: () => void;
+  onSaved: (accountId?: string) => void;
+}) {
+  const { toast } = useToast();
+  const { data: people } = useHouseholdPeople();
+  const acc = target?.account ?? null;
+
+  const [name, setName] = useState("");
+  const [institution, setInstitution] = useState("");
+  const [accountType, setAccountType] =
+    useState<components["schemas"]["AccountCreate"]["account_type"]>("checking");
+  const [ownerId, setOwnerId] = useState("");
+  const [accountNumber, setAccountNumber] = useState("");
+  const [clearNumber, setClearNumber] = useState(false);
+  const [purpose, setPurpose] = useState("");
+  const [excluded, setExcluded] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<"delete" | "archive" | null>(null);
+
+  const numberInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!acc) return;
+    setName(acc.asset.name);
+    setInstitution(acc.institution_name);
+    setAccountType(acc.account_type);
+    setOwnerId(acc.asset.owner_member_id ?? "");
+    setAccountNumber("");
+    setClearNumber(false);
+    setPurpose(acc.purpose ?? "");
+    setExcluded(acc.asset.inclusion_status === "excluded");
+    setConfirmAction(null);
+    if (target?.focusNumber) {
+      queueMicrotask(() => numberInputRef.current?.focus());
+    }
+  }, [acc, target?.focusNumber]);
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      if (!acc) return;
+      const assetPatch: components["schemas"]["AssetPatch"] = {
+        name: name.trim(),
+        ownership_kind: ownerId ? "individual" : "joint",
+        owner_member_id: ownerId || null,
+        inclusion_status: excluded ? "excluded" : "included",
+        closure_ack: false,
+      };
+      await apiCall(() =>
+        apiClient.PATCH("/api/v1/assets/{asset_id}", {
+          params: {
+            path: { asset_id: acc.asset.id },
+            header: { "If-Match": `"${acc.asset.version}"` },
+          },
+          body: assetPatch,
+        }),
+      );
+
+      const accountPatch: components["schemas"]["AccountPatch"] = {
+        institution_name: institution.trim(),
+        account_type: accountType,
+        purpose: purpose.trim() || null,
+      };
+      if (clearNumber) {
+        accountPatch.account_number = null;
+      } else if (accountNumber.trim()) {
+        accountPatch.account_number = accountNumber.trim();
+      }
+      await apiCall(() =>
+        apiClient.PATCH("/api/v1/accounts/{account_id}", {
+          params: {
+            path: { account_id: acc.id },
+            header: { "If-Match": `"${acc.version}"` },
+          },
+          body: accountPatch,
+        }),
+      );
+    },
+    onSuccess: () => {
+      toast("계좌 정보를 저장했어요.");
+      onSaved(acc?.id);
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
+      if (!acc) return;
+      await apiCall(() =>
+        apiClient.DELETE("/api/v1/accounts/{account_id}", {
+          params: {
+            path: { account_id: acc.id },
+            header: { "If-Match": `"${acc.version}"` },
+          },
+        }),
+      );
+    },
+    onSuccess: () => {
+      toast("계좌를 삭제했어요.");
+      onSaved(acc?.id);
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  const archiveMutation = useMutation({
+    mutationFn: async () => {
+      if (!acc) return;
+      await apiCall(() =>
+        apiClient.POST("/api/v1/assets/{asset_id}/archive", {
+          params: {
+            path: { asset_id: acc.asset.id },
+            header: { "If-Match": `"${acc.asset.version}"` },
+          },
+          body: { ended_on: todaySeoul(), closure_ack: false },
+        }),
+      );
+    },
+    onSuccess: () => {
+      toast("계좌를 사용 종료(보관) 처리했어요.");
+      onSaved(acc?.id);
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  if (!acc) return null;
+
+  return (
+    <BottomSheet
+      open={Boolean(acc)}
+      onClose={onClose}
+      title="계좌 정보 수정"
+      subtitle={`${acc.institution_name} · ${acc.asset.name}`}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          saveMutation.mutate();
+        }}
+        className="space-y-4"
+      >
+        <div className="space-y-1">
+          <label
+            htmlFor="eacc-num"
+            className="text-xs font-semibold text-[var(--text-secondary)]"
+          >
+            계좌번호 {acc.has_number ? "(새 번호 입력 시 교체 · 암호화)" : "(추가 · 서버 암호화 저장)"}
+          </label>
+          <input
+            ref={numberInputRef}
+            id="eacc-num"
+            inputMode="text"
+            disabled={clearNumber}
+            value={accountNumber}
+            onChange={(e) => setAccountNumber(e.target.value)}
+            placeholder={
+              acc.has_number
+                ? `현재: ${acc.masked_number ?? "저장됨"} (비워두면 유지)`
+                : "예: 110-123-456789"
+            }
+            className="sb-input font-mono tabular-nums"
+          />
+          {acc.has_number && (
+            <label className="mt-1 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+              <input
+                type="checkbox"
+                checked={clearNumber}
+                onChange={(e) => {
+                  setClearNumber(e.target.checked);
+                  if (e.target.checked) setAccountNumber("");
+                }}
+                className="h-3.5 w-3.5 accent-[var(--danger)]"
+              />
+              <span>저장된 계좌번호 지우기</span>
+            </label>
+          )}
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="eacc-name" className="text-xs font-semibold text-[var(--text-secondary)]">
+            계좌 이름 *
+          </label>
+          <input
+            id="eacc-name"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="sb-input"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label
+              htmlFor="eacc-inst"
+              className="text-xs font-semibold text-[var(--text-secondary)]"
+            >
+              금융기관 *
+            </label>
+            <input
+              id="eacc-inst"
+              required
+              value={institution}
+              onChange={(e) => setInstitution(e.target.value)}
+              className="sb-input"
+            />
+          </div>
+          <div className="space-y-1">
+            <label
+              htmlFor="eacc-type"
+              className="text-xs font-semibold text-[var(--text-secondary)]"
+            >
+              계좌 종류
+            </label>
+            <select
+              id="eacc-type"
+              value={accountType}
+              onChange={(e) =>
+                setAccountType(
+                  e.target.value as components["schemas"]["AccountCreate"]["account_type"],
+                )
+              }
+              className="sb-input"
+            >
+              {Object.entries(ACCOUNT_TYPE_KO).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <label
+            htmlFor="eacc-owner"
+            className="text-xs font-semibold text-[var(--text-secondary)]"
+          >
+            소유자 (명의)
+          </label>
+          <OwnerSelect id="eacc-owner" people={people} value={ownerId} onChange={setOwnerId} />
+        </div>
+
+        <div className="space-y-1">
+          <label
+            htmlFor="eacc-purpose"
+            className="text-xs font-semibold text-[var(--text-secondary)]"
+          >
+            용도 메모 (선택)
+          </label>
+          <input
+            id="eacc-purpose"
+            value={purpose}
+            onChange={(e) => setPurpose(e.target.value)}
+            placeholder="예: 공과금 자동이체"
+            className="sb-input"
+          />
+        </div>
+
+        <label className="flex items-center gap-2.5 rounded-xl bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+          <input
+            type="checkbox"
+            checked={excluded}
+            onChange={(e) => setExcluded(e.target.checked)}
+            className="h-4 w-4 accent-[var(--accent)]"
+          />
+          <span>우리 집 순자산 합계에서 제외 (별도 관리)</span>
+        </label>
+
+        <div className="flex items-center justify-between gap-2 pt-2">
+          <div className="flex items-center gap-1.5">
+            {confirmAction === "delete" ? (
+              <button
+                type="button"
+                disabled={deleteMutation.isPending}
+                onClick={() => deleteMutation.mutate()}
+                className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              >
+                {deleteMutation.isPending ? "삭제 중..." : "정말 삭제"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmAction("delete")}
+                className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> 삭제
+              </button>
+            )}
+            {confirmAction === "archive" ? (
+              <button
+                type="button"
+                disabled={archiveMutation.isPending}
+                onClick={() => archiveMutation.mutate()}
+                className="sb-btn-secondary !min-h-9 !px-3 text-xs text-[var(--warning)]"
+              >
+                {archiveMutation.isPending ? "처리 중..." : "사용 종료 확인"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmAction("archive")}
+                className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--text-muted)]"
+              >
+                <Archive className="h-3.5 w-3.5" /> 사용 종료
+              </button>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <button type="button" onClick={onClose} className="sb-btn-secondary">
+              취소
+            </button>
+            <button type="submit" disabled={saveMutation.isPending} className="sb-btn-primary">
+              {saveMutation.isPending ? "저장 중..." : "저장"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </BottomSheet>
+  );
+}
+
+function EditAssetSheet({
+  asset,
+  onClose,
+  onSaved,
+}: {
+  asset: components["schemas"]["AssetResponse"] | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { toast } = useToast();
+  const { data: people } = useHouseholdPeople();
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<"asset" | "liability">("asset");
+  const [category, setCategory] =
+    useState<components["schemas"]["AssetCreate"]["category"]>("real_estate");
+  const [ownerId, setOwnerId] = useState("");
+  const [excluded, setExcluded] = useState(false);
+  const [note, setNote] = useState("");
+  const [confirmAction, setConfirmAction] = useState<"delete" | "archive" | null>(null);
+
+  useEffect(() => {
+    if (!asset) return;
+    setName(asset.name);
+    setKind(asset.kind);
+    setCategory(asset.category);
+    setOwnerId(asset.owner_member_id ?? "");
+    setExcluded(asset.inclusion_status === "excluded");
+    setNote(asset.note ?? "");
+    setConfirmAction(null);
+  }, [asset]);
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      if (!asset) return;
+      await apiCall(() =>
+        apiClient.PATCH("/api/v1/assets/{asset_id}", {
+          params: {
+            path: { asset_id: asset.id },
+            header: { "If-Match": `"${asset.version}"` },
+          },
+          body: {
+            name: name.trim(),
+            kind,
+            category: kind === "liability" ? "loan" : category,
+            ownership_kind: ownerId ? "individual" : "joint",
+            owner_member_id: ownerId || null,
+            inclusion_status: excluded ? "excluded" : "included",
+            note: note.trim() || null,
+            closure_ack: false,
+          },
+        }),
+      );
+    },
+    onSuccess: () => {
+      toast("자산 정보를 저장했어요.");
+      onSaved();
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
+      if (!asset) return;
+      await apiCall(() =>
+        apiClient.DELETE("/api/v1/assets/{asset_id}", {
+          params: {
+            path: { asset_id: asset.id },
+            header: { "If-Match": `"${asset.version}"` },
+          },
+        }),
+      );
+    },
+    onSuccess: () => {
+      toast("항목을 삭제했어요.");
+      onSaved();
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  const archiveMutation = useMutation({
+    mutationFn: async () => {
+      if (!asset) return;
+      await apiCall(() =>
+        apiClient.POST("/api/v1/assets/{asset_id}/archive", {
+          params: {
+            path: { asset_id: asset.id },
+            header: { "If-Match": `"${asset.version}"` },
+          },
+          body: { ended_on: todaySeoul(), closure_ack: false },
+        }),
+      );
+    },
+    onSuccess: () => {
+      toast("항목을 사용 종료(보관) 처리했어요.");
+      onSaved();
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  if (!asset) return null;
+
+  return (
+    <BottomSheet open={Boolean(asset)} onClose={onClose} title="자산·부채 수정">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          saveMutation.mutate();
+        }}
+        className="space-y-4"
+      >
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setKind("asset")}
+            className={`rounded-xl py-2.5 text-sm font-semibold ${
+              kind === "asset"
+                ? "bg-[var(--accent)] text-white"
+                : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]"
+            }`}
+          >
+            자산
+          </button>
+          <button
+            type="button"
+            onClick={() => setKind("liability")}
+            className={`rounded-xl py-2.5 text-sm font-semibold ${
+              kind === "liability"
+                ? "bg-[var(--danger)] text-white"
+                : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]"
+            }`}
+          >
+            부채·대출
+          </button>
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="east-name" className="text-xs font-semibold text-[var(--text-secondary)]">
+            이름 *
+          </label>
+          <input
+            id="east-name"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="sb-input"
+          />
+        </div>
+
+        {kind === "asset" && (
+          <div className="space-y-1">
+            <label
+              htmlFor="east-cat"
+              className="text-xs font-semibold text-[var(--text-secondary)]"
+            >
+              분류
+            </label>
+            <select
+              id="east-cat"
+              value={category}
+              onChange={(e) =>
+                setCategory(e.target.value as components["schemas"]["AssetCreate"]["category"])
+              }
+              className="sb-input"
+            >
+              <option value="real_estate">부동산</option>
+              <option value="deposit">보증금·전세</option>
+              <option value="financial">금융·현금</option>
+              <option value="other">기타</option>
+            </select>
+          </div>
+        )}
+
+        <div className="space-y-1">
+          <label
+            htmlFor="east-owner"
+            className="text-xs font-semibold text-[var(--text-secondary)]"
+          >
+            소유자 (명의)
+          </label>
+          <OwnerSelect id="east-owner" people={people} value={ownerId} onChange={setOwnerId} />
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="east-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+            메모 (선택)
+          </label>
+          <input
+            id="east-note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            className="sb-input"
+          />
+        </div>
+
+        <label className="flex items-center gap-2.5 rounded-xl bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+          <input
+            type="checkbox"
+            checked={excluded}
+            onChange={(e) => setExcluded(e.target.checked)}
+            className="h-4 w-4 accent-[var(--accent)]"
+          />
+          <span>우리 집 순자산 합계에서 제외 (별도 관리)</span>
+        </label>
+
+        <div className="flex items-center justify-between gap-2 pt-2">
+          <div className="flex items-center gap-1.5">
+            {confirmAction === "delete" ? (
+              <button
+                type="button"
+                disabled={deleteMutation.isPending}
+                onClick={() => deleteMutation.mutate()}
+                className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              >
+                {deleteMutation.isPending ? "삭제 중..." : "정말 삭제"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmAction("delete")}
+                className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> 삭제
+              </button>
+            )}
+            {confirmAction === "archive" ? (
+              <button
+                type="button"
+                disabled={archiveMutation.isPending}
+                onClick={() => archiveMutation.mutate()}
+                className="sb-btn-secondary !min-h-9 !px-3 text-xs text-[var(--warning)]"
+              >
+                {archiveMutation.isPending ? "처리 중..." : "사용 종료 확인"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmAction("archive")}
+                className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--text-muted)]"
+              >
+                <Archive className="h-3.5 w-3.5" /> 사용 종료
+              </button>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <button type="button" onClick={onClose} className="sb-btn-secondary">
+              취소
+            </button>
+            <button type="submit" disabled={saveMutation.isPending} className="sb-btn-primary">
+              {saveMutation.isPending ? "저장 중..." : "저장"}
+            </button>
+          </div>
         </div>
       </form>
     </BottomSheet>

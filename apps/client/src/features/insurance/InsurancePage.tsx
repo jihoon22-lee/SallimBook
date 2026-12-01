@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
@@ -8,9 +8,11 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Pencil,
   Plus,
   ShieldCheck,
   Stethoscope,
+  Trash2,
 } from "lucide-react";
 import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
 import { nativeAuth } from "../../platform/nativeAuth";
@@ -32,9 +34,8 @@ import { useToast } from "../../shared/ToastProvider";
 type InsTab = "cases" | "policies" | "payouts";
 
 const TREATMENT_KO: Record<string, string> = {
-  in_progress: "치료 중",
-  completed: "치료 완료",
-  monitoring: "경과 관찰",
+  ongoing: "치료 중",
+  ended: "치료 종료",
 };
 
 const FINANCIAL_KO: Record<string, string> = {
@@ -101,6 +102,9 @@ function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
   const { member } = useAuth();
   const { data: people } = useHouseholdPeople();
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingCase, setEditingCase] = useState<components["schemas"]["CaseResponse"] | null>(
+    null,
+  );
 
   const [title, setTitle] = useState("");
   const [patientId, setPatientId] = useState(member?.member_id ?? "");
@@ -179,30 +183,44 @@ function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           {cases.map((c) => (
-            <Link
+            <div
               key={c.id}
-              to={`/insurance/cases/${c.id}`}
               className="sb-card p-4 flex flex-col justify-between gap-3 transition-all hover:border-[var(--accent)]/60"
             >
               <div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge tone="accent">
-                    {personLabel(people, c.patient_member_id, "individual")}
-                  </Badge>
-                  <Badge tone={c.financial_state === "settled" ? "positive" : "warning"}>
-                    {FINANCIAL_KO[c.financial_state] ?? c.financial_state}
-                  </Badge>
-                  <Badge tone="neutral">
-                    {TREATMENT_KO[c.treatment_state] ?? c.treatment_state}
-                  </Badge>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone="accent">
+                      {personLabel(people, c.patient_member_id, "individual")}
+                    </Badge>
+                    <Badge tone={c.financial_state === "settled" ? "positive" : "warning"}>
+                      {FINANCIAL_KO[c.financial_state] ?? c.financial_state}
+                    </Badge>
+                    <Badge tone="neutral">
+                      {TREATMENT_KO[c.treatment_state] ?? c.treatment_state}
+                    </Badge>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingCase(c)}
+                    aria-label={`${c.title} 수정`}
+                    className="shrink-0 rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-                <h3 className="mt-2 text-base font-bold text-[var(--text)]">{c.title}</h3>
-                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  시작일 {formatDateKo(c.start_on)}
-                  {c.end_on ? ` ~ ${formatDateKo(c.end_on)}` : ""}
-                </p>
+                <Link to={`/insurance/cases/${c.id}`} className="block">
+                  <h3 className="mt-2 text-base font-bold text-[var(--text)]">{c.title}</h3>
+                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                    시작일 {formatDateKo(c.start_on)}
+                    {c.end_on ? ` ~ ${formatDateKo(c.end_on)}` : ""}
+                  </p>
+                </Link>
               </div>
-              <div className="flex items-center justify-between border-t border-[var(--border)] pt-2.5 text-xs">
+              <Link
+                to={`/insurance/cases/${c.id}`}
+                className="flex items-center justify-between border-t border-[var(--border)] pt-2.5 text-xs"
+              >
                 <span className="text-[var(--text-muted)]">
                   최종 본인부담{" "}
                   <strong className="font-bold text-[var(--text)] tabular-nums">
@@ -212,11 +230,21 @@ function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
                 <span className="inline-flex items-center gap-1 font-semibold text-[var(--accent-text)]">
                   열기 <ArrowRight className="h-3.5 w-3.5" />
                 </span>
-              </div>
-            </Link>
+              </Link>
+            </div>
           ))}
         </div>
       )}
+
+      <EditCaseSheet
+        item={editingCase}
+        onClose={() => setEditingCase(null)}
+        onSaved={() => {
+          setEditingCase(null);
+          void qc.invalidateQueries({ queryKey: ["insurance"] });
+          void qc.invalidateQueries({ queryKey: ["overview"] });
+        }}
+      />
 
       <BottomSheet open={createOpen} onClose={() => setCreateOpen(false)} title="새 보험 사건 등록">
         <form
@@ -314,6 +342,10 @@ function PoliciesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
   const { member } = useAuth();
   const { data: people } = useHouseholdPeople();
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingPolicy, setEditingPolicy] = useState<{
+    policy: components["schemas"]["PolicyResponse"];
+    focusNumber?: boolean;
+  } | null>(null);
   const [docPolicy, setDocPolicy] = useState<components["schemas"]["PolicyResponse"] | null>(null);
   const [revealedNumbers, setRevealedNumbers] = useState<Record<string, string>>({});
 
@@ -459,16 +491,26 @@ function PoliciesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
                       {p.coverage_end ? ` ~ ${formatDateKo(p.coverage_end)}` : " ~"}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setDocPolicy(p)}
-                    className="sb-btn-secondary !min-h-8 !px-2.5 text-xs shrink-0"
-                  >
-                    <FileText className="h-3.5 w-3.5" /> 약관
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setDocPolicy(p)}
+                      className="sb-btn-secondary !min-h-8 !px-2.5 text-xs shrink-0"
+                    >
+                      <FileText className="h-3.5 w-3.5" /> 약관
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingPolicy({ policy: p })}
+                      aria-label={`${p.product_name} 수정`}
+                      className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
 
-                {p.has_number && (
+                {p.has_number ? (
                   <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--surface-subtle)] px-3 py-2">
                     <span className="truncate font-mono text-xs font-semibold text-[var(--text)] tabular-nums">
                       {revealed ?? p.masked_number ?? "증권번호 저장됨"}
@@ -492,12 +534,40 @@ function PoliciesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
                       </button>
                     </div>
                   </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setEditingPolicy({ policy: p, focusNumber: true })}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)]/60 px-3 py-2 text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
+                  >
+                    <span>증권번호 미등록</span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-[var(--accent-text)]">
+                      <Plus className="h-3.5 w-3.5" /> 번호 추가
+                    </span>
+                  </button>
                 )}
               </article>
             );
           })}
         </div>
       )}
+
+      <EditPolicySheet
+        target={editingPolicy}
+        onClose={() => setEditingPolicy(null)}
+        onSaved={(policyId) => {
+          setEditingPolicy(null);
+          if (policyId) {
+            setRevealedNumbers((prev) => {
+              const next = { ...prev };
+              delete next[policyId];
+              return next;
+            });
+          }
+          void qc.invalidateQueries({ queryKey: ["insurance", "policies"] });
+          void qc.invalidateQueries({ queryKey: ["overview"] });
+        }}
+      />
 
       {/* Policy Booklet Attachment Sheet */}
       <BottomSheet
@@ -664,5 +734,485 @@ function PayoutsTab() {
         </div>
       ))}
     </div>
+  );
+}
+
+function EditCaseSheet({
+  item,
+  onClose,
+  onSaved,
+}: {
+  item: components["schemas"]["CaseResponse"] | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { toast } = useToast();
+  const { data: people } = useHouseholdPeople();
+  const [title, setTitle] = useState("");
+  const [patientId, setPatientId] = useState("");
+  const [startOn, setStartOn] = useState("");
+  const [endOn, setEndOn] = useState("");
+  const [treatmentState, setTreatmentState] = useState<"ongoing" | "ended">("ongoing");
+  const [financialState, setFinancialState] = useState<"open" | "settled">("open");
+  const [diagnosis, setDiagnosis] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    if (!item) return;
+    setTitle(item.title);
+    setPatientId(item.patient_member_id);
+    setStartOn(item.start_on);
+    setEndOn(item.end_on ?? "");
+    setTreatmentState(item.treatment_state);
+    setFinancialState(item.financial_state);
+    setDiagnosis(item.diagnosis_note ?? "");
+    setConfirmDelete(false);
+  }, [item]);
+
+  const saveMutation = useMutation({
+    mutationFn: () => {
+      if (!item) throw new Error("missing case");
+      return apiCall(() =>
+        apiClient.PATCH("/api/v1/insurance/cases/{case_id}", {
+          params: {
+            path: { case_id: item.id },
+            header: { "If-Match": `"${item.version}"` },
+          },
+          body: {
+            title: title.trim(),
+            patient_member_id: patientId || item.patient_member_id,
+            start_on: startOn || item.start_on,
+            end_on: endOn || null,
+            treatment_state: treatmentState,
+            financial_state: financialState,
+            diagnosis_note: diagnosis.trim() || null,
+            reason: "보험 사건 수정",
+          },
+        }),
+      );
+    },
+    onSuccess: () => {
+      toast("보험 사건을 수정했어요.");
+      onSaved();
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () => {
+      if (!item) throw new Error("missing case");
+      return apiCall(() =>
+        apiClient.DELETE("/api/v1/insurance/cases/{case_id}", {
+          params: {
+            path: { case_id: item.id },
+            header: { "If-Match": `"${item.version}"` },
+          },
+        }),
+      );
+    },
+    onSuccess: () => {
+      toast("보험 사건을 삭제했어요.");
+      onSaved();
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  if (!item) return null;
+
+  return (
+    <BottomSheet open={Boolean(item)} onClose={onClose} title="보험 사건 수정">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          saveMutation.mutate();
+        }}
+        className="space-y-4"
+      >
+        <div className="space-y-1">
+          <label htmlFor="eic-title" className="text-xs font-semibold text-[var(--text-secondary)]">
+            사건 이름 *
+          </label>
+          <input
+            id="eic-title"
+            required
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="sb-input"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="eic-who" className="text-xs font-semibold text-[var(--text-secondary)]">
+            진료 대상자
+          </label>
+          <OwnerSelect
+            id="eic-who"
+            people={people}
+            value={patientId}
+            onChange={setPatientId}
+            allowJoint={false}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label
+              htmlFor="eic-start"
+              className="text-xs font-semibold text-[var(--text-secondary)]"
+            >
+              시작일 *
+            </label>
+            <input
+              id="eic-start"
+              type="date"
+              required
+              value={startOn}
+              onChange={(e) => setStartOn(e.target.value)}
+              className="sb-input"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="eic-end" className="text-xs font-semibold text-[var(--text-secondary)]">
+              종료일 (선택)
+            </label>
+            <input
+              id="eic-end"
+              type="date"
+              value={endOn}
+              onChange={(e) => setEndOn(e.target.value)}
+              className="sb-input"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label htmlFor="eic-tr" className="text-xs font-semibold text-[var(--text-secondary)]">
+              치료 상태
+            </label>
+            <select
+              id="eic-tr"
+              value={treatmentState}
+              onChange={(e) => setTreatmentState(e.target.value as "ongoing" | "ended")}
+              className="sb-input"
+            >
+              <option value="ongoing">치료 중</option>
+              <option value="ended">치료 종료</option>
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="eic-fin" className="text-xs font-semibold text-[var(--text-secondary)]">
+              정산 상태
+            </label>
+            <select
+              id="eic-fin"
+              value={financialState}
+              onChange={(e) => setFinancialState(e.target.value as "open" | "settled")}
+              className="sb-input"
+            >
+              <option value="open">정산 진행 중</option>
+              <option value="settled">정산 완료</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="eic-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+            진단·메모 (선택)
+          </label>
+          <input
+            id="eic-note"
+            value={diagnosis}
+            onChange={(e) => setDiagnosis(e.target.value)}
+            className="sb-input"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-2">
+          {confirmDelete ? (
+            <button
+              type="button"
+              disabled={deleteMutation.isPending}
+              onClick={() => deleteMutation.mutate()}
+              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+            >
+              정말 삭제
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> 삭제
+            </button>
+          )}
+          <div className="flex gap-2">
+            <button type="button" onClick={onClose} className="sb-btn-secondary">
+              취소
+            </button>
+            <button type="submit" disabled={saveMutation.isPending} className="sb-btn-primary">
+              {saveMutation.isPending ? "저장 중..." : "저장"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </BottomSheet>
+  );
+}
+
+function EditPolicySheet({
+  target,
+  onClose,
+  onSaved,
+}: {
+  target: {
+    policy: components["schemas"]["PolicyResponse"];
+    focusNumber?: boolean;
+  } | null;
+  onClose: () => void;
+  onSaved: (policyId?: string) => void;
+}) {
+  const { toast } = useToast();
+  const { data: people } = useHouseholdPeople();
+  const policy = target?.policy ?? null;
+
+  const [insurer, setInsurer] = useState("");
+  const [productName, setProductName] = useState("");
+  const [insuredId, setInsuredId] = useState("");
+  const [coverageStart, setCoverageStart] = useState("");
+  const [coverageEnd, setCoverageEnd] = useState("");
+  const [policyNumber, setPolicyNumber] = useState("");
+  const [clearNumber, setClearNumber] = useState(false);
+  const [note, setNote] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const numberInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!policy) return;
+    setInsurer(policy.insurer);
+    setProductName(policy.product_name);
+    setInsuredId(policy.insured_member_id ?? "");
+    setCoverageStart(policy.coverage_start ?? todaySeoul());
+    setCoverageEnd(policy.coverage_end ?? "");
+    setPolicyNumber("");
+    setClearNumber(false);
+    setNote(policy.note ?? "");
+    setConfirmDelete(false);
+    if (target?.focusNumber) {
+      queueMicrotask(() => numberInputRef.current?.focus());
+    }
+  }, [policy, target?.focusNumber]);
+
+  const saveMutation = useMutation({
+    mutationFn: () => {
+      if (!policy) throw new Error("missing policy");
+      const body: components["schemas"]["PolicyPatch"] = {
+        insurer: insurer.trim(),
+        product_name: productName.trim(),
+        insured_member_id: insuredId || null,
+        policyholder_member_id: insuredId || null,
+        coverage_start: coverageStart || undefined,
+        coverage_end: coverageEnd || null,
+        note: note.trim() || null,
+      };
+      if (clearNumber) {
+        body.policy_number = null;
+      } else if (policyNumber.trim()) {
+        body.policy_number = policyNumber.trim();
+      }
+      return apiCall(() =>
+        apiClient.PATCH("/api/v1/insurance/policies/{policy_id}", {
+          params: {
+            path: { policy_id: policy.id },
+            header: { "If-Match": `"${policy.version}"` },
+          },
+          body,
+        }),
+      );
+    },
+    onSuccess: () => {
+      toast("보험 계약을 수정했어요.");
+      onSaved(policy?.id);
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () => {
+      if (!policy) throw new Error("missing policy");
+      return apiCall(() =>
+        apiClient.DELETE("/api/v1/insurance/policies/{policy_id}", {
+          params: {
+            path: { policy_id: policy.id },
+            header: { "If-Match": `"${policy.version}"` },
+          },
+        }),
+      );
+    },
+    onSuccess: () => {
+      toast("보험 계약을 삭제했어요.");
+      onSaved(policy?.id);
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  if (!policy) return null;
+
+  return (
+    <BottomSheet open={Boolean(policy)} onClose={onClose} title="보험 계약 수정">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          saveMutation.mutate();
+        }}
+        className="space-y-4"
+      >
+        <div className="space-y-1">
+          <label htmlFor="eip-num" className="text-xs font-semibold text-[var(--text-secondary)]">
+            증권번호 {policy.has_number ? "(새 번호 입력 시 교체 · 암호화)" : "(추가 · 서버 암호화 저장)"}
+          </label>
+          <input
+            ref={numberInputRef}
+            id="eip-num"
+            disabled={clearNumber}
+            value={policyNumber}
+            onChange={(e) => setPolicyNumber(e.target.value)}
+            placeholder={
+              policy.has_number
+                ? `현재: ${policy.masked_number ?? "저장됨"} (비워두면 유지)`
+                : "예: 1234-5678-9012"
+            }
+            className="sb-input font-mono tabular-nums"
+          />
+          {policy.has_number && (
+            <label className="mt-1 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+              <input
+                type="checkbox"
+                checked={clearNumber}
+                onChange={(e) => {
+                  setClearNumber(e.target.checked);
+                  if (e.target.checked) setPolicyNumber("");
+                }}
+                className="h-3.5 w-3.5 accent-[var(--danger)]"
+              />
+              <span>저장된 증권번호 지우기</span>
+            </label>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label htmlFor="eip-co" className="text-xs font-semibold text-[var(--text-secondary)]">
+              보험사 *
+            </label>
+            <input
+              id="eip-co"
+              required
+              value={insurer}
+              onChange={(e) => setInsurer(e.target.value)}
+              className="sb-input"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="eip-who" className="text-xs font-semibold text-[var(--text-secondary)]">
+              피보험자
+            </label>
+            <OwnerSelect
+              id="eip-who"
+              people={people}
+              value={insuredId}
+              onChange={setInsuredId}
+              allowJoint={false}
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="eip-name" className="text-xs font-semibold text-[var(--text-secondary)]">
+            상품명 *
+          </label>
+          <input
+            id="eip-name"
+            required
+            value={productName}
+            onChange={(e) => setProductName(e.target.value)}
+            className="sb-input"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label
+              htmlFor="eip-start"
+              className="text-xs font-semibold text-[var(--text-secondary)]"
+            >
+              보장 시작일
+            </label>
+            <input
+              id="eip-start"
+              type="date"
+              value={coverageStart}
+              onChange={(e) => setCoverageStart(e.target.value)}
+              className="sb-input"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="eip-end" className="text-xs font-semibold text-[var(--text-secondary)]">
+              보장 종료일 (선택)
+            </label>
+            <input
+              id="eip-end"
+              type="date"
+              value={coverageEnd}
+              onChange={(e) => setCoverageEnd(e.target.value)}
+              className="sb-input"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="eip-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+            메모 (선택)
+          </label>
+          <input
+            id="eip-note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            className="sb-input"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-2">
+          {confirmDelete ? (
+            <button
+              type="button"
+              disabled={deleteMutation.isPending}
+              onClick={() => deleteMutation.mutate()}
+              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+            >
+              정말 삭제
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> 삭제
+            </button>
+          )}
+          <div className="flex gap-2">
+            <button type="button" onClick={onClose} className="sb-btn-secondary">
+              취소
+            </button>
+            <button type="submit" disabled={saveMutation.isPending} className="sb-btn-primary">
+              {saveMutation.isPending ? "저장 중..." : "저장"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </BottomSheet>
   );
 }

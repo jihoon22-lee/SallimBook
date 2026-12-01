@@ -72,6 +72,20 @@ export function formatCardPan(pan: string): string {
   return digits.replace(/(\d{4})(?=\d)/g, "$1 ").trim();
 }
 
+export function formatMaskedCardPan(
+  maskedNumber: string | null | undefined,
+  lastFour: string | null | undefined,
+): string {
+  const tail = lastFour?.replace(/\D/g, "").slice(-4) || maskedNumber?.replace(/\D/g, "").slice(-4);
+  if (tail && tail.length === 4) {
+    return `•••• •••• •••• ${tail}`;
+  }
+  if (maskedNumber) {
+    return maskedNumber.replace(/(.{4})(?=.)/g, "$1 ").trim();
+  }
+  return "카드번호 미등록";
+}
+
 export function currentMonthSeoul(date = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Seoul",
