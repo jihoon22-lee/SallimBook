@@ -1,7 +1,7 @@
 # Android 계측 CI
 
 연결: #17, #43, #48, #87 및 PR #91 · R-01, R-02, R-10, R-11, R-12, R-19, R-20, R-21.
-기존 실행/실기기 한계는 [Android cloud 결과](android-cloud-results.md)를 함께 확인한다.
+실기기 전용 생체인증·위젯 검증은 로컬 실기기 인수 절차에서 별도로 확인한다.
 
 [Android instrumentation workflow](../../.github/workflows/android-instrumentation.yml)는
 `ubuntu-24.04` x64 GitHub 호스팅 VM 한 대에서 API 36 AVD를 만들고 기존 네이티브 12개와 실제

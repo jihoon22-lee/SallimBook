@@ -148,7 +148,7 @@ WebAuthn과 Android Credential Manager의 서버 challenge 검증·등록·step-
 - [ ] 미검증 암호/기기 가정을 추적하고 보안 게이트를 정의한다.
 
 **검증:** 설계 threat review; 키 흐름·인증 우회 검토
-**문서:** [docs/vault-key-lifecycle.md](../docs/vault-key-lifecycle.md), [docs/decisions-risks-open-items.md](../docs/decisions-risks-open-items.md)
+**문서:** [docs/security-authentication.md](../docs/security-authentication.md), [docs/decisions-risks-open-items.md](../docs/decisions-risks-open-items.md)
 
 ## v1.0 / M2 — 자산·금융계좌·월 기록
 
@@ -463,7 +463,7 @@ WebAuthn과 Android Credential Manager의 서버 challenge 검증·등록·step-
 - [ ] Android와 Web이 동일 테스트벡터로 상호 복호화한다.
 
 **검증:** 암호호환·변조거부; DB/log 평문검사
-**문서:** [docs/vault-key-lifecycle.md](../docs/vault-key-lifecycle.md)
+**문서:** [docs/security-authentication.md](../docs/security-authentication.md)
 
 ### SB-029 — Android 카드 비밀 입력·표시
 
@@ -493,7 +493,7 @@ WebAuthn과 Android Credential Manager의 서버 challenge 검증·등록·step-
 - [ ] 재설치후 재입력 필요를 안내하고 보안검증 전 기본비활성이다.
 
 **검증:** network proxy/backup/DB 검사; 기기이전·재설치; 실제개인정보 없는 보안리뷰
-**문서:** [docs/security-authentication.md](../docs/security-authentication.md), [docs/vault-key-lifecycle.md](../docs/vault-key-lifecycle.md)
+**문서:** [docs/security-authentication.md](../docs/security-authentication.md), [docs/security-authentication.md](../docs/security-authentication.md)
 
 ### SB-031 — PC 웹 카드 보관함·자동 마스킹
 
@@ -523,7 +523,7 @@ PC vault 암호 입력과 메모리 한정 PAN/유효기간 표시를 구현한�
 - [ ] 키회전 중 장애에서 일관된 복구가 가능하다.
 
 **검증:** 두구성원 독립암호; 지문변경/분실; 전체복구와 불능안내
-**문서:** [docs/vault-key-lifecycle.md](../docs/vault-key-lifecycle.md)
+**문서:** [docs/security-authentication.md](../docs/security-authentication.md)
 
 ## v1.0 / M7 — 통합 홈·양 플랫폼 사용성
 
