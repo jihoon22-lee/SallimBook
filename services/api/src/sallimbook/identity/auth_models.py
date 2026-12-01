@@ -136,6 +136,7 @@ class AuthSession(EntityMixin, Base):
             "(kind = 'native' AND csrf_hash IS NULL AND access_expires_at IS NOT NULL)",
             name="transport_credentials",
         ),
+        Index("ix_auth_sessions_household_user_device", "household_id", "user_id", "device_id"),
     )
 
     household_id: Mapped[UUID]
@@ -161,6 +162,7 @@ class RefreshToken(EntityMixin, Base):
             ["auth_sessions.household_id", "auth_sessions.id"],
             ondelete="RESTRICT",
         ),
+        Index("ix_refresh_tokens_household_session", "household_id", "session_id"),
     )
 
     household_id: Mapped[UUID]

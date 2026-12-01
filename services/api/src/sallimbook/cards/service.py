@@ -22,29 +22,12 @@ from sallimbook.core.errors import DomainError
 from sallimbook.core.name_search import search_names
 from sallimbook.core.pagination import keyset_page
 from sallimbook.core.types import SEOUL, decimal_krw, krw_string
-from sallimbook.identity.auth_models import HouseholdMember
+from sallimbook.identity.people_service import require_person
 from sallimbook.identity.service import utcnow
-from sallimbook.vault.models import CardSecretEnvelope, VaultState
 
 
 def has_current_secret(session: Session, card: Card) -> bool:
-    return (
-        session.scalar(
-            select(CardSecretEnvelope.id)
-            .join(
-                VaultState,
-                (VaultState.household_id == CardSecretEnvelope.household_id)
-                & (VaultState.current_key_version == CardSecretEnvelope.key_version),
-            )
-            .where(
-                CardSecretEnvelope.household_id == card.household_id,
-                CardSecretEnvelope.card_id == card.id,
-                CardSecretEnvelope.is_current.is_(True),
-                CardSecretEnvelope.ciphertext.is_not(None),
-            )
-        )
-        is not None
-    )
+    return False
 
 
 def has_stored_details(session: Session, card: Card) -> bool:
@@ -124,13 +107,16 @@ def _validate_links(session: Session, principal: Principal, payload: CardCreate,
         new_link = previous is None or previous.settlement_account_id != account.id
         if asset.ended_on is not None and payload.ended_on is None and (new_link or reactivating):
             raise DomainError("ACCOUNT_UNAVAILABLE", "사용 중인 결제 계좌를 선택해 주세요.", 422)
-    member = scoped_entity(
-        session, HouseholdMember, payload.owner_member_id, principal, for_update=True
+    require_person(
+        session,
+        principal,
+        payload.owner_member_id,
+        active=(
+            previous is None
+            or previous.owner_member_id != payload.owner_member_id
+            or reactivating
+        ),
     )
-    if (
-        previous is None or previous.owner_member_id != member.id or reactivating
-    ) and member.status != "active":
-        raise DomainError("MEMBER_UNAVAILABLE", "현재 가계 구성원을 선택해 주세요.", 422)
 
 
 def create_card(session: Session, principal: Principal, payload: CardCreate) -> CardResponse:
@@ -269,7 +255,7 @@ def list_cards(
     limit=50,
 ) -> CardListResponse:
     if owner_member_id is not None:
-        scoped_entity(session, HouseholdMember, owner_member_id, principal)
+        require_person(session, principal, owner_member_id, active=False)
     if settlement_account_id is not None:
         scoped_entity(session, FinancialAccount, settlement_account_id, principal)
     query = select(Card).where(Card.household_id == principal.household_id)
@@ -295,26 +281,7 @@ def list_cards(
         limit=limit,
     )
     page_ids = {row.id for row in rows}
-    secret_card_ids = (
-        set(
-            session.scalars(
-                select(CardSecretEnvelope.card_id)
-                .join(
-                    VaultState,
-                    (VaultState.household_id == CardSecretEnvelope.household_id)
-                    & (VaultState.current_key_version == CardSecretEnvelope.key_version),
-                )
-                .where(
-                    CardSecretEnvelope.household_id == principal.household_id,
-                    CardSecretEnvelope.card_id.in_(page_ids),
-                    CardSecretEnvelope.is_current.is_(True),
-                    CardSecretEnvelope.ciphertext.is_not(None),
-                )
-            )
-        )
-        if page_ids
-        else set()
-    )
+    secret_card_ids: set[UUID] = set()
     stored_card_ids = (
         set(
             session.scalars(

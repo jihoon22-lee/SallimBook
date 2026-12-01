@@ -6,7 +6,7 @@ from sallimbook.accounts.crypto import KeyRing, SealedNumber
 from sallimbook.assets.locking import lock_asset_scope
 from sallimbook.cards.models import Card, CardStoredDetails
 from sallimbook.cards.schemas import CardStoredDetailsResponse
-from sallimbook.cards.service import card_response, has_current_secret
+from sallimbook.cards.service import card_response
 from sallimbook.cards.stored_crypto import checksum_valid, decrypt_details, encrypt_details
 from sallimbook.core.audit import record_event
 from sallimbook.core.authorization import require_version, scoped_entity
@@ -55,10 +55,6 @@ def _audit(session, principal, card, action, before, request_id):
 def put_details(session, principal, card_id, payload, if_match, key_file, request_id=None):
     card, recheck = _lock(session, principal, card_id)
     require_version(card, if_match)
-    if has_current_secret(session, card):
-        raise DomainError(
-            "CARD_SECRET_PROTECTED", "기존 보관함의 카드 정보를 먼저 삭제해 주세요.", 409
-        )
     recheck()
     sealed = encrypt_details(KeyRing.load(key_file), card.household_id, card.id, payload)
     recheck()

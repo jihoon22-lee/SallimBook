@@ -146,6 +146,7 @@ class InsuranceClaim(ClaimFields, ActorFields, EntityMixin, Base):
         *claim_constraints("insurance_claims"),
         Index("ix_insurance_claims_household_case_id", "household_id", "case_id", "id"),
         Index("ix_insurance_claims_household_policy_id", "household_id", "policy_id", "id"),
+        Index("ix_insurance_claims_household_created_id", "household_id", "created_at", "id"),
     )
 
 
@@ -164,6 +165,7 @@ class ClaimExpense(Base):
             ondelete="RESTRICT",
             name="fk_claim_expenses_same_case_expense",
         ),
+        Index("ix_claim_expenses_household_expense", "household_id", "expense_id"),
     )
     claim_id: Mapped[UUID] = mapped_column(primary_key=True)
     expense_id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -284,6 +286,8 @@ class PayoutAllocation(AllocationFields, ActorFields, EntityMixin, Base):
         *actor_constraints("payout_allocations"),
         *allocation_constraints("payout_allocations"),
         Index("ix_payout_allocations_household_case_id", "household_id", "case_id", "id"),
+        Index("ix_payout_allocations_household_policy", "household_id", "policy_id"),
+        Index("ix_payout_allocations_household_claim", "household_id", "claim_id"),
     )
 
 
@@ -325,6 +329,11 @@ class InsuranceReturn(ActorFields, EntityMixin, Base):
         ),
         CheckConstraint("char_length(btrim(reason)) > 0", name="nonempty_reason"),
         Index("ix_insurance_returns_household_payout_id", "household_id", "payout_id", "id"),
+        Index(
+            "ix_insurance_returns_household_orig_alloc",
+            "household_id",
+            "original_allocation_id",
+        ),
     )
     payout_id: Mapped[UUID]
     original_allocation_id: Mapped[UUID]

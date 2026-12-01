@@ -115,7 +115,7 @@ def get_document(
                     "schema": {
                         "type": "string",
                         "format": "binary",
-                        "description": "Original bytes; maximum 20MiB. Never card images.",
+                        "description": "Original bytes; maximum 50MiB.",
                     }
                 }
             },
@@ -138,7 +138,7 @@ async def upload_content(
         if not raw_length.isascii() or not raw_length.isdecimal():
             raise DomainError("DOCUMENT_CONTENT_LENGTH", "파일 크기를 확인해 주세요.", 422)
         if len(raw_length) > 10 or int(raw_length) > MAX_DOCUMENT_BYTES:
-            raise DomainError("DOCUMENT_TOO_LARGE", "첨부파일은 20MiB 이하로 선택해 주세요.", 413)
+            raise DomainError("DOCUMENT_TOO_LARGE", "첨부파일은 50MB 이하로 선택해 주세요.", 413)
     # authenticate() updates last_seen under a session-row lock. Release that short
     # transaction before waiting on an untrusted network body so logout/revocation
     # remains available. The service revalidates the live session after inspection.
@@ -157,7 +157,7 @@ async def upload_content(
                 async for chunk in request.stream():
                     if len(content) + len(chunk) > MAX_DOCUMENT_BYTES:
                         raise DomainError(
-                            "DOCUMENT_TOO_LARGE", "첨부파일은 20MiB 이하로 선택해 주세요.", 413
+                            "DOCUMENT_TOO_LARGE", "첨부파일은 50MB 이하로 선택해 주세요.", 413
                         )
                     content.extend(chunk)
         except TimeoutError:
@@ -196,7 +196,7 @@ async def upload_content(
         200: {
             "content": {
                 mime: {"schema": {"type": "string", "format": "binary"}}
-                for mime in ("application/pdf", "image/jpeg", "image/png")
+                for mime in ("application/pdf", "image/jpeg", "image/png", "image/webp")
             }
         }
     },

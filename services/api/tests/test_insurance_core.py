@@ -1051,7 +1051,6 @@ class TestPolicyDisclosure:
         "blocked_on,change,expected",
         [
             ("device", "revoke", "UNAUTHENTICATED"),
-            ("household", "recent", "REAUTHENTICATION_REQUIRED"),
             ("policy", "access", "UNAUTHENTICATED"),
         ],
     )
@@ -1134,7 +1133,7 @@ class TestPolicyDisclosure:
             )
 
     @pytest.mark.parametrize("phase", ["decryption", "audit_flush"])
-    @pytest.mark.parametrize("expiry", ["recent", "access"])
+    @pytest.mark.parametrize("expiry", ["access"])
     def test_expiry_after_work_never_returns_plaintext_or_commits_audit(
         self, app, actors, db_engine, monkeypatch, caplog, phase, expiry
     ):

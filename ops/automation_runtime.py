@@ -9,12 +9,10 @@ from pathlib import Path
 from ops.automation import (
     BACKUP_WORKER_TIMEOUT,
     AutomationError,
-    atomic_json,
     read_json,
 )
 from ops.backup import digest, private_directory, publish_json
-from ops.build_context import source_snapshot, stage_api_snapshot
-from ops.deploy import POSTGRES, write_config
+from ops.deploy import POSTGRES
 from ops.preflight import verify_image_details
 
 DOCKER = ["/usr/bin/docker", "--host", "unix:///var/run/docker.sock"]
@@ -375,7 +373,7 @@ class Runtime:
             if rows.strip().startswith("[")
             else [json.loads(line) for line in rows.splitlines() if line]
         )
-        expected = {"api", "db", "scanner", "inspector", "node", "web", "public"}
+        expected = {"api", "db", "node", "web", "public"}
         if {row["Service"] for row in rows} != expected or len(rows) != len(expected):
             raise AutomationError("SERVICE_SET")
         result = {}
@@ -390,13 +388,11 @@ class Runtime:
             ):
                 raise AutomationError("SERVICE_IDENTITY")
             if not value["running"] or (
-                require_healthy
-                and service in {"api", "db", "scanner", "inspector"}
-                and value["health"] != "healthy"
+                require_healthy and service in {"api", "db"} and value["health"] != "healthy"
             ):
                 raise AutomationError("SERVICE_UNHEALTHY")
-            role = "api" if service in {"api", "scanner", "inspector"} else "web"
-            if service in {"api", "scanner", "inspector", "web", "public"} and (
+            role = "api" if service == "api" else "web"
+            if service in {"api", "web", "public"} and (
                 value["image"] != self.manifest[role + "_image"]
             ):
                 raise AutomationError("SERVICE_IMAGE_CHANGED")
@@ -442,12 +438,9 @@ class Runtime:
         }
 
     def health(self):
-        # First, so a paused or failing backup, scanner or service cannot hide it.
+        # First, so a paused or failing backup or service cannot hide disk exhaustion.
         disk = self.disk_check()
         services = self.services()
-        scanner = self.scanner()
-        if not scanner.get("fresh"):
-            raise AutomationError("SCANNER_STALE")
         backup = self.latest_backup()
         age = (datetime.now(UTC) - datetime.fromisoformat(backup["completed_at"])).total_seconds()
         self.worker("backup-stat", backup=backup, mounts=[self.backup_mount()], timeout=60)
@@ -455,7 +448,6 @@ class Runtime:
             raise AutomationError("BACKUP_STALE")
         return {
             "services": services,
-            "scanner": scanner,
             "backup_age_seconds": int(age),
             **disk,
             "backup_hash_rechecked": False,
@@ -465,10 +457,7 @@ class Runtime:
         self.preflight()
         self.compose("up", "--detach", "--wait", "--wait-timeout", "300", timeout=360)
         services = self.services()
-        scanner = self.scanner()
-        if not scanner.get("fresh"):
-            raise AutomationError("SCANNER_STALE")
-        return {"status": "services-ready", "services": services, "scanner": scanner}
+        return {"status": "services-ready", "services": services}
 
     def _remove_owned(self, kind, name, run_id):
         if kind == "container":
@@ -700,176 +689,9 @@ class Runtime:
         return Retention(self).prune(keep, previous_states, dry_run)
 
     def cvd_refresh(self):
-        self.preflight()
-        self.services(require_healthy=False)
-        try:
-            current = self.scanner()
-        except AutomationError as failure:
-            # A scanner that stopped on an expired database cannot report its age.
-            # This refresh is the only way back, so an unreachable scanner is due.
-            if failure.code not in {"COMMAND_FAILED", "WORKER_FAILED"}:
-                raise
-            current = {"fresh": False, "unreachable": True}
-        if current.get("fresh") and not current.get("refresh_due"):
-            return {"status": "refresh-not-due", "scanner": current}
-        from ops.cvd_retention import Retention
-
-        retention = Retention(self)
-        retention.prepare()
-        root = private_directory(self.config["build_directory"]) / self.journal.run_id
-        root.mkdir(mode=0o700)
-        app_commit = self.manifest["source_commit"]
-        # The operator checkout is pinned separately; this archive is deliberately
-        # the deployed application commit, including its original Dockerfile.
-        with source_snapshot(app_commit, root) as checkout:
-            lock_hash = stage_api_snapshot(
-                root / "api", app_commit, checkout, uv=self.config["uv_executable"]
-            )
-        inputs = {
-            path.relative_to(root).as_posix(): digest(path)
-            for path in root.rglob("*")
-            if path.is_file()
-        }
-        publish_json(
-            root / "build-inputs.json",
-            {
-                "app_source_commit": app_commit,
-                "operator_source_commit": self.config["operator_source_commit"],
-                "api_lock_sha256": lock_hash,
-                "files": inputs,
-            },
-        )
-        day = datetime.now(UTC).date().isoformat()
-        tag = (
-            "sallimbook-ops-api:cvd-"
-            + self.project.removeprefix("sallimbook-")
-            + "-"
-            + self.journal.run_id
-        )
-        self.docker(
-            "build",
-            *self.labels(),
-            "--label",
-            "io.sallimbook.automation.kind=cvd",
-            "--platform",
-            "linux/amd64",
-            "--build-arg",
-            "SALLIMBOOK_CVD_REFRESH=" + day,
-            "--iidfile",
-            str(root / "image-id"),
-            "--tag",
-            tag,
-            str(root / "api"),
-            timeout=2700,
-        )
-        image_id = self.image(tag)
-        if (root / "image-id").read_text().strip() != image_id:
-            raise AutomationError("CANDIDATE_IMAGE_ID")
-        # --iidfile identifies the locally built image, not a registry manifest.
-        # Run and pin that full ID directly; tag@image-id can be unresolvable.
-        image = image_id
-        candidate = {**self.manifest, "api_image": image}
-        directory = root / "deployment"
-        write_config(candidate, directory)
-        self.worker(
-            "image-check",
-            image=image,
-            timeout=60,
-            mounts=[self.mount(directory / "deployment.json", "/run/candidate-deployment.json")],
-        )
-        candidate_scanner = self.candidate_scanner(image)
-        old_apk = Path(self.binding["directory"]) / "downloads/SallimBook.apk"
-        if old_apk.exists():
-            destination = directory / "downloads/SallimBook.apk"
-            shutil.copyfile(old_apk, destination)
-            destination.chmod(0o644)
-        binding = {
-            "directory": str(directory),
-            "sha256": digest(directory / "deployment.json"),
-            "manifest": candidate,
-            "source_run": self.journal.run_id,
-        }
-        self.preflight(binding)
-        retention.seal(root, tag, image_id)
-        self.journal.phase(
-            "candidate-verified",
-            directory=str(directory),
-            sha256=binding["sha256"],
-            image=image,
-            scanner=candidate_scanner,
-        )
-        self.journal.phase(
-            "promotion-started",
-            previous_directory=self.binding["directory"],
-            previous_sha256=self.binding["sha256"],
-        )
-        try:
-            self.compose(
-                "up",
-                "--detach",
-                "--no-deps",
-                "--wait",
-                "--wait-timeout",
-                "240",
-                "scanner",
-                "inspector",
-                "api",
-                binding=binding,
-                timeout=300,
-            )
-            previous_manifest = self.manifest
-            self.manifest = candidate
-            try:
-                self.services()
-                fresh = self.scanner()
-                if not fresh.get("fresh") or fresh.get("refresh_due"):
-                    raise AutomationError("PROMOTED_SCANNER_STALE")
-            finally:
-                self.manifest = previous_manifest
-            atomic_json(
-                Path(self.config["state_directory"]) / "active-deployment.json",
-                {
-                    "format": 1,
-                    "project": self.project,
-                    "directory": str(directory),
-                    "sha256": binding["sha256"],
-                    "source_run": self.journal.run_id,
-                },
-            )
-        except Exception:
-            pointer = Path(self.config["state_directory"]) / "active-deployment.json"
-            # The atomic rename may have completed even if its final fsync did
-            # not. Preserve the healthy new containers and reconcile that commit
-            # point explicitly; do not roll back services behind a new pointer.
-            if pointer.exists() and read_json(pointer).get("source_run") == self.journal.run_id:
-                self.journal.phase("needs-recovery", reason="promotion-commit")
-                raise AutomationError("PROMOTION_COMMIT_UNCERTAIN") from None
-            try:
-                self.compose(
-                    "up",
-                    "--detach",
-                    "--no-deps",
-                    "--wait",
-                    "--wait-timeout",
-                    "240",
-                    "scanner",
-                    "inspector",
-                    "api",
-                    timeout=300,
-                )
-                self.services()
-                self.journal.phase("promotion-rolled-back")
-            except Exception:
-                self.journal.phase("needs-recovery", reason="promotion-rollback")
-                raise AutomationError("PROMOTION_ROLLBACK_FAILED") from None
-            raise
-        return {
-            "status": "scanner-refresh-promoted",
-            "api_image": image,
-            "app_source_commit": app_commit,
-            "web_and_apk_unchanged": True,
-            "build_receipt_sha256": digest(root / "build-inputs.json"),
-        }
+        # ClamAV scanner was retired in SallimBook v2; keep as a clean no-op
+        # for existing schedule compatibility.
+        return {"status": "not-applicable-in-v2"}
 
     def recover(self, pending):
         for directory, started in pending:
@@ -899,8 +721,6 @@ class Runtime:
                         "--wait",
                         "--wait-timeout",
                         "240",
-                        "scanner",
-                        "inspector",
                         "api",
                         timeout=300,
                     )

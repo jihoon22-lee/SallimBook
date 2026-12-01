@@ -134,7 +134,7 @@ class AssetMonthValue(EntityMixin, Base):
         ),
         ForeignKeyConstraint(
             ["household_id", "owner_member_id"],
-            ["household_members.household_id", "household_members.id"],
+            ["household_people.household_id", "household_people.id"],
             name="fk_asset_values_owner",
             ondelete="RESTRICT",
         ),

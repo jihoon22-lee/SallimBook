@@ -27,7 +27,7 @@ class EventReference(BaseModel):
 
 
 class EventReason(InputModel):
-    reason: Reason = Field(repr=False)
+    reason: Reason = Field(default="사용자 정정", repr=False)
 
 
 class ActualPayment(InputModel):
@@ -145,7 +145,7 @@ class ClaimPatch(InputModel):
     expense_ids: Annotated[list[UUID], Field(max_length=200)] | SkipJsonSchema[None] = Field(
         default_factory=lambda: None
     )
-    reason: Reason = Field(repr=False)
+    reason: Reason = Field(default="청구 정보 수정", repr=False)
 
     @model_validator(mode="after")
     def supplied(self) -> Self:
@@ -171,8 +171,18 @@ class ClaimListItem(ClaimFields, EntityResponse):
     net_received_krw: KrwString
 
 
+class ClaimEvidenceSummary(BaseModel):
+    expense_id: UUID
+    occurred_on: DateOnly
+    provider_name: str | None
+    amount_krw: KrwString
+    node_kind: str
+    node_title: str
+
+
 class ClaimResponse(ClaimListItem):
     expense_ids: list[UUID]
+    evidence_summaries: list[ClaimEvidenceSummary] = Field(default_factory=list)
 
 
 class ClaimListResponse(BaseModel):
@@ -231,7 +241,7 @@ class PayoutCorrection(PayoutCreate, EventReason):
 class AllocationLinkPatch(InputModel):
     policy_id: UUID | None = None
     claim_id: UUID | None = None
-    reason: Reason = Field(repr=False)
+    reason: Reason = Field(default="배분 연결 수정", repr=False)
 
     @model_validator(mode="after")
     def supplied(self) -> Self:
@@ -324,3 +334,36 @@ class NodeSummaryResponse(BaseModel):
 class EventCashHistoryResponse(BaseModel):
     items: list[CashResponse]
     next_cursor: int | None
+
+
+class QuickVisitInput(InputModel):
+    visit_kind: Literal["outpatient", "inpatient", "surgery", "follow_up", "pharmacy", "group"] = (
+        "outpatient"
+    )
+    occurred_on: DateOnly
+    hospital_name: Title
+    department: ShortNote | None = None
+    diagnosis_code: ShortNote | None = None
+    hospital_amount_krw: KrwString | None = Field(default=None, repr=False)
+    hospital_account_id: UUID | None = None
+    hospital_card_id: UUID | None = None
+    pharmacy_name: Title | None = None
+    pharmacy_amount_krw: KrwString | None = Field(default=None, repr=False)
+    pharmacy_account_id: UUID | None = None
+    pharmacy_card_id: UUID | None = None
+    note: Note | None = Field(default=None, repr=False)
+
+    @model_validator(mode="after")
+    def valid_methods(self) -> Self:
+        if self.hospital_account_id is not None and self.hospital_card_id is not None:
+            raise ValueError("Choose only one hospital payment method")
+        if self.pharmacy_account_id is not None and self.pharmacy_card_id is not None:
+            raise ValueError("Choose only one pharmacy payment method")
+        return self
+
+
+class QuickVisitResponse(BaseModel):
+    hospital_node_id: UUID
+    hospital_expense_id: UUID | None
+    pharmacy_node_id: UUID | None
+    pharmacy_expense_id: UUID | None

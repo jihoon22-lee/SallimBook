@@ -1,0 +1,159 @@
+import { useSyncExternalStore } from "react";
+
+const DB_NAME = "sallimbook_readonly_cache_v2";
+const STORE_NAME = "queries";
+const META_KEY = "__meta__";
+
+/**
+ * Whitelist of non-sensitive read-only query key prefixes eligible for offline caching.
+ * Sensitive endpoints (card stored details, account/policy number reveal, auth tokens)
+ * are NEVER stored here.
+ */
+const SAFE_QUERY_PREFIXES = new Set([
+  "overview",
+  "trends",
+  "people",
+  "assets",
+  "accounts",
+  "cards",
+  "asset-month",
+  "comparison",
+  "expense-plans",
+  "expense-calendar",
+  "income",
+  "insurance",
+  "homecare",
+  "annual-report",
+  "activity",
+]);
+
+export function isCacheableQueryKey(queryKey: readonly unknown[]): boolean {
+  const first = queryKey[0];
+  if (typeof first !== "string" || !SAFE_QUERY_PREFIXES.has(first)) return false;
+  const serialized = JSON.stringify(queryKey).toLowerCase();
+  if (
+    serialized.includes("reveal") ||
+    serialized.includes("secret") ||
+    serialized.includes("stored-details") ||
+    serialized.includes("cvc")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function openCacheDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === "undefined") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export interface CachedEntry {
+  queryKey: readonly unknown[];
+  data: unknown;
+  updatedAt: number;
+}
+
+export async function saveCachedQuery(
+  queryHash: string,
+  queryKey: readonly unknown[],
+  data: unknown,
+): Promise<void> {
+  if (!isCacheableQueryKey(queryKey)) return;
+  const db = await openCacheDb();
+  if (!db) return;
+  try {
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    const store = tx.objectStore(STORE_NAME);
+    const now = Date.now();
+    store.put({ queryKey, data, updatedAt: now } satisfies CachedEntry, queryHash);
+    store.put({ lastSyncedAt: now }, META_KEY);
+    db.close();
+  } catch {
+    db.close();
+  }
+}
+
+export async function loadAllCachedQueries(): Promise<{
+  entries: CachedEntry[];
+  lastSyncedAt: number | null;
+}> {
+  const db = await openCacheDb();
+  if (!db) return { entries: [], lastSyncedAt: null };
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const store = tx.objectStore(STORE_NAME);
+      const entries: CachedEntry[] = [];
+      let lastSyncedAt: number | null = null;
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (cursor) {
+          if (cursor.key === META_KEY) {
+            const val = cursor.value as { lastSyncedAt?: number } | undefined;
+            if (typeof val?.lastSyncedAt === "number") lastSyncedAt = val.lastSyncedAt;
+          } else {
+            const val = cursor.value as CachedEntry | undefined;
+            if (val && Array.isArray(val.queryKey) && isCacheableQueryKey(val.queryKey)) {
+              entries.push(val);
+            }
+          }
+          cursor.continue();
+        } else {
+          db.close();
+          resolve({ entries, lastSyncedAt });
+        }
+      };
+      cursorReq.onerror = () => {
+        db.close();
+        resolve({ entries: [], lastSyncedAt: null });
+      };
+    } catch {
+      db.close();
+      resolve({ entries: [], lastSyncedAt: null });
+    }
+  });
+}
+
+export async function clearOfflineCache(): Promise<void> {
+  const db = await openCacheDb();
+  if (!db) return;
+  try {
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    tx.objectStore(STORE_NAME).clear();
+    db.close();
+  } catch {
+    db.close();
+  }
+}
+
+function subscribeOnline(callback: () => void) {
+  window.addEventListener("online", callback);
+  window.addEventListener("offline", callback);
+  return () => {
+    window.removeEventListener("online", callback);
+    window.removeEventListener("offline", callback);
+  };
+}
+
+export function useOnlineStatus(): boolean {
+  return useSyncExternalStore(
+    subscribeOnline,
+    () => (typeof navigator !== "undefined" ? navigator.onLine : true),
+    () => true,
+  );
+}

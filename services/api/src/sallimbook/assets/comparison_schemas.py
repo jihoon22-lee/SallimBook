@@ -13,7 +13,7 @@ from sallimbook.assets.month_schemas import (
     MonthValueResponse,
 )
 from sallimbook.assets.schemas import AssetCategory, AssetKind, DateOnly, OwnershipKind
-from sallimbook.core.types import SignedKrwString, YearMonth
+from sallimbook.core.types import KrwString, SignedKrwString, YearMonth
 
 
 class ComparisonFilters(BaseModel):
@@ -125,3 +125,39 @@ class AssetTrendResponse(BaseModel):
     filters: ComparisonFilters
     series_kind: Literal["household_net_assets", "asset_owned_amount"]
     points: list[AssetTrendPoint]
+
+
+class HouseholdComparisonItem(BaseModel):
+    asset_id: UUID
+    name: str
+    kind: AssetKind
+    category: AssetCategory
+    ownership_kind: OwnershipKind
+    owner_member_id: UUID | None
+    included: bool
+    from_amount_krw: KrwString | None
+    from_basis_month: YearMonth | None
+    to_amount_krw: KrwString | None
+    to_basis_month: YearMonth | None
+    delta_krw: SignedKrwString | None
+    net_assets_delta_krw: SignedKrwString | None
+    status: Literal["common", "added", "removed", "excluded"]
+
+
+class HouseholdComparisonResponse(BaseModel):
+    """Unconfirmed live comparison using latest registered values up to each month."""
+
+    from_month: YearMonth
+    to_month: YearMonth
+    filters: ComparisonFilters
+    from_assets_krw: KrwString
+    from_liabilities_krw: KrwString
+    from_net_assets_krw: SignedKrwString
+    to_assets_krw: KrwString
+    to_liabilities_krw: KrwString
+    to_net_assets_krw: SignedKrwString
+    net_delta_krw: SignedKrwString
+    change_percent: ChangePercent | None
+    from_confirmed: bool
+    to_confirmed: bool
+    items: list[HouseholdComparisonItem]

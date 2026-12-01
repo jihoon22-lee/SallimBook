@@ -26,12 +26,12 @@ def test_migration_round_trip_and_timezone(db_engine):
         config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
         config.attributes["connection"] = connection
         assert inspect(connection).has_table("households")
+        assert inspect(connection).has_table("expense_plan_checks")
+        assert not inspect(connection).has_table("vault_states")
         connection.commit()
-        command.downgrade(config, "base")
-        assert not inspect(connection).has_table("households")
-        connection.commit()
-        command.upgrade(config, "head")
-        assert inspect(connection).has_table("households")
+        with pytest.raises(RuntimeError, match="one-way v2 schema upgrade"):
+            command.downgrade(config, "base")
+        connection.rollback()
 
 
 def test_household_currency_is_enforced_in_postgres(db_engine):

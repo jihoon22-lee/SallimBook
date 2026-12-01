@@ -6,7 +6,7 @@ import org.junit.Test
 class NativeOnboardingAttemptTest {
     private var clock = 0L
     private val attempt = NativeOnboardingAttempt { clock }
-    private val lock = AppLockPolicy().also { it.resume(0, false) }
+    private val lock = AppLockPolicy(initialEnabled = true).also { it.resume(0, false) }
     private fun gate() = ForegroundRequest().also { it.bindAppLock(lock, lock.ticket(AppRequestKind.ONBOARDING)) { true } }
     private fun rejected(code: AuthCode = AuthCode.AUTH_CANCELLED, action: () -> Unit) {
         try { action(); fail("Stale onboarding completion accepted") } catch (failure: AuthFailure) { assertEquals(code, failure.code) }

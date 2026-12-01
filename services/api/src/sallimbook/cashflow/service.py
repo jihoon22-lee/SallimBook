@@ -41,6 +41,7 @@ from sallimbook.cashflow.schemas import (
 )
 from sallimbook.core.audit import record_event
 from sallimbook.core.authorization import Principal, require_version, scoped_entity
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.idempotency import IdempotentResult, run_idempotent
 from sallimbook.core.pagination import keyset_page
@@ -716,19 +717,17 @@ def convert_income(session, principal, payload: IncomeConvert, key):
 
 
 def get_income(session, principal, record_id):
-    lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     row = _income_record(session, principal, record_id)
-    response = _current_responses(
+    return _current_responses(
         session, principal, [_revision(session, principal, row.id, row.version)]
     )[0]
-    session.commit()
-    return response
 
 
 def list_income(
     session, principal, month, *, member_id=None, kind=None, state="active", cursor=None, limit=50
 ):
-    lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     if member_id is not None:
         scoped_entity(session, HouseholdMember, member_id, principal)
     query = (
@@ -764,14 +763,13 @@ def list_income(
         limit=limit,
         cursor_of=attrgetter("cash_record_id"),
     )
-    response = IncomeListResponse(
+    return IncomeListResponse(
         items=_current_responses(session, principal, rows), next_cursor=next_cursor
     )
-    session.commit()
-    return response
 
 
 def history(session, principal, record_id, *, cursor=None, limit=50):
+    begin_readonly_snapshot(session)
     _income_record(session, principal, record_id)
     query = select(CashRecordRevision).where(
         CashRecordRevision.household_id == principal.household_id,
@@ -780,16 +778,14 @@ def history(session, principal, record_id, *, cursor=None, limit=50):
     if cursor is not None:
         query = query.where(CashRecordRevision.version < cursor)
     rows = list(session.scalars(query.order_by(CashRecordRevision.version.desc()).limit(limit + 1)))
-    response = IncomeHistoryResponse(
+    return IncomeHistoryResponse(
         items=[_response(row) for row in rows[:limit]],
         next_cursor=rows[limit - 1].version if len(rows) > limit else None,
     )
-    session.commit()
-    return response
 
 
 def duplicates(session, principal, *, month, kind, member_id, date_precision):
-    lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, HouseholdMember, member_id, principal)
     rows = _duplicate_rows(
         session,
@@ -815,13 +811,11 @@ def duplicates(session, principal, *, month, kind, member_id, date_precision):
             )
         )
     }
-    response = DuplicateResponse(
+    return DuplicateResponse(
         suspected=bool(rows),
         truncated=len(rows) > 20,
         items=_current_responses(session, principal, [revisions[row.id] for row in rows[:20]]),
     )
-    session.commit()
-    return response
 
 
 def expected_summary(session, principal):
@@ -864,7 +858,42 @@ def expected_summary(session, principal):
     )
 
 
+def earned_net_by_months(
+    session: Session, principal: Principal, first_month: str, last_month: str
+) -> dict[str, str]:
+    """Read-only batch earned net income per month across [first_month, last_month]."""
+    rows = session.execute(
+        select(
+            CashRecord.period_month,
+            CashRecord.id,
+            CashRecord.kind,
+            CashRecord.amount_krw,
+            CashRecord.state,
+        ).where(
+            CashRecord.household_id == principal.household_id,
+            CashRecord.period_month >= month_start(first_month),
+            CashRecord.period_month <= month_start(last_month),
+            CashRecord.kind.in_(PROJECTED_INCOME_KINDS),
+            CashRecord.state == "active",
+        )
+    ).all()
+    grouped: dict[str, list[IncomeValue]] = {}
+    for period, row_id, kind, amount_krw, state in rows:
+        key = f"{period.year:04d}-{period.month:02d}"
+        grouped.setdefault(key, []).append(IncomeValue(str(row_id), kind, amount_krw, state))
+    result: dict[str, str] = {}
+    try:
+        for key, items in grouped.items():
+            result[key] = income_totals(items)["earned_net_krw"]
+    except ValueError:
+        raise DomainError(
+            "AMOUNT_OUT_OF_RANGE", "집계 금액이 지원 범위를 초과합니다.", 422
+        ) from None
+    return result
+
+
 def summary(session, principal, month):
+    begin_readonly_snapshot(session)
     rows = list(
         session.scalars(
             select(CashRecord).where(
@@ -889,7 +918,7 @@ def summary(session, principal, month):
             ) from None
 
     members = sorted({row.member_id for row in rows}, key=lambda value: str(value or ""))
-    response = IncomeSummaryResponse(
+    return IncomeSummaryResponse(
         period_month=month,
         expected=expected_summary(session, principal),
         totals=totals(rows),
@@ -900,8 +929,6 @@ def summary(session, principal, month):
             for member in members
         ],
     )
-    session.commit()
-    return response
 
 
 def prepare_void_cash_record(

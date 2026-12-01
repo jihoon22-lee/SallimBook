@@ -8,8 +8,11 @@ from sqlalchemy import func, select, text
 
 from sallimbook.assets.locking import lock_asset_scope
 from sallimbook.assets.models import Asset
+from sallimbook.cashflow.models import CashRecord
+from sallimbook.cashflow.recurring_models import RecurringRule
 from sallimbook.core.audit import record_event
 from sallimbook.core.authorization import require_version, scoped_entity
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.idempotency import IdempotentResult, run_idempotent
 from sallimbook.core.pagination import keyset_page
@@ -39,6 +42,8 @@ TARGETS = {
     "claim": InsuranceClaim,
     "appliance": Appliance,
     "asset": Asset,
+    "recurring_rule": RecurringRule,
+    "cash_record": CashRecord,
 }
 TTL = timedelta(hours=24)
 REJECTED_REASON = "업로드 검사에서 허용하지 않은 파일"
@@ -99,14 +104,34 @@ def _count(session, principal, document_id):
     )
 
 
-def _response(session, principal, row):
+def _response_with_count(row, count: int) -> DocumentResponse:
     return DocumentResponse(
         **{
             name: getattr(row, name)
             for name in DocumentResponse.model_fields
             if name != "active_link_count"
         },
-        active_link_count=_count(session, principal, row.id),
+        active_link_count=count,
+    )
+
+
+def _response(session, principal, row):
+    return _response_with_count(row, _count(session, principal, row.id) or 0)
+
+
+def _counts_by_document(session, principal, doc_ids) -> dict:
+    if not doc_ids:
+        return {}
+    return dict(
+        session.execute(
+            select(DocumentLink.document_id, func.count())
+            .where(
+                DocumentLink.household_id == principal.household_id,
+                DocumentLink.document_id.in_(doc_ids),
+                DocumentLink.active.is_(True),
+            )
+            .group_by(DocumentLink.document_id)
+        ).all()
     )
 
 
@@ -204,16 +229,13 @@ def create_document(session, principal, payload, key):
 
 
 def get_document(session, principal, document_id):
-    recheck = _lock(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, Document, document_id, principal)
-    result = _response(session, principal, row)
-    recheck()
-    session.commit()
-    return result
+    return _response(session, principal, row)
 
 
 def list_documents(session, principal, *, target_kind=None, target_id=None, cursor=None, limit=50):
-    recheck = _lock(session, principal)
+    begin_readonly_snapshot(session)
     if (target_kind is None) != (target_id is None):
         raise DomainError("INVALID_DOCUMENT_TARGET", "연결 종류와 항목을 함께 지정해 주세요.", 422)
     query = select(Document).where(
@@ -240,12 +262,11 @@ def list_documents(session, principal, *, target_kind=None, target_id=None, curs
         cursor=cursor,
         limit=limit,
     )
-    result = DocumentListResponse(
-        items=[_response(session, principal, row) for row in rows], next_cursor=next_cursor
+    counts = _counts_by_document(session, principal, [row.id for row in rows])
+    return DocumentListResponse(
+        items=[_response_with_count(row, counts.get(row.id, 0)) for row in rows],
+        next_cursor=next_cursor,
     )
-    recheck()
-    session.commit()
-    return result
 
 
 def _discard_rejected(session, principal, document_id, digest):
@@ -290,28 +311,15 @@ def upload_content(session, principal, document_id, content, if_match, key, sett
         _usable(row)
         _linked(session, principal, row)
     session.rollback()
+    validated = None
     if needs_inspection:
         try:
-            validate_document(
-                content,
-                mime,
-                scanner_socket=(
-                    str(settings.document_scanner_socket)
-                    if settings.document_scanner_socket is not None
-                    else None
-                ),
-                tesseract_path=str(settings.document_tesseract_path),
-                pdftoppm_path=str(settings.document_pdftoppm_path),
-                inspector_socket=(
-                    str(settings.document_inspector_socket)
-                    if settings.document_inspector_socket is not None
-                    else None
-                ),
-            )
+            validated = validate_document(content, mime)
         except DomainError as error:
             if error.status == 422:
                 _discard_rejected(session, principal, document_id, digest)
             raise
+    stored_bytes = validated.cleaned_bytes if validated is not None else content
     recheck = _lock(session, principal)
     store = PrivateStore(settings.document_storage_directory)
 
@@ -333,9 +341,12 @@ def upload_content(session, principal, document_id, content, if_match, key, sett
             raise DomainError("DOCUMENT_CONTENT_EXISTS", "이미 업로드한 첨부파일입니다.", 409)
         recheck()
         session.execute(text(f"SELECT pg_advisory_xact_lock({STORAGE_BARRIER})"))
+        if validated is not None:
+            row.size_bytes = validated.size_bytes
+            row.checksum_sha256 = validated.sha256
         keyring = load_keys(settings.field_encryption_key_file)
         name = reserve(session.get_bind(), row, settings, store)
-        envelope = store.put(row, content, keyring, storage_key=name)
+        envelope = store.put(row, stored_bytes, keyring, storage_key=name)
         before = _touch(row, principal)
         row.storage_key = envelope.storage_key
         row.encryption_key_version = envelope.key_version
@@ -414,7 +425,7 @@ def create_link(session, principal, payload, if_match, key):
 
 
 def list_links(session, principal, document_id, *, cursor=None, limit=50):
-    recheck = _lock(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, Document, document_id, principal)
     query = select(DocumentLink).where(
         DocumentLink.household_id == principal.household_id, DocumentLink.document_id == document_id
@@ -428,12 +439,9 @@ def list_links(session, principal, document_id, *, cursor=None, limit=50):
         cursor=cursor,
         limit=limit,
     )
-    result = DocumentLinkListResponse(
+    return DocumentLinkListResponse(
         items=[_link_response(row) for row in rows], next_cursor=next_cursor
     )
-    recheck()
-    session.commit()
-    return result
 
 
 def unlink(session, principal, link_id, payload, if_match, key):

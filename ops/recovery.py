@@ -149,53 +149,8 @@ def prepare(service_file, directory, password_provider=None):
 
 
 def check_rotations(conn, baseline, prepared):
-    failures = []
-    states = conn.execute(
-        "SELECT household_id,current_key_version,rotation_required FROM vault_states"
-    ).fetchall()
-    if not set(baseline).issubset({str(row[0]) for row in states}):
-        failures.append("vault-household-set")
-    if conn.execute(
-        "SELECT count(*) FROM vault_versions WHERE state='staging'"
-    ).fetchone()[0]:
-        failures.append("unfinished-vault-rotation")
-    if conn.execute(
-        "SELECT count(*) FROM vault_share_offers WHERE state='pending'"
-    ).fetchone()[0]:
-        failures.append("pending-vault-share")
-    for household, version, rotation_required in states:
-        if version <= baseline.get(str(household), 0) or rotation_required:
-            failures.append("fresh-vault-version")
-        active = conn.execute(
-            "SELECT activated_at FROM vault_versions WHERE household_id=%s "
-            "AND key_version=%s AND state='current'",
-            (household, version),
-        ).fetchone()
-        if not active or active[0] <= prepared:
-            failures.append("fresh-vault-activation")
-        members = conn.execute(
-            "SELECT count(*) FROM household_members WHERE household_id=%s "
-            "AND status='active'",
-            (household,),
-        ).fetchone()[0]
-        ready = conn.execute(
-            "SELECT count(*) FROM household_members m JOIN vault_memberships v "
-            "ON v.household_id=m.household_id AND v.member_id=m.id AND v.status='active' "
-            "JOIN vault_member_wrappings w ON w.household_id=m.household_id "
-            "AND w.member_id=m.id AND w.key_version=%s AND w.state='current' "
-            "WHERE m.household_id=%s AND m.status='active' AND w.created_at>%s",
-            (version, household, prepared),
-        ).fetchone()[0]
-        if members != 2 or ready != members:
-            failures.append("both-member-wrappings")
-        recovery = conn.execute(
-            "SELECT count(*) FROM vault_recovery_wrappings WHERE household_id=%s "
-            "AND key_version=%s AND is_current AND created_at>%s",
-            (household, version, prepared),
-        ).fetchone()[0]
-        if recovery != 1:
-            failures.append("new-recovery-wrapping")
-    return failures
+    # Legacy E2EE vault was retired in v2 (0029_v2_overhaul). Keep hook as no-op for old manifests.
+    return []
 
 
 def check_ciphertexts(conn, objects, keyring_file):

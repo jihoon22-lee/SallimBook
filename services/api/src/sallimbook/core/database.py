@@ -1,5 +1,6 @@
 import re
 from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -17,7 +18,7 @@ CONVENTIONS = {
     "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
     "pk": "pk_%(table_name)s",
 }
-REQUIRED_SCHEMA_REVISION = "0028_dashboard_inputs"
+REQUIRED_SCHEMA_REVISION = "0029_v2_overhaul"
 
 
 class Base(DeclarativeBase):
@@ -40,7 +41,7 @@ class EntityMixin:
 def make_engine(url: str, *, schema: str | None = None) -> Engine:
     if not url.startswith("postgresql+psycopg://"):
         raise ValueError("Use the PostgreSQL psycopg driver")
-    options = "-c timezone=UTC"
+    options = "-c timezone=UTC -c statement_timeout=10000 -c lock_timeout=3000"
     if schema is not None:
         if not re.fullmatch(r"sallimbook_test_[a-f0-9]{32}", schema):
             raise ValueError("Invalid isolated test schema")
@@ -48,9 +49,39 @@ def make_engine(url: str, *, schema: str | None = None) -> Engine:
     return create_engine(
         url,
         pool_pre_ping=True,
+        pool_size=10,
+        max_overflow=10,
+        pool_timeout=10,
+        pool_recycle=1800,
         hide_parameters=True,
         connect_args={"connect_timeout": 5, "options": options},
     )
+
+
+@contextmanager
+def readonly_snapshot(session: Session) -> Generator[None]:
+    """Run a multi-query GET in a lock-free REPEATABLE READ READ ONLY snapshot."""
+    if session.in_transaction():
+        # Preserve caller-managed transactions (e.g. direct service tests with flushed fixtures).
+        yield
+        return
+    session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    session.execute(text("SET TRANSACTION READ ONLY"))
+    try:
+        yield
+    finally:
+        if session.in_transaction():
+            session.rollback()
+
+
+def begin_readonly_snapshot(session: Session) -> None:
+    """Start a lock-free REPEATABLE READ snapshot when not already in a transaction.
+
+    Prefer `with readonly_snapshot(session):` so the snapshot closes cleanly before returning.
+    """
+    if session.in_transaction():
+        return
+    session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
 
 
 def get_session(request: Request) -> Generator[Session]:

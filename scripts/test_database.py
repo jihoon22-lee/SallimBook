@@ -130,8 +130,6 @@ def run_checks() -> None:
                 *pytest_args,
             ],
             alembic + ["check"],
-            alembic + ["downgrade", "base"],
-            alembic + ["upgrade", "head"],
         ):
             subprocess.run(command, cwd=ROOT, env=environment, check=True)
     finally:

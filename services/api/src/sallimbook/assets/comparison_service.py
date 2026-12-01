@@ -5,7 +5,8 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from sallimbook.assets.calculations import AssetMonth, AssetValue, asset_totals, compare_months
@@ -16,9 +17,10 @@ from sallimbook.assets.comparison_schemas import (
     ComparisonFilters,
     ComparisonItem,
     ComparisonPeriod,
+    HouseholdComparisonItem,
+    HouseholdComparisonResponse,
     ObservationDates,
 )
-from sallimbook.assets.locking import lock_asset_scope
 from sallimbook.assets.models import Asset
 from sallimbook.assets.month_models import AssetMonthRecord, AssetMonthRevision, AssetMonthValue
 from sallimbook.assets.month_schemas import (
@@ -29,10 +31,11 @@ from sallimbook.assets.month_schemas import (
 )
 from sallimbook.assets.month_service import value_order
 from sallimbook.core.authorization import Principal, scoped_entity
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.pagination import page_after
 from sallimbook.core.types import krw_string, month_end, month_start
-from sallimbook.identity.auth_models import HouseholdMember
+from sallimbook.identity.people_service import require_person
 
 
 @dataclass(frozen=True)
@@ -394,8 +397,8 @@ def _validate_filters(session: Session, principal: Principal, filters: Compariso
     if filters.asset_id is not None:
         scoped_entity(session, Asset, filters.asset_id, principal)
     if filters.owner_member_id is not None:
-        # Historical observations can belong to a now-inactive member of this household.
-        scoped_entity(session, HouseholdMember, filters.owner_member_id, principal)
+        # Historical observations can belong to a now-inactive person in this household.
+        require_person(session, principal, filters.owner_member_id, active=False)
 
 
 def _project_value(value: AssetMonthValue) -> MonthValueResponse:
@@ -469,13 +472,13 @@ def get_comparison(
         raise DomainError(
             "INVALID_COMPARISON_RANGE", "비교할 이전 월은 확인 월보다 앞서야 합니다.", 422
         )
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     _validate_filters(session, principal, filters)
     snapshots = _load_snapshots(
         session, principal, [to_month] + ([from_month] if from_month else [])
     )
     try:
-        result = compare_snapshots(
+        return compare_snapshots(
             None if from_month is None else snapshots.get(from_month),
             snapshots.get(to_month),
             from_month,
@@ -488,8 +491,6 @@ def get_comparison(
         raise DomainError(
             "TOTAL_OUT_OF_RANGE", "비교 가능한 금액 범위를 확인해 주세요.", 422
         ) from None
-    session.commit()
-    return result
 
 
 def get_trend(
@@ -500,11 +501,11 @@ def get_trend(
     filters: ComparisonFilters,
 ) -> AssetTrendResponse:
     months = month_series(from_month, to_month)
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     _validate_filters(session, principal, filters)
     snapshots = _load_snapshots(session, principal, months)
     try:
-        result = AssetTrendResponse(
+        return AssetTrendResponse(
             from_month=from_month,
             to_month=to_month,
             filters=filters,
@@ -517,5 +518,179 @@ def get_trend(
         raise DomainError(
             "TOTAL_OUT_OF_RANGE", "추이를 조회할 금액 범위를 확인해 주세요.", 422
         ) from None
-    session.commit()
-    return result
+
+
+def _latest_verified_up_to(
+    session: Session, principal: Principal, asset_ids: list[UUID], month: str
+) -> dict[UUID, tuple[str, int]]:
+    if not asset_ids:
+        return {}
+    rows = session.execute(
+        select(
+            AssetMonthRecord.period_month,
+            AssetMonthValue.asset_id,
+            AssetMonthValue.owned_amount_krw,
+        )
+        .ext(distinct_on(AssetMonthValue.asset_id))
+        .join(
+            AssetMonthRevision,
+            (AssetMonthRevision.household_id == AssetMonthRecord.household_id)
+            & (AssetMonthRevision.month_id == AssetMonthRecord.id)
+            & (AssetMonthRevision.id == AssetMonthRecord.current_revision_id),
+        )
+        .join(
+            AssetMonthValue,
+            (AssetMonthValue.household_id == AssetMonthRevision.household_id)
+            & (AssetMonthValue.revision_id == AssetMonthRevision.id),
+        )
+        .where(
+            AssetMonthRecord.household_id == principal.household_id,
+            AssetMonthRecord.period_month <= month_start(month),
+            AssetMonthValue.asset_id.in_(asset_ids),
+            AssetMonthValue.verification_state == "verified",
+            AssetMonthValue.owned_amount_krw.is_not(None),
+        )
+        .order_by(AssetMonthValue.asset_id, AssetMonthRecord.period_month.desc())
+    ).all()
+    return {
+        asset_id: (f"{period.year:04d}-{period.month:02d}", int(amount))
+        for period, asset_id, amount in rows
+    }
+
+
+def get_household_comparison(
+    session: Session,
+    principal: Principal,
+    to_month: str,
+    from_month: str | None,
+    filters: ComparisonFilters,
+) -> HouseholdComparisonResponse:
+    """Compare latest registered asset values at `from_month` vs `to_month` without lock-in."""
+    current_start = month_start(to_month)
+    if from_month is None:
+        prior = current_start - timedelta(days=1)
+        from_month = f"{prior.year:04d}-{prior.month:02d}"
+    if month_start(from_month) >= current_start:
+        raise DomainError(
+            "INVALID_COMPARISON_RANGE", "비교할 이전 월은 확인 월보다 앞서야 합니다.", 422
+        )
+    begin_readonly_snapshot(session)
+    _validate_filters(session, principal, filters)
+
+    from_end = month_end(from_month)
+    to_end = month_end(to_month)
+    query = select(Asset).where(
+        Asset.household_id == principal.household_id,
+        Asset.started_on <= to_end,
+        or_(Asset.ended_on.is_(None), Asset.ended_on >= from_end),
+    )
+    for field, value in filters.model_dump().items():
+        if value is not None:
+            col = Asset.id if field == "asset_id" else getattr(Asset, field)
+            query = query.where(col == value)
+    assets = list(session.scalars(query.order_by(Asset.kind, Asset.name, Asset.id)))
+    asset_ids = [asset.id for asset in assets]
+
+    from_vals = _latest_verified_up_to(session, principal, asset_ids, from_month)
+    to_vals = _latest_verified_up_to(session, principal, asset_ids, to_month)
+
+    confirmed_periods = set(
+        session.scalars(
+            select(AssetMonthRecord.period_month)
+            .join(
+                AssetMonthRevision,
+                (AssetMonthRevision.household_id == AssetMonthRecord.household_id)
+                & (AssetMonthRevision.id == AssetMonthRecord.current_revision_id),
+            )
+            .where(
+                AssetMonthRecord.household_id == principal.household_id,
+                AssetMonthRecord.period_month.in_([month_start(from_month), month_start(to_month)]),
+                AssetMonthRevision.state == "confirmed",
+            )
+        )
+    )
+
+    from_assets = from_liab = to_assets = to_liab = 0
+    items: list[HouseholdComparisonItem] = []
+    for asset in assets:
+        held_from = asset.started_on <= from_end and (
+            asset.ended_on is None or asset.ended_on >= from_end
+        )
+        held_to = asset.started_on <= to_end and (
+            asset.ended_on is None or asset.ended_on >= to_end
+        )
+        if not held_from and not held_to:
+            continue
+        included = asset.inclusion_status == "included"
+        f_pair = from_vals.get(asset.id) if held_from else None
+        t_pair = to_vals.get(asset.id) if held_to else None
+        f_basis, f_amt = f_pair if f_pair is not None else (None, None)
+        t_basis, t_amt = t_pair if t_pair is not None else (None, None)
+
+        if included:
+            if f_amt is not None:
+                if asset.kind == "liability":
+                    from_liab += f_amt
+                else:
+                    from_assets += f_amt
+            if t_amt is not None:
+                if asset.kind == "liability":
+                    to_liab += t_amt
+                else:
+                    to_assets += t_amt
+
+        if not included:
+            status = "excluded"
+        elif held_from and held_to:
+            status = "common"
+        elif held_to:
+            status = "added"
+        else:
+            status = "removed"
+
+        delta = (t_amt - f_amt) if (f_amt is not None and t_amt is not None) else None
+        sign = -1 if asset.kind == "liability" else 1
+        if included and (f_amt is not None or t_amt is not None):
+            net_delta = ((t_amt or 0) - (f_amt or 0)) * sign
+        else:
+            net_delta = None
+
+        items.append(
+            HouseholdComparisonItem(
+                asset_id=asset.id,
+                name=asset.name,
+                kind=asset.kind,
+                category=asset.category,
+                ownership_kind=asset.ownership_kind,
+                owner_member_id=asset.owner_member_id,
+                included=included,
+                from_amount_krw=_money(f_amt),
+                from_basis_month=f_basis,
+                to_amount_krw=_money(t_amt),
+                to_basis_month=t_basis,
+                delta_krw=_money(delta),
+                net_assets_delta_krw=_money(net_delta),
+                status=status,
+            )
+        )
+
+    from_net = from_assets - from_liab
+    to_net = to_assets - to_liab
+    net_delta = to_net - from_net
+    percent, _ = _percent("available", krw_string(from_net), net_delta)
+    return HouseholdComparisonResponse(
+        from_month=from_month,
+        to_month=to_month,
+        filters=filters,
+        from_assets_krw=krw_string(from_assets),
+        from_liabilities_krw=krw_string(from_liab),
+        from_net_assets_krw=krw_string(from_net),
+        to_assets_krw=krw_string(to_assets),
+        to_liabilities_krw=krw_string(to_liab),
+        to_net_assets_krw=krw_string(to_net),
+        net_delta_krw=krw_string(net_delta),
+        change_percent=percent,
+        from_confirmed=month_start(from_month) in confirmed_periods,
+        to_confirmed=month_start(to_month) in confirmed_periods,
+        items=items,
+    )

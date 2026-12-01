@@ -16,7 +16,6 @@ from test_accounts import make_actor
 from test_cards import actor as actor
 from test_cards import app as app
 from test_cards import create_card, version
-from test_vault import initialize, write_secret
 
 from sallimbook.accounts.crypto import KeyRing
 from sallimbook.cards import stored_service
@@ -28,7 +27,6 @@ from sallimbook.core.audit import AuditEvent
 from sallimbook.core.errors import DomainError
 from sallimbook.identity.auth_models import AuthSession, RegisteredDevice
 from sallimbook.identity.service import utcnow
-from sallimbook.vault.router import router as vault_router
 
 
 def test_direct_details_contract_exists_without_step_up():
@@ -50,7 +48,6 @@ DETAILS = {"pan": PAN, "expiry_year": 2030, "expiry_month": 3, "cvc": "001"}
 @pytest.fixture
 def client(app, key_file):
     app.state.settings.field_encryption_key_file = key_file
-    app.include_router(vault_router)
     with TestClient(app, base_url="https://testserver") as client:
         yield client
 
@@ -261,17 +258,6 @@ def test_validation_and_missing_key_errors_never_log_secrets(client, actor, app,
     ]
 
 
-def test_client_vault_and_stored_details_mutually_exclusive(client, actor):
-    initialize(client, actor)
-    card = create_card(client, actor)
-    assert write_secret(client, actor, card).status_code == 200
-    assert put(client, actor, card, rev=2).status_code == 409
-    other = create_card(client, actor)
-    assert put(client, actor, other).status_code == 200
-    assert write_secret(client, actor, other, version=2).status_code == 409
-    assert reveal(client, actor, other).json()["pan"] == PAN
-
-
 @pytest.mark.parametrize("operation", ["encrypt", "decrypt"])
 def test_expiration_during_sensitive_work_rolls_back(
     client, actor, db_engine, monkeypatch, operation
@@ -322,35 +308,3 @@ def test_database_rejects_cross_household_detail_relation(client, actor, db_engi
             )
         )
         session.commit()
-
-
-def test_downgrade_preserves_populated_details_and_allows_empty_table(client, actor, db_engine):
-    from pathlib import Path
-
-    from alembic import command
-    from alembic.config import Config
-    from sqlalchemy import inspect, text
-
-    card = create_card(client, actor)
-    assert put(client, actor, card).status_code == 200
-    with db_engine.connect() as connection:
-        config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-        config.attributes["connection"] = connection
-        original_revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
-        with pytest.raises(RuntimeError, match="Cannot downgrade while stored card details exist"):
-            command.downgrade(config, "0024_income_planning")
-        connection.rollback()
-        assert inspect(connection).has_table("card_stored_details")
-        assert connection.scalar(text("SELECT count(*) FROM card_stored_details")) == 1
-        assert (
-            connection.scalar(text("SELECT version_num FROM alembic_version")) == original_revision
-        )
-    assert reveal(client, actor, card).json()["pan"] == PAN
-    assert client.delete(path(card), headers=version(actor, 2)).status_code == 204
-    with db_engine.connect() as connection:
-        config.attributes["connection"] = connection
-        command.downgrade(config, "0024_income_planning")
-        assert not inspect(connection).has_table("card_stored_details")
-        connection.commit()
-        command.upgrade(config, "head")
-        assert inspect(connection).has_table("card_stored_details")

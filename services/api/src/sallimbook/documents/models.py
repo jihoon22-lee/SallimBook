@@ -18,7 +18,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sallimbook.core.database import Base, EntityMixin
 from sallimbook.insurance.models import ActorFields, actor_constraints, household_fk
 
-MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
+MAX_DOCUMENT_BYTES = 50 * 1024 * 1024
 TARGET_TABLES = {
     "policy": "insurance_policies",
     "case": "insurance_cases",
@@ -27,6 +27,8 @@ TARGET_TABLES = {
     "claim": "insurance_claims",
     "appliance": "appliances",
     "asset": "assets",
+    "recurring_rule": "recurring_rules",
+    "cash_record": "cash_records",
 }
 
 
@@ -38,7 +40,9 @@ class Document(ActorFields, EntityMixin, Base):
         UniqueConstraint("storage_key"),
         UniqueConstraint("encryption_key_version", "nonce", name="uq_documents_key_nonce"),
         CheckConstraint("state IN ('pending','ready','deleted')", name="state"),
-        CheckConstraint("mime_type IN ('application/pdf','image/jpeg','image/png')", name="mime"),
+        CheckConstraint(
+            "mime_type IN ('application/pdf','image/jpeg','image/png','image/webp')", name="mime"
+        ),
         CheckConstraint(f"size_bytes BETWEEN 1 AND {MAX_DOCUMENT_BYTES}", name="size"),
         CheckConstraint("checksum_sha256 ~ '^[0-9a-f]{64}$'", name="checksum"),
         CheckConstraint("char_length(btrim(original_name)) BETWEEN 1 AND 255", name="name"),
@@ -60,6 +64,7 @@ class Document(ActorFields, EntityMixin, Base):
             name="deletion_reason",
         ),
         Index("ix_documents_household_state_id", "household_id", "state", "id"),
+        Index("ix_documents_household_created_id", "household_id", "created_at", "id"),
         Index("ix_documents_pending_expiry", "state", "pending_expires_at"),
         Index("ix_documents_orphaned_at", "orphaned_at"),
     )
@@ -90,7 +95,7 @@ class DocumentLink(ActorFields, EntityMixin, Base):
         ),
         CheckConstraint(
             "num_nonnulls(policy_id, case_id, medical_node_id, expense_id, claim_id, "
-            "appliance_id, asset_id) = 1",
+            "appliance_id, asset_id, recurring_rule_id, cash_record_id) = 1",
             name="one_typed_target",
         ),
         CheckConstraint("active = (ended_at IS NULL)", name="active_end_pair"),
@@ -121,6 +126,8 @@ class DocumentLink(ActorFields, EntityMixin, Base):
     claim_id: Mapped[UUID | None]
     appliance_id: Mapped[UUID | None]
     asset_id: Mapped[UUID | None]
+    recurring_rule_id: Mapped[UUID | None]
+    cash_record_id: Mapped[UUID | None]
     active: Mapped[bool]
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     end_reason: Mapped[str | None] = mapped_column(String(500))

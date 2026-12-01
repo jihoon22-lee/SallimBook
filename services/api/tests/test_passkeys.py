@@ -1214,6 +1214,11 @@ class TestPasskeyDatabase:
             held.scalar(select(StepUpGrant).where(StepUpGrant.id == grant_ids[0]).with_for_update())
             cleanup.execute(text("SET LOCAL lock_timeout = '200ms'"))
             identity.authenticate(cleanup, passkey_account.token, "native")
+            cleanup.scalar(
+                select(AuthSession)
+                .where(AuthSession.id == passkey_account.principal.session_id)
+                .with_for_update()
+            )
             service._prune_expired_ceremonies(cleanup)
             assert (
                 cleanup.scalar(

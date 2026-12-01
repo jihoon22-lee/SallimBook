@@ -198,7 +198,23 @@ http://:8080 {{
     handle @other_downloads {{
         respond 404
     }}
+    @doc_upload path /api/v1/documents/*/content
+    handle @doc_upload {{
+        request_body {{
+            max_size 55MB
+        }}
+        reverse_proxy api:8000 {{
+            header_up Host {fqdn}:8443
+            header_up X-Forwarded-Proto https
+            header_up X-Forwarded-Host {fqdn}:8443
+            header_up -X-Forwarded-For
+            header_up -Forwarded
+        }}
+    }}
     handle /api/* {{
+        request_body {{
+            max_size 2MB
+        }}
         reverse_proxy api:8000 {{
             header_up Host {fqdn}:8443
             header_up X-Forwarded-Proto https
@@ -304,17 +320,12 @@ http://:8080 {{
                 "SALLIMBOOK_WEBAUTHN_NATIVE_ORIGINS": json.dumps([native_origin]),
                 "SALLIMBOOK_FIELD_ENCRYPTION_KEY_FILE": "/run/secrets/field-keyring.json",
                 "SALLIMBOOK_DOCUMENT_STORAGE_DIRECTORY": "/srv/documents",
-                "SALLIMBOOK_DOCUMENT_SCANNER_SOCKET": "/run/scanner/clamd.sock",
-                "SALLIMBOOK_DOCUMENT_INSPECTOR_SOCKET": INSPECTOR_SOCKET,
                 **setup_environment,
             },
             "volumes": [
                 runtime + "/field-keyring.json:/run/secrets/field-keyring.json:ro",
                 runtime + "/documents:/srv/documents",
-                "scanner_socket:/run/scanner:ro",
-                "inspector_socket:/run/inspector:ro",
             ],
-            "group_add": [INSPECTOR_GROUP],
             "tmpfs": [
                 "/tmp:rw,noexec,nosuid,nodev,size=160m,mode=0700,uid=10001,gid=10001"
             ],
@@ -335,8 +346,6 @@ http://:8080 {{
             ],
             "depends_on": {
                 "db": {"condition": "service_healthy"},
-                "scanner": {"condition": "service_healthy"},
-                "inspector": {"condition": "service_healthy"},
             },
             "healthcheck": {
                 "test": [
@@ -349,63 +358,6 @@ http://:8080 {{
                 "interval": "30s",
                 "timeout": "5s",
                 "retries": 3,
-            },
-        },
-        "scanner": {
-            **common,
-            "image": c["api_image"],
-            "user": "10001:10001",
-            "read_only": True,
-            "network_mode": "none",
-            "volumes": ["scanner_socket:/run/scanner"],
-            "tmpfs": [
-                "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=0700,uid=10001,gid=10001"
-            ],
-            "command": [
-                "/usr/local/sbin/clamd",
-                "--foreground",
-                "--config-file=/etc/sallimbook/clamd.conf",
-            ],
-            "mem_limit": "1536m",
-            "memswap_limit": "1536m",
-            "healthcheck": {
-                "test": ["CMD", "python", "-m", "ops.health", "scanner"],
-                "interval": "10s",
-                "timeout": "5s",
-                "retries": 3,
-                "start_period": "90s",
-            },
-        },
-        "inspector": {
-            **common,
-            "image": c["api_image"],
-            "user": INSPECTOR_USER,
-            "read_only": True,
-            "network_mode": "none",
-            "volumes": ["inspector_socket:/run/inspector"],
-            "tmpfs": [
-                "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=10002,gid=10003"
-            ],
-            "command": [
-                "python",
-                "-B",
-                "-m",
-                "sallimbook.documents.inspector",
-                "--socket",
-                INSPECTOR_SOCKET,
-            ],
-            "mem_limit": INSPECTOR_MEMORY,
-            "memswap_limit": INSPECTOR_MEMORY,
-            "pids_limit": INSPECTOR_PIDS,
-            # The worker is killed with its process group on a timeout; orphaned OCR tools
-            # must be reaped by a real init or their zombies would use up the PID limit.
-            "init": True,
-            "healthcheck": {
-                "test": ["CMD", "python", "-m", "ops.health", "inspector"],
-                "interval": "10s",
-                "timeout": "5s",
-                "retries": 3,
-                "start_period": "20s",
             },
         },
         "db": {
@@ -462,8 +414,6 @@ http://:8080 {{
         "volumes": {
             "node_state": {},
             "db_data": {},
-            "scanner_socket": {},
-            "inspector_socket": {},
         },
     }
     return {

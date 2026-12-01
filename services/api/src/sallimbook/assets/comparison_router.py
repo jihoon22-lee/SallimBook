@@ -8,6 +8,7 @@ from sallimbook.assets.comparison_schemas import (
     AssetComparisonResponse,
     AssetTrendResponse,
     ComparisonFilters,
+    HouseholdComparisonResponse,
 )
 from sallimbook.assets.schemas import AssetCategory, AssetKind, OwnershipKind
 from sallimbook.core.types import YearMonth
@@ -58,3 +59,18 @@ def asset_trends(
     to_month: Annotated[YearMonth, Query(alias="to")],
 ) -> AssetTrendResponse:
     return service.get_trend(session, principal, from_month, to_month, selection)
+
+
+@router.get(
+    "/household-comparison",
+    response_model=HouseholdComparisonResponse,
+    operation_id="getHouseholdComparison",
+)
+def household_comparison(
+    principal: PrincipalDependency,
+    session: SessionDependency,
+    selection: Annotated[ComparisonFilters, Depends(filters)],
+    to_month: Annotated[YearMonth, Query(alias="to")],
+    from_month: Annotated[YearMonth | None, Query(alias="from")] = None,
+) -> HouseholdComparisonResponse:
+    return service.get_household_comparison(session, principal, to_month, from_month, selection)

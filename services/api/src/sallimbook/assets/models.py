@@ -25,7 +25,7 @@ class Asset(EntityMixin, Base):
         UniqueConstraint("household_id", "id"),
         ForeignKeyConstraint(
             ["household_id", "owner_member_id"],
-            ["household_members.household_id", "household_members.id"],
+            ["household_people.household_id", "household_people.id"],
             ondelete="RESTRICT",
             name="fk_assets_household_owner_member",
         ),
@@ -63,6 +63,7 @@ class Asset(EntityMixin, Base):
         CheckConstraint("(ended_on IS NULL) = (archived_at IS NULL)", name="archive_matches_end"),
         CheckConstraint("version > 0", name="positive_version"),
         Index("ix_assets_household_archived_id", "household_id", "archived_at", "id"),
+        Index("ix_assets_household_created_id", "household_id", "created_at", "id"),
     )
 
     household_id: Mapped[UUID] = mapped_column(ForeignKey("households.id", ondelete="RESTRICT"))

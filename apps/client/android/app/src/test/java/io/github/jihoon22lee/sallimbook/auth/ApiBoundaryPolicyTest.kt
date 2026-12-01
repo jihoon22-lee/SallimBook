@@ -1,0 +1,81 @@
+package io.github.jihoon22lee.sallimbook.auth
+
+import okhttp3.Headers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class ApiBoundaryPolicyTest {
+    @Test
+    fun acceptsValidMethodsAndApiPaths() {
+        assertEquals("GET", ApiBoundaryPolicy.validateMethod("get"))
+        assertEquals("PUT", ApiBoundaryPolicy.validateMethod("PUT"))
+        assertEquals("/api/v1/household-overview?month=2026-04", ApiBoundaryPolicy.validatePath("/api/v1/household-overview?month=2026-04"))
+        assertTrue(ApiBoundaryPolicy.isBinaryPath("/api/v1/documents/11111111-1111-1111-1111-111111111111/content"))
+        assertTrue(ApiBoundaryPolicy.isBinaryPath("/api/v1/exports"))
+        assertFalse(ApiBoundaryPolicy.isBinaryPath("/api/v1/assets"))
+    }
+
+    @Test
+    fun rejectsTraversalAuthorityAndRefreshPaths() {
+        val badPaths = listOf(
+            "",
+            "/assets",
+            "//evil.example/api/v1/me",
+            "https://evil.example/api/v1/me",
+            "/api/v1/../admin",
+            "/api/v1/assets@evil.example",
+            "/api/v1/me#frag",
+            "/api/v1/auth/native/refresh",
+        )
+        for (path in badPaths) {
+            try {
+                ApiBoundaryPolicy.validatePath(path)
+                fail("Expected rejection for $path")
+            } catch (_: AuthFailure) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    fun stripsUnsafeHeadersAndForwardsAllowedOnes() {
+        val sanitized = ApiBoundaryPolicy.sanitizeRequestHeaders(
+            mapOf(
+                "Authorization" to "Bearer stolen",
+                "Cookie" to "session=evil",
+                "If-Match" to "\"3\"",
+                "Idempotency-Key" to "key-123",
+                "Content-Type" to "application/json",
+            ),
+        )
+        assertEquals(mapOf("If-Match" to "\"3\"", "Idempotency-Key" to "key-123", "Content-Type" to "application/json"), sanitized)
+
+        val respHeaders = Headers.headersOf(
+            "ETag", "\"4\"",
+            "Set-Cookie", "secret=1",
+            "X-Request-ID", "abc",
+        )
+        assertEquals(mapOf("etag" to "\"4\"", "x-request-id" to "abc"), ApiBoundaryPolicy.sanitizeResponseHeaders(respHeaders))
+    }
+
+    @Test
+    fun appLockDefaultsOffAndRespectsConfigurableGracePeriod() {
+        val off = AppLockPolicy()
+        assertFalse(off.enabled)
+        assertFalse(off.isLocked())
+        off.resume(1_000L, deviceLocked = false)
+        off.background(2_000L)
+        assertFalse(off.expire(500_000L))
+        assertFalse(off.isLocked())
+
+        off.configure(enabled = true, graceMillis = 180_000L)
+        off.resume(10_000L, deviceLocked = false)
+        off.background(20_000L)
+        assertFalse(off.expire(100_000L)) // 80s < 180s
+        assertTrue(off.expire(205_000L)) // 185s >= 180s
+        assertTrue(off.isLocked())
+    }
+}

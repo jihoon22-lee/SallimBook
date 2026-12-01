@@ -67,6 +67,7 @@ AuditEntityType = Literal[
     "cash_record",
     "income_conversion",
     "recurring_rule",
+    "expense_plan_check",
     "obligation",
     "fixed_settlement",
     "card",

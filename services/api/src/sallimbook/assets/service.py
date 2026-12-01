@@ -33,7 +33,7 @@ from sallimbook.core.errors import DomainError
 from sallimbook.core.name_search import search_names
 from sallimbook.core.pagination import keyset_page
 from sallimbook.core.types import SEOUL
-from sallimbook.identity.auth_models import HouseholdMember
+from sallimbook.identity.people_service import require_person
 from sallimbook.identity.service import utcnow
 from sallimbook.insurance.models import InsurancePolicy
 
@@ -59,12 +59,10 @@ def asset_response(asset: Asset) -> AssetResponse:
     )
 
 
-def _validate_owner(session: Session, principal: Principal, owner_id: UUID | None) -> None:
+def _validate_owner(session: Session, principal: Principal, owner_id: UUID | None):
     if owner_id is None:
-        return
-    owner = scoped_entity(session, HouseholdMember, owner_id, principal, for_update=True)
-    if owner.status != "active":
-        raise DomainError("OWNER_UNAVAILABLE", "현재 가계 구성원을 선택해 주세요.", 422)
+        return None
+    return require_person(session, principal, owner_id, active=True)
 
 
 def _reject_future_end(ended_on: date | None, previous: date | None = None) -> None:
@@ -88,9 +86,15 @@ def prepare_asset(session: Session, principal: Principal, payload: AssetCreate) 
     """Create within the caller's transaction; account creation can share this commit."""
     lock_asset_scope(session, principal)
     _reject_future_end(payload.ended_on)
-    _validate_owner(session, principal, payload.owner_member_id)
+    owner = _validate_owner(session, principal, payload.owner_member_id)
     values = payload.model_dump()
     values["household_share"] = Decimal(payload.household_share)
+    if (
+        "inclusion_status" not in payload.model_fields_set
+        and owner is not None
+        and owner.relation == "parent"
+    ):
+        values["inclusion_status"] = "excluded"
     asset = Asset(
         **values,
         household_id=principal.household_id,
@@ -145,7 +149,7 @@ def list_assets(
         raise DomainError("INVALID_STATUS", "조회 상태를 확인해 주세요.", 422)
     query = select(Asset).where(Asset.household_id == principal.household_id)
     if owner_member_id is not None:
-        scoped_entity(session, HouseholdMember, owner_member_id, principal)
+        require_person(session, principal, owner_member_id, active=False)
     filters = {
         "kind": kind,
         "category": category,

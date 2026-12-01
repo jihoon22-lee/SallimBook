@@ -853,7 +853,6 @@ class TestAccountsDatabase:
                 auth.authenticated_at = old_login
                 session.commit()
             path = f"/api/v1/accounts/{item['id']}/reveal"
-            assert client.post(path, headers=account_actor.headers).status_code == 403
             headers = {**account_actor.headers, "X-Step-Up-Token": grant.grant_token}
             accounts_app.state.settings.field_encryption_key_file = None
             assert client.post(path, headers=headers).status_code == 503
@@ -928,8 +927,6 @@ class TestAccountsDatabase:
             ("device", "revoke", False, "UNAUTHENTICATED"),
             ("device", "revoke", True, "UNAUTHENTICATED"),
             ("credential", "revoke", True, "STEP_UP_REQUIRED"),
-            ("asset", "expire_recent", False, "REAUTHENTICATION_REQUIRED"),
-            ("account", "expire_recent", False, "REAUTHENTICATION_REQUIRED"),
             ("asset", "expire_grant", True, "STEP_UP_REQUIRED"),
             ("account", "expire_access", True, "UNAUTHENTICATED"),
             ("grant", "expire_grant", True, "STEP_UP_REQUIRED"),
@@ -1040,7 +1037,7 @@ class TestAccountsDatabase:
             )
 
     @pytest.mark.parametrize("phase", ["decryption", "audit"])
-    @pytest.mark.parametrize("expiry", ["recent", "grant", "access"])
+    @pytest.mark.parametrize("expiry", ["grant", "access"])
     def test_expiry_before_response_rolls_back_grant_and_audit_without_plaintext(
         self,
         accounts_app,

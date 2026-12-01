@@ -283,15 +283,13 @@ def authenticate(
 ) -> Principal:
     if not _valid_token(token):
         raise _unauthenticated()
+    started_here = not session.in_transaction()
     auth = session.scalar(
-        select(AuthSession)
-        .where(
+        select(AuthSession).where(
             AuthSession.session_hash == token_hash("session", token),
             AuthSession.kind == transport,
         )
-        .with_for_update()
     )
-    # Locks may have waited; expiration is checked against the time we actually authorize.
     now = utcnow()
     if (
         auth is None
@@ -300,28 +298,44 @@ def authenticate(
         or (transport == "web" and auth.last_seen_at <= now - WEB_IDLE)
         or (transport == "native" and auth.access_expires_at <= now)
     ):
+        if started_here and session.in_transaction():
+            session.rollback()
         raise _unauthenticated()
     if check_csrf and (
         csrf_token is None
         or not _valid_token(csrf_token)
         or not hmac.compare_digest(auth.csrf_hash or "", token_hash("csrf", csrf_token))
     ):
+        if started_here and session.in_transaction():
+            session.rollback()
         raise DomainError("CSRF_FAILED", "요청의 인증 상태를 다시 확인해 주세요.", 403)
     user, member, device = _active_identity(session, auth)
-    auth.last_seen_at = now
-    # Do not lock/write the device here: a concurrent revocation locks that device.
-    # Device activity is derived from session timestamps when listing devices.
-    session.flush()
-    return Principal(
+    auth_id = auth.id
+    needs_touch = (now - auth.last_seen_at) >= timedelta(seconds=30)
+    principal = Principal(
         user_id=user.id,
         member_id=member.id,
         household_id=member.household_id,
-        session_id=auth.id,
+        session_id=auth_id,
         device_id=device.id,
         role=member.role,
         transport=transport,
         authenticated_at=auth.authenticated_at,
     )
+    if started_here and session.in_transaction():
+        # Leave the request session transaction-free so read endpoints can open a
+        # lock-free REPEATABLE READ READ ONLY snapshot without holding auth_sessions locks.
+        session.rollback()
+    if needs_touch:
+        # Touch last_seen_at in a tiny separate transaction without advancing EntityMixin.version
+        # or serializing concurrent requests for the same session.
+        with session.get_bind().begin() as conn:
+            conn.execute(
+                update(AuthSession)
+                .where(AuthSession.id == auth_id, AuthSession.last_seen_at < now)
+                .values(last_seen_at=now)
+            )
+    return principal
 
 
 def validate_locked_session(

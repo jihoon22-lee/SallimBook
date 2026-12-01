@@ -26,6 +26,7 @@ def test_validation_errors_do_not_echo_inputs():
     assert response.status_code == 422
     assert "synthetic-sensitive-input" not in response.text
     assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert response.json()["error"]["fields"] == [{"field": "amount", "code": "string_too_long"}]
     assert response.headers["cache-control"] == "no-store"
     assert str(UUID(response.json()["error"]["request_id"])) == response.headers["x-request-id"]
 

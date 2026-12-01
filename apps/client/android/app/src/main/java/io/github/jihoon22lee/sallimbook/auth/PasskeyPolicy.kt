@@ -49,7 +49,6 @@ internal object PasskeyPolicy {
     fun stepUpHeaderAllowed(method: String, path: String, ifMatch: String?, token: String): Boolean =
         Regex("[A-Za-z0-9_-]{32,128}").matches(token) &&
             (method == "POST" && path == "/api/v1/household/invitations" && ifMatch == null ||
-                method == "POST" && FinancePolicy.numberPath(path, true) && ifMatch == null ||
                 method == "DELETE" && AuthPolicy.requestAllowed(method, path, ifMatch))
 
     fun grant(value: Any?, purpose: String, targetId: String?, now: Instant): String {

@@ -13,6 +13,7 @@ from sallimbook.cashflow.models import CashRecord, CashRecordRevision
 from sallimbook.cashflow.schemas import CashInput
 from sallimbook.core.audit import record_event
 from sallimbook.core.authorization import require_version, scoped_entity
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.idempotency import IdempotentResult, run_idempotent
 from sallimbook.core.pagination import keyset_page
@@ -39,6 +40,7 @@ from sallimbook.insurance.event_schemas import (
     AllocationRevisionResponse,
     BenefitSummary,
     CaseSummaryResponse,
+    ClaimEvidenceSummary,
     ClaimFields,
     ClaimHistoryResponse,
     ClaimListItem,
@@ -47,6 +49,7 @@ from sallimbook.insurance.event_schemas import (
     ClaimRevisionResponse,
     EventCashHistoryResponse,
     EventReference,
+    ExpenseCreate,
     ExpenseLineResponse,
     ExpenseListItem,
     ExpenseListResponse,
@@ -55,6 +58,7 @@ from sallimbook.insurance.event_schemas import (
     PayoutListItem,
     PayoutListResponse,
     PayoutResponse,
+    QuickVisitResponse,
     RefundListResponse,
     RefundResponse,
     ReturnListResponse,
@@ -321,9 +325,9 @@ def create_expense(session, principal, payload, key):
 
 
 def get_expense(session, principal, expense_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, MedicalExpense, expense_id, principal)
-    return _finish(session, _expense_responses(session, principal, [row], detail=True)[0])
+    return _expense_responses(session, principal, [row], detail=True)[0]
 
 
 def list_expenses(
@@ -339,7 +343,7 @@ def list_expenses(
     cursor=None,
     limit=50,
 ):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     query = select(MedicalExpense).where(MedicalExpense.household_id == principal.household_id)
     if case_id is not None:
         scoped_entity(session, InsuranceCase, case_id, principal)
@@ -526,13 +530,13 @@ def create_refund(session, principal, expense_id, payload, if_match, key):
 
 
 def get_refund(session, principal, refund_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, MedicalRefund, refund_id, principal)
-    return _finish(session, _simple_cash_responses(session, principal, [row], RefundResponse)[0])
+    return _simple_cash_responses(session, principal, [row], RefundResponse)[0]
 
 
 def list_refunds(session, principal, expense_id, *, cursor=None, limit=50):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, MedicalExpense, expense_id, principal)
     rows, next_cursor = _page(
         session,
@@ -668,22 +672,76 @@ def _claim_responses(session, principal, rows, *, detail=False):
             evidence[link.claim_id].append(link.expense_id)
     schema = ClaimResponse if detail else ClaimListItem
     balances = {}
+    evidence_summaries: dict = defaultdict(list)
     if rows:
         # Claim allocations must share the claim's case (CLAIM_ALLOCATION_MISMATCH).
         payouts, returns = _payout_sources(session, principal, {row.case_id for row in rows})
         balances = _summary([], payouts, [], returns).claims
+    if detail and evidence:
+        all_expense_ids = {eid for eids in evidence.values() for eid in eids}
+        if all_expense_ids:
+            exp_rows = {
+                row.id: row
+                for row in session.scalars(
+                    select(MedicalExpense).where(
+                        MedicalExpense.household_id == principal.household_id,
+                        MedicalExpense.id.in_(all_expense_ids),
+                    )
+                )
+            }
+            node_ids = {row.node_id for row in exp_rows.values()}
+            node_rows = {
+                n.id: n
+                for n in session.scalars(
+                    select(MedicalNode).where(
+                        MedicalNode.household_id == principal.household_id,
+                        MedicalNode.id.in_(node_ids),
+                    )
+                )
+            }
+            cash_rows = _current_cash(
+                session, principal, [row.cash_record_id for row in exp_rows.values()]
+            )
+            for claim_id, eids in evidence.items():
+                summaries = []
+                for eid in eids:
+                    exp = exp_rows.get(eid)
+                    if exp is None:
+                        continue
+                    node = node_rows.get(exp.node_id)
+                    c = cash_rows.get(exp.cash_record_id)
+                    if c is None:
+                        continue
+                    summaries.append(
+                        ClaimEvidenceSummary(
+                            expense_id=eid,
+                            occurred_on=c.occurred_on,
+                            provider_name=(
+                                exp.provider_name or (node.provider_name if node else None)
+                            ),
+                            amount_krw=c.amount_krw,
+                            node_kind=node.kind if node else "outpatient",
+                            node_title=node.label if node else "",
+                        )
+                    )
+                summaries.sort(key=lambda item: (item.occurred_on, str(item.expense_id)))
+                evidence_summaries[claim_id] = summaries
     money = ("received_krw", "returned_krw", "net_received_krw")
 
     def amounts(row):
         balance = balances.get(str(row.id), calc.ClaimBalance(0, 0, 0))
         return {
-            **({"expense_ids": evidence[row.id]} if detail else {}),
+            **(
+                {"expense_ids": evidence[row.id], "evidence_summaries": evidence_summaries[row.id]}
+                if detail
+                else {}
+            ),
             **{name: krw_string(getattr(balance, name)) for name in money},
         }
 
     return [
         schema(
-            **_values(row, schema, {"expense_ids", "expense_count", *money}),
+            **_values(row, schema, {"expense_ids", "evidence_summaries", "expense_count", *money}),
             expense_count=len(evidence[row.id]),
             **amounts(row),
         )
@@ -778,9 +836,9 @@ def _claim_at(session, principal, result):
 
 
 def get_claim(session, principal, claim_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, InsuranceClaim, claim_id, principal)
-    return _finish(session, _claim_responses(session, principal, [row], detail=True)[0])
+    return _claim_responses(session, principal, [row], detail=True)[0]
 
 
 def list_claims(
@@ -794,7 +852,7 @@ def list_claims(
     cursor=None,
     limit=50,
 ):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     query = select(InsuranceClaim).where(InsuranceClaim.household_id == principal.household_id)
     for field, value, model in (
         ("case_id", case_id, InsuranceCase),
@@ -1071,9 +1129,9 @@ def create_payout(session, principal, payload, key):
 
 
 def get_payout(session, principal, payout_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, InsurancePayout, payout_id, principal)
-    return _finish(session, _payout_responses(session, principal, [row], detail=True)[0])
+    return _payout_responses(session, principal, [row], detail=True)[0]
 
 
 def list_payouts(
@@ -1087,7 +1145,7 @@ def list_payouts(
     cursor=None,
     limit=50,
 ):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     query = select(InsurancePayout).where(InsurancePayout.household_id == principal.household_id)
     matching = select(PayoutAllocation.payout_id).where(
         PayoutAllocation.household_id == principal.household_id
@@ -1315,13 +1373,13 @@ def create_return(session, principal, payout_id, payload, if_match, key):
 
 
 def get_return(session, principal, return_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     row = scoped_entity(session, InsuranceReturn, return_id, principal)
-    return _finish(session, _simple_cash_responses(session, principal, [row], ReturnResponse)[0])
+    return _simple_cash_responses(session, principal, [row], ReturnResponse)[0]
 
 
 def list_returns(session, principal, payout_id, *, cursor=None, limit=50):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, InsurancePayout, payout_id, principal)
     rows, next_cursor = _page(
         session,
@@ -1553,7 +1611,7 @@ def case_burdens(session, principal, case_ids):
     """Net cash burden per case for a list page, with the same queries for any page size."""
     if not case_ids:
         return {}
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     payments, refunds = _medical_sources(session, principal, case_ids)
     payouts, returns = _payout_sources(session, principal, case_ids)
     summary = _summary(payments, payouts, refunds, returns)
@@ -1566,7 +1624,7 @@ def case_burdens(session, principal, case_ids):
 
 
 def case_summary(session, principal, case_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, InsuranceCase, case_id, principal)
     payments, refunds = _medical_sources(session, principal, [case_id])
     payouts, returns = _payout_sources(session, principal, [case_id])
@@ -1580,7 +1638,7 @@ def case_summary(session, principal, case_id):
         original = allocations[row.allocation_id]
         if original.case_id == str(case_id):
             returned[original.benefit_type] += int(row.amount_krw)
-    result = CaseSummaryResponse(
+    return CaseSummaryResponse(
         case_id=case_id,
         **{
             name: krw_string(getattr(balance, name))
@@ -1597,11 +1655,10 @@ def case_summary(session, principal, case_id):
             for kind in ("reimbursement", "fixed", "other")
         ],
     )
-    return _finish(session, result)
 
 
 def node_summary(session, principal, case_id, node_id):
-    cash.lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, InsuranceCase, case_id, principal)
     rows = session.execute(
         select(MedicalNode.id, MedicalNode.parent_id).where(
@@ -1623,14 +1680,111 @@ def node_summary(session, principal, case_id, node_id):
         pending.extend(children[identifier])
     payments, refunds = _medical_sources(session, principal, [case_id], node_ids=selected)
     balance = _balance(payments, [], refunds, [], case_id)
-    return _finish(
-        session,
-        NodeSummaryResponse(
+    return NodeSummaryResponse(
+        case_id=case_id,
+        node_id=node_id,
+        subtree_node_count=len(selected),
+        medical_paid_krw=krw_string(balance.medical_paid_krw),
+        medical_refunded_krw=krw_string(balance.medical_refunded_krw),
+        net_medical_krw=krw_string(balance.net_medical_krw),
+    )
+
+
+def quick_visit(session, principal, case_id, payload, key=None) -> QuickVisitResponse:
+    """Create a hospital visit, optional pharmacy child node, and both expenses atomically."""
+    cash.lock_cash_household(session, principal)
+    scoped_entity(session, InsuranceCase, case_id, principal)
+    today = utcnow().astimezone(SEOUL).date()
+    if payload.occurred_on > today:
+        raise DomainError("INVALID_MEDICAL_DATES", "실제 진료 날짜를 확인해 주세요.", 422)
+
+    note_parts = [
+        p
+        for p in (
+            f"진료과: {payload.department}" if payload.department else None,
+            f"진단코드: {payload.diagnosis_code}" if payload.diagnosis_code else None,
+            payload.note,
+        )
+        if p
+    ]
+    hospital_node = MedicalNode(
+        case_id=case_id,
+        parent_id=None,
+        kind=payload.visit_kind,
+        label=payload.hospital_name,
+        provider_name=payload.hospital_name,
+        start_on=payload.occurred_on,
+        end_on=payload.occurred_on,
+        sort_order=0,
+        note="\n".join(note_parts) if note_parts else None,
+        **_actors(principal),
+    )
+    session.add(hospital_node)
+    session.flush()
+    _audit(session, principal, hospital_node, "medical_node", "create", fields={"label", "kind"})
+
+    hospital_expense_id = None
+    if payload.hospital_amount_krw is not None and payload.hospital_amount_krw != "0":
+        hosp_expense = _new_expense(
+            session,
+            principal,
+            ExpenseCreate(
+                case_id=case_id,
+                node_id=hospital_node.id,
+                amount_krw=payload.hospital_amount_krw,
+                occurred_on=payload.occurred_on,
+                account_id=payload.hospital_account_id,
+                card_id=payload.hospital_card_id,
+                provider_name=payload.hospital_name,
+                note=payload.note,
+            ),
+        )
+        hospital_expense_id = hosp_expense.id
+
+    pharmacy_node_id = None
+    pharmacy_expense_id = None
+    has_pharmacy_amount = (
+        payload.pharmacy_amount_krw is not None and payload.pharmacy_amount_krw != "0"
+    )
+    if payload.pharmacy_name or has_pharmacy_amount:
+        pharm_title = payload.pharmacy_name or f"{payload.hospital_name} 약국"
+        pharmacy_node = MedicalNode(
             case_id=case_id,
-            node_id=node_id,
-            subtree_node_count=len(selected),
-            medical_paid_krw=krw_string(balance.medical_paid_krw),
-            medical_refunded_krw=krw_string(balance.medical_refunded_krw),
-            net_medical_krw=krw_string(balance.net_medical_krw),
-        ),
+            parent_id=hospital_node.id,
+            kind="pharmacy",
+            label=pharm_title,
+            provider_name=payload.pharmacy_name or pharm_title,
+            start_on=payload.occurred_on,
+            end_on=payload.occurred_on,
+            sort_order=0,
+            **_actors(principal),
+        )
+        session.add(pharmacy_node)
+        session.flush()
+        pharmacy_node_id = pharmacy_node.id
+        _audit(
+            session, principal, pharmacy_node, "medical_node", "create", fields={"label", "kind"}
+        )
+        if has_pharmacy_amount:
+            pharm_expense = _new_expense(
+                session,
+                principal,
+                ExpenseCreate(
+                    case_id=case_id,
+                    node_id=pharmacy_node.id,
+                    amount_krw=payload.pharmacy_amount_krw,
+                    occurred_on=payload.occurred_on,
+                    account_id=payload.pharmacy_account_id,
+                    card_id=payload.pharmacy_card_id,
+                    provider_name=pharm_title,
+                ),
+            )
+            pharmacy_expense_id = pharm_expense.id
+
+    session.commit()
+    return QuickVisitResponse(
+        hospital_node_id=hospital_node.id,
+        hospital_expense_id=hospital_expense_id,
+        pharmacy_node_id=pharmacy_node_id,
+        pharmacy_expense_id=pharmacy_expense_id,
     )

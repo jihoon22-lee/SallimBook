@@ -111,7 +111,7 @@ class PasskeyProviderLifecycleTest {
         assertFalse(PasskeyProviderActivityPolicy.permits("androidx.credentials.playservices.controllers.identitycredentials.IdentityCredentialApiHiddenActivity", false, true, true))
     }
     @Test fun trampolineAllowanceDoesNotUnlockOrAuthorizeProtectedRequests() {
-        val policy = AppLockPolicy().also { it.resume(0, false) }
+        val policy = AppLockPolicy(initialEnabled = true).also { it.resume(0, false) }
         val protected = policy.ticket(AppRequestKind.PROTECTED)
         assertTrue(PasskeyProviderActivityPolicy.permits("androidx.credentials.playservices.controllers.identityauth.HiddenActivity", false, true, true))
         assertTrue(policy.isLocked())

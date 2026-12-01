@@ -24,8 +24,8 @@ class AuthTransportPolicyTest {
         assertTrue(client.networkInterceptors.isEmpty())
         assertEquals(15_000, client.callTimeoutMillis)
         assertEquals(10_000, client.connectTimeoutMillis)
-        assertEquals(10_000, client.readTimeoutMillis)
-        assertEquals(10_000, client.writeTimeoutMillis)
+        assertEquals(15_000, client.readTimeoutMillis)
+        assertEquals(15_000, client.writeTimeoutMillis)
     }
 
     @Test fun authBodyCannotBeWrittenASecondTimeEvenIfACallerAttemptsAFollowUp() {

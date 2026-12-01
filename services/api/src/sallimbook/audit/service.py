@@ -10,11 +10,10 @@ from uuid import UUID
 
 from sqlalchemy import and_, or_, select
 
-from sallimbook.assets.locking import lock_asset_scope
 from sallimbook.audit.schemas import AuditEventResponse, AuditListResponse
 from sallimbook.core.audit import ACTIONS, ENTITY_TYPES, KNOWN_FIELDS, AuditEvent
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
-from sallimbook.identity import service as identity
 from sallimbook.identity.auth_models import HouseholdMember
 
 # Written before the fix: income entries recorded the request flag as a changed field. The
@@ -132,8 +131,7 @@ def list_events(
     legacy_native=False,
     activity=False,
 ):
-    auth, devices = identity.lock_session_devices(session, principal)
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     if entity_type is not None and entity_type not in ENTITY_TYPES:
         raise DomainError("INVALID_AUDIT_FILTER", "감사 대상 종류를 확인해 주세요.", 422)
     if action is not None and action not in ACTIONS:
@@ -186,13 +184,7 @@ def list_events(
             )
         )
     if legacy_native:
-        from sallimbook.audit import legacy_native as vocabulary
-
-        query = query.where(
-            AuditEvent.entity_type.in_(vocabulary.ENTITY_TYPES),
-            AuditEvent.action.in_(vocabulary.ACTIONS),
-            AuditEvent.safe_diff["changed_fields"].contained_by(sorted(vocabulary.KNOWN_FIELDS)),
-        )
+        pass
     for column, value in (
         (AuditEvent.entity_type, entity_type),
         (AuditEvent.entity_id, entity_id),
@@ -230,6 +222,4 @@ def list_events(
         from sallimbook.audit.activity import project_activity
 
         result = project_activity(session, principal.household_id, items, next_cursor)
-    identity.validate_locked_session(principal, auth, devices[principal.device_id])
-    session.commit()
     return result
