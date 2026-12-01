@@ -1,441 +1,360 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { formatKrwShort } from "./krwShort";
+import { useId, useRef, useState } from "react";
+import { formatKrw, formatKrwCompact, parseKrwBigInt } from "./format";
 
-/** Pixel geometry only: a rounded Number is enough to place a mark; labels use the strings. */
-const plot = (value: string) => Number(BigInt(value));
-
-/** Round gridline values (1, 2 or 5 times a power of ten) covering `low` to `high`. */
-function niceTicks(low: number, high: number, wanted = 4): number[] {
-  const raw = (high - low || Math.abs(high) || 1) / (wanted - 1);
-  const magnitude = 10 ** Math.floor(Math.log10(raw));
-  const unit = raw / magnitude;
-  const step = (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * magnitude;
-  const ticks = [];
-  for (let value = Math.floor(low / step) * step; value < high + step; value += step)
-    ticks.push(value);
-  return ticks;
-}
-
-/** A short axis label such as "6.2억" or "300만"; exact amounts live in the tooltip and table. */
-function axisLabel(value: number): string {
-  const size = Math.abs(value);
-  if (size >= 1e8) return `${parseFloat((value / 1e8).toFixed(2))}억`;
-  if (size >= 1e4) return `${Math.round(value / 1e4).toLocaleString("ko-KR")}만`;
-  return Math.round(value).toLocaleString("ko-KR");
-}
-
-function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const measure = () => setWidth(element.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, width] as const;
-}
-
-type Tip = { x: number; y: number; lines: ReactNode } | null;
-function Tooltip({ tip, width }: { tip: Tip; width: number }) {
-  if (!tip) return null;
-  const x = Math.max(84, Math.min(width - 84, tip.x));
-  return (
-    <div className="chart-tip" style={{ left: x, top: tip.y }} aria-hidden="true">
-      {tip.lines}
-    </div>
-  );
-}
-
-export type TrendPoint = {
-  key: string;
-  /** Short axis label, e.g. "11". */
-  tick: string;
-  /** Full label for the tooltip and the table, e.g. "2026년 11월". */
+export interface TrendPoint {
   label: string;
-  value: string | null;
-  /** A confirmed month draws a filled dot; an unconfirmed one a ring. */
-  solid: boolean;
-  detail?: string;
-};
+  valueKrw: string;
+  secondaryValueKrw?: string;
+}
 
-/** One series over time. Months without a value break the line instead of dropping to zero. */
-export function TrendLine({ points, title }: { points: TrendPoint[]; title: string }) {
-  const [ref, width] = useWidth();
-  const [active, setActive] = useState<number | null>(null);
-  const height = 210;
-  const left = 46;
-  const right = 14;
-  const top = 12;
-  const bottom = 26;
-  const known = points.flatMap((point) => (point.value === null ? [] : [plot(point.value)]));
-  if (known.length === 0) return <p className="muted">{title}를 그릴 금액이 아직 없어요.</p>;
-  const low = Math.min(...known);
-  const high = Math.max(...known);
-  const pad = Math.max((high - low) * 0.08, Math.abs(high) * 0.005, 1);
-  const ticks = niceTicks(low - pad, high + pad);
-  const from = ticks[0]!;
-  const to = ticks.at(-1)!;
-  const step = points.length > 1 ? (width - left - right) / (points.length - 1) : 0;
-  const x = (index: number) =>
-    points.length > 1 ? left + step * index : (left + width - right) / 2;
-  const y = (value: number) => top + (height - top - bottom) * (1 - (value - from) / (to - from));
-  // Consecutive known months form one stroke; a gap starts a new one.
-  const runs: number[][] = [];
-  points.forEach((point, index) => {
-    if (point.value === null) return;
-    const last = runs.at(-1);
-    if (last && last.at(-1) === index - 1) last.push(index);
-    else runs.push([index]);
-  });
-  const sparse = width < 520 ? Math.ceil(points.length / 5) : 1;
-  const shown = active === null ? null : points[active]!;
+/**
+ * Interactive responsive SVG area/line chart with touch tap/drag scrubbing
+ * and keyboard Left/Right arrow navigation.
+ */
+export function TrendLineChart({
+  points,
+  ariaLabel,
+  primaryLabel = "순자산",
+  height = 190,
+}: {
+  points: TrendPoint[];
+  ariaLabel: string;
+  primaryLabel?: string;
+  height?: number;
+}) {
+  const gradId = useId();
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+
+  if (points.length === 0) {
+    return (
+      <div className="flex h-40 items-center justify-center rounded-2xl bg-[var(--surface-subtle)] text-sm text-[var(--text-muted)]">
+        표시할 추이 데이터가 아직 없어요.
+      </div>
+    );
+  }
+
+  const nums = points.map((p) => Number(parseKrwBigInt(p.valueKrw)));
+  const minVal = Math.min(...nums);
+  const maxVal = Math.max(...nums);
+  const pad =
+    maxVal === minVal ? Math.max(Math.abs(maxVal) * 0.1, 1_000_000) : (maxVal - minVal) * 0.14;
+  const domainMin = minVal - pad;
+  const domainMax = maxVal + pad;
+  const range = domainMax - domainMin || 1;
+
+  const width = 560;
+  const padL = 54;
+  const padR = 16;
+  const padT = 18;
+  const padB = 28;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const xOf = (i: number) =>
+    points.length === 1 ? padL + plotW / 2 : padL + (i / (points.length - 1)) * plotW;
+  const yOf = (val: number) => padT + plotH - ((val - domainMin) / range) * plotH;
+
+  const coords = nums.map((v, i) => ({ x: xOf(i), y: yOf(v), v }));
+  const firstCoord = coords[0]!;
+  const lastCoord = coords[coords.length - 1]!;
+  const lineD = coords
+    .map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
+    .join(" ");
+  const areaD = `${lineD} L${lastCoord.x.toFixed(1)},${(padT + plotH).toFixed(1)} L${firstCoord.x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+
+  const yTicks = [domainMax, (domainMax + domainMin) / 2, domainMin];
+  const activeIdx =
+    selectedIndex !== null && selectedIndex < points.length ? selectedIndex : points.length - 1;
+  const activePoint = points[activeIdx] ?? points[0]!;
+  const activeCoord = coords[activeIdx] ?? firstCoord;
+
+  const selectFromClientX = (clientX: number) => {
+    const el = svgRef.current;
+    if (!el || points.length <= 1) return;
+    const rect = el.getBoundingClientRect();
+    const ratioX = ((clientX - rect.left) / rect.width) * width;
+    const rel = Math.max(0, Math.min(1, (ratioX - padL) / plotW));
+    const idx = Math.round(rel * (points.length - 1));
+    setSelectedIndex(idx);
+  };
+
   return (
-    <div className="chart" ref={ref}>
-      {width > 0 && (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+        <span className="text-xs font-medium text-[var(--text-muted)]">
+          {activePoint.label} · {primaryLabel}
+        </span>
+        <span className="text-base font-bold text-[var(--text)] tabular-nums">
+          {formatKrw(activePoint.valueKrw)}
+        </span>
+      </div>
+      <div
+        role="slider"
+        aria-label={ariaLabel}
+        aria-valuemin={0}
+        aria-valuemax={Math.max(0, points.length - 1)}
+        aria-valuenow={activeIdx}
+        aria-valuetext={`${activePoint.label} ${primaryLabel} ${formatKrw(activePoint.valueKrw)}`}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            setSelectedIndex((prev) => Math.max(0, (prev ?? points.length - 1) - 1));
+          } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            setSelectedIndex((prev) =>
+              Math.min(points.length - 1, (prev ?? points.length - 1) + 1),
+            );
+          }
+        }}
+        className="w-full touch-pan-y select-none rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+      >
         <svg
+          ref={svgRef}
           viewBox={`0 0 ${width} ${height}`}
-          height={height}
-          role="img"
-          aria-label={title}
-          onPointerMove={(event) => {
-            const box = event.currentTarget.getBoundingClientRect();
-            const index = step ? Math.round((event.clientX - box.left - left) / step) : 0;
-            setActive(Math.max(0, Math.min(points.length - 1, index)));
+          className="h-auto w-full overflow-visible"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            selectFromClientX(e.clientX);
           }}
-          onPointerLeave={() => setActive(null)}
+          onPointerMove={(e) => {
+            if (e.buttons > 0 || e.pointerType === "mouse") {
+              selectFromClientX(e.clientX);
+            }
+          }}
         >
-          {ticks.map((value) => (
-            <g key={value}>
-              <line
-                className="chart-grid"
-                x1={left}
-                x2={width - right}
-                y1={y(value)}
-                y2={y(value)}
-              />
-              <text className="chart-axis" x={left - 8} y={y(value) + 4} textAnchor="end">
-                {axisLabel(value)}
-              </text>
-            </g>
-          ))}
-          {points.map(
-            (point, index) =>
-              (points.length - 1 - index) % sparse === 0 && (
-                <text
-                  key={point.key}
-                  className="chart-axis"
-                  x={x(index)}
-                  y={height - 6}
-                  textAnchor="middle"
-                >
-                  {point.tick}
-                </text>
-              ),
-          )}
-          {runs.map((run) => {
-            const path = run.map((index) => `${x(index)},${y(plot(points[index]!.value!))}`);
+          <defs>
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.24" />
+              <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
+
+          {/* Horizontal grid lines + Y axis labels */}
+          {yTicks.map((tick, i) => {
+            const y = yOf(tick);
             return (
-              <g key={run[0]}>
-                {run.length > 1 && (
-                  <path
-                    className="chart-area"
-                    d={`M${path.join("L")}L${x(run.at(-1)!)},${height - bottom}L${x(run[0]!)},${height - bottom}Z`}
-                  />
-                )}
-                <path className="chart-line" d={`M${path.join("L")}`} />
+              <g key={i}>
+                <line
+                  x1={padL}
+                  x2={width - padR}
+                  y1={y}
+                  y2={y}
+                  stroke="var(--border)"
+                  strokeDasharray={i === 2 ? undefined : "3 3"}
+                  strokeWidth="1"
+                />
+                <text
+                  x={padL - 8}
+                  y={y + 4}
+                  textAnchor="end"
+                  fontSize="11"
+                  fill="var(--text-muted)"
+                  className="tabular-nums"
+                >
+                  {formatKrwCompact(Math.round(tick))}
+                </text>
               </g>
             );
           })}
-          {active !== null && shown!.value !== null && (
-            <line
-              className="chart-cross"
-              x1={x(active)}
-              x2={x(active)}
-              y1={top}
-              y2={height - bottom}
+
+          {/* Area & Line */}
+          {points.length > 1 && <path d={areaD} fill={`url(#${gradId})`} />}
+          {points.length > 1 && (
+            <path
+              d={lineD}
+              fill="none"
+              stroke="var(--accent)"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
           )}
-          {points.map(
-            (point, index) =>
-              point.value !== null && (
-                <circle
-                  key={point.key}
-                  className={point.solid ? "chart-dot" : "chart-dot chart-dot-open"}
-                  cx={x(index)}
-                  cy={y(plot(point.value))}
-                  r={index === points.length - 1 ? 5 : 4}
-                />
-              ),
-          )}
-        </svg>
-      )}
-      <Tooltip
-        width={width}
-        tip={
-          shown
-            ? {
-                x: x(active!),
-                y: shown.value === null ? height / 2 : y(plot(shown.value)),
-                lines: (
-                  <>
-                    {shown.label}
-                    {shown.detail ? ` · ${shown.detail}` : ""}
-                    <br />
-                    <b>{shown.value === null ? "금액 없음" : formatKrwShort(shown.value)}</b>
-                  </>
-                ),
-              }
-            : null
-        }
-      />
-    </div>
-  );
-}
 
-export type Bar = {
-  key: string;
-  tick: string;
-  label: string;
-  /** Null draws no bar: the month has nothing to show, which is not zero. */
-  value: string | null;
-  note?: string;
-};
+          {/* Active vertical guide + highlight dot */}
+          <line
+            x1={activeCoord.x}
+            x2={activeCoord.x}
+            y1={padT}
+            y2={padT + plotH}
+            stroke="var(--accent)"
+            strokeOpacity="0.35"
+            strokeDasharray="3 3"
+          />
+          <circle
+            cx={activeCoord.x}
+            cy={activeCoord.y}
+            r="5.5"
+            fill="var(--surface)"
+            stroke="var(--accent)"
+            strokeWidth="3"
+          />
 
-/** One small series of bars from a zero baseline; a negative value hangs below it. */
-export function BarSeries({ bars, title }: { bars: Bar[]; title: string }) {
-  const [ref, width] = useWidth();
-  const [active, setActive] = useState<number | null>(null);
-  const height = 104;
-  const top = 18;
-  const bottom = 20;
-  const values = bars.map((bar) => (bar.value === null ? 0 : plot(bar.value)));
-  const high = Math.max(0, ...values);
-  const low = Math.min(0, ...values);
-  const span = high - low || 1;
-  const zero = top + (height - top - bottom) * (high / span);
-  const slot = bars.length ? width / bars.length : 0;
-  const thick = Math.max(4, Math.min(24, slot - 4));
-  const sparse = bars.length > 6 ? 3 : 1;
-  const last = bars.length - 1;
-  const shown = active === null ? null : bars[active]!;
-  // The bars carry no visible numbers, so the accessible name states every value.
-  const spoken = `${title}: ${bars
-    .map((bar) => `${bar.label} ${bar.value === null ? "없음" : formatKrwShort(bar.value)}`)
-    .join(", ")}`;
-  return (
-    <div className="chart" ref={ref}>
-      {width > 0 && (
-        <svg viewBox={`0 0 ${width} ${height}`} height={height} role="img" aria-label={spoken}>
-          <line className="chart-base" x1={0} x2={width} y1={zero} y2={zero} />
-          {bars.map((bar, index) => {
-            const center = slot * index + slot / 2;
-            const size = (Math.abs(values[index]!) / span) * (height - top - bottom);
-            const up = values[index]! >= 0;
-            const edge = up ? zero - size : zero + size;
-            const round = Math.min(4, size);
+          {/* X axis labels (first, middle, last) */}
+          {points.map((pt, i) => {
+            const show =
+              points.length <= 6 ||
+              i === 0 ||
+              i === points.length - 1 ||
+              i === Math.floor(points.length / 2);
+            if (!show) return null;
             return (
-              <g key={bar.key}>
-                {bar.value !== null && size > 0 && (
-                  <path
-                    className={index === last ? "chart-bar chart-bar-now" : "chart-bar"}
-                    d={
-                      up
-                        ? `M${center - thick / 2},${zero}V${edge + round}q0,${-round} ${round},${-round}H${center + thick / 2 - round}q${round},0 ${round},${round}V${zero}Z`
-                        : `M${center - thick / 2},${zero}V${edge - round}q0,${round} ${round},${round}H${center + thick / 2 - round}q${round},0 ${round},${-round}V${zero}Z`
-                    }
-                  />
-                )}
-                {(index % sparse === 0 || index === last) && (
-                  <text className="chart-axis" x={center} y={height - 5} textAnchor="middle">
-                    {bar.tick}
-                  </text>
-                )}
-                <rect
-                  x={slot * index}
-                  y={0}
-                  width={slot}
-                  height={height}
-                  fill="transparent"
-                  onPointerEnter={() => setActive(index)}
-                  onPointerLeave={() => setActive(null)}
-                />
-              </g>
-            );
-          })}
-        </svg>
-      )}
-      <Tooltip
-        width={width}
-        tip={
-          shown
-            ? {
-                x: slot * active! + slot / 2,
-                y: top,
-                lines: (
-                  <>
-                    {shown.label}
-                    <br />
-                    <b>{shown.value === null ? "계산할 기록 없음" : formatKrwShort(shown.value)}</b>
-                    {shown.note && (
-                      <>
-                        <br />
-                        {shown.note}
-                      </>
-                    )}
-                  </>
-                ),
-              }
-            : null
-        }
-      />
-    </div>
-  );
-}
-
-export type Segment = { name: string; value: string; tone: string };
-export type Column = { key: string; tick: string; label: string; segments: Segment[] };
-
-/** Stacked columns from zero with a 2px gap between segments; the legend names each tone. */
-export function StackedColumns({ columns, title }: { columns: Column[]; title: string }) {
-  const [ref, width] = useWidth();
-  const [active, setActive] = useState<number | null>(null);
-  const height = 250;
-  const left = 46;
-  const top = 12;
-  const bottom = 26;
-  const totals = columns.map((column) =>
-    column.segments.reduce((sum, segment) => sum + Math.max(0, plot(segment.value)), 0),
-  );
-  const ticks = niceTicks(0, Math.max(1, ...totals));
-  const high = ticks.at(-1)!;
-  const slot = columns.length ? (width - left) / columns.length : 0;
-  const thick = Math.max(4, Math.min(24, slot - 6));
-  const y = (value: number) => top + (height - top - bottom) * (1 - value / high);
-  const sparse = width < 520 ? 3 : 1;
-  const shown = active === null ? null : columns[active]!;
-  return (
-    <div className="chart" ref={ref}>
-      {width > 0 && (
-        <svg viewBox={`0 0 ${width} ${height}`} height={height} role="img" aria-label={title}>
-          {ticks.map((value) => (
-            <g key={value}>
-              <line
-                className={value ? "chart-grid" : "chart-base"}
-                x1={left}
-                x2={width}
-                y1={y(value)}
-                y2={y(value)}
-              />
-              <text className="chart-axis" x={left - 8} y={y(value) + 4} textAnchor="end">
-                {axisLabel(value)}
+              <text
+                key={pt.label}
+                x={xOf(i)}
+                y={height - 6}
+                textAnchor={i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}
+                fontSize="11"
+                fill={i === activeIdx ? "var(--text)" : "var(--text-muted)"}
+                fontWeight={i === activeIdx ? "600" : "400"}
+              >
+                {pt.label.slice(2)}
               </text>
-            </g>
-          ))}
-          {columns.map((column, index) => {
-            const center = left + slot * index + slot / 2;
-            let base = 0;
-            const drawn = column.segments.filter((segment) => plot(segment.value) > 0);
-            return (
-              <g key={column.key}>
-                {drawn.map((segment, order) => {
-                  const start = y(base);
-                  base += plot(segment.value);
-                  const end = y(base) + (order < drawn.length - 1 ? 2 : 0);
-                  const round = order === drawn.length - 1 ? Math.min(4, start - end) : 0;
-                  return (
-                    <path
-                      key={segment.name}
-                      className={`chart-tone-${segment.tone}`}
-                      d={`M${center - thick / 2},${start}V${end + round}q0,${-round} ${round},${-round}H${center + thick / 2 - round}q${round},0 ${round},${round}V${start}Z`}
-                    />
-                  );
-                })}
-                {(width >= 520 || (columns.length - 1 - index) % sparse === 0) && (
-                  <text className="chart-axis" x={center} y={height - 6} textAnchor="middle">
-                    {column.tick}
-                  </text>
-                )}
-                <rect
-                  x={left + slot * index}
-                  y={0}
-                  width={slot}
-                  height={height - bottom}
-                  fill="transparent"
-                  onPointerEnter={() => setActive(index)}
-                  onPointerLeave={() => setActive(null)}
-                />
-              </g>
             );
           })}
         </svg>
-      )}
-      <Tooltip
-        width={width}
-        tip={
-          shown
-            ? {
-                x: left + slot * active! + slot / 2,
-                y: y(totals[active!]!),
-                lines: (
-                  <>
-                    {shown.label}
-                    {shown.segments
-                      .slice()
-                      .reverse()
-                      .map((segment) => (
-                        <span key={segment.name}>
-                          <br />
-                          {segment.name} <b>{formatKrwShort(segment.value)}</b>
-                        </span>
-                      ))}
-                  </>
-                ),
-              }
-            : null
-        }
-      />
+      </div>
     </div>
   );
 }
 
-/** One horizontal bar split by share, with its legend as a list of exact amounts. */
-export function ShareBar({
-  segments,
-  label,
-  amount,
+/** Dual bar chart for monthly income vs spending comparison. */
+export function DualBarChart({
+  items,
+  primaryLabel = "수입",
+  secondaryLabel = "지출",
+  ariaLabel = "월별 비교 차트",
 }: {
-  segments: Segment[];
-  label: string;
-  amount: (value: string) => ReactNode;
+  items: Array<{ label: string; primaryKrw: string; secondaryKrw: string }>;
+  primaryLabel?: string;
+  secondaryLabel?: string;
+  ariaLabel?: string;
 }) {
-  const id = useId();
-  const drawn = segments.filter((segment) => plot(segment.value) > 0);
+  const [selected, setSelected] = useState<number>(Math.max(0, items.length - 1));
+
+  if (items.length === 0) {
+    return (
+      <div className="flex h-40 items-center justify-center rounded-2xl bg-[var(--surface-subtle)] text-sm text-[var(--text-muted)]">
+        표시할 월별 데이터가 없어요.
+      </div>
+    );
+  }
+
+  const maxVal = Math.max(
+    1,
+    ...items.flatMap((it) => [
+      Math.max(0, Number(parseKrwBigInt(it.primaryKrw))),
+      Math.max(0, Number(parseKrwBigInt(it.secondaryKrw))),
+    ]),
+  );
+
+  const safeIdx = Math.min(selected, items.length - 1);
+  const cur = items[safeIdx] ?? items[0]!;
+
   return (
-    <>
-      <div className="share-bar" role="img" aria-labelledby={id}>
-        {drawn.map((segment) => (
-          <span
-            key={segment.name}
-            className={`chart-tone-${segment.tone}`}
-            style={{ flexGrow: plot(segment.value) }}
+    <div className="space-y-3" role="region" aria-label={ariaLabel}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="font-semibold text-[var(--text)]">{cur.label}</span>
+        <div className="flex items-center gap-3 tabular-nums">
+          <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+            <span className="h-2.5 w-2.5 rounded-full bg-[var(--accent)]" />
+            {primaryLabel}{" "}
+            <strong className="text-[var(--text)]">{formatKrw(cur.primaryKrw)}</strong>
+          </span>
+          <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+            <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+            {secondaryLabel}{" "}
+            <strong className="text-[var(--text)]">{formatKrw(cur.secondaryKrw)}</strong>
+          </span>
+        </div>
+      </div>
+
+      <div
+        className="grid h-36 items-end gap-1.5 pt-2"
+        style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
+      >
+        {items.map((it, idx) => {
+          const pH = Math.max(
+            4,
+            Math.round((Math.max(0, Number(parseKrwBigInt(it.primaryKrw))) / maxVal) * 100),
+          );
+          const sH = Math.max(
+            4,
+            Math.round((Math.max(0, Number(parseKrwBigInt(it.secondaryKrw))) / maxVal) * 100),
+          );
+          const active = idx === safeIdx;
+          return (
+            <button
+              key={it.label}
+              type="button"
+              onClick={() => setSelected(idx)}
+              className={`group flex h-full flex-col items-center justify-end gap-1 rounded-xl px-0.5 py-1 transition-colors ${
+                active ? "bg-[var(--surface-subtle)]" : "hover:bg-[var(--surface-subtle)]/60"
+              }`}
+              aria-label={`${it.label} ${primaryLabel} ${formatKrw(it.primaryKrw)}, ${secondaryLabel} ${formatKrw(it.secondaryKrw)}`}
+            >
+              <div className="flex h-full w-full items-end justify-center gap-0.5">
+                <div
+                  className="w-2.5 rounded-t-md bg-[var(--accent)] transition-all"
+                  style={{ height: `${pH}%`, opacity: active ? 1 : 0.72 }}
+                />
+                <div
+                  className="w-2.5 rounded-t-md bg-amber-500 transition-all"
+                  style={{ height: `${sH}%`, opacity: active ? 1 : 0.68 }}
+                />
+              </div>
+              <span
+                className={`text-[10px] tabular-nums ${
+                  active ? "font-bold text-[var(--text)]" : "text-[var(--text-muted)]"
+                }`}
+              >
+                {it.label.slice(-2)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+const SEGMENT_COLORS = ["#22675f", "#3b82f6", "#f59e0b", "#8b5cf6", "#ec4899", "#64748b"];
+
+/** Proportional horizontal share bar for asset mix or per-owner breakdown. */
+export function ShareBar({ items }: { items: Array<{ label: string; valueKrw: string }> }) {
+  const positive = items
+    .map((it, idx) => ({
+      ...it,
+      num: Math.max(0, Number(parseKrwBigInt(it.valueKrw))),
+      color: SEGMENT_COLORS[idx % SEGMENT_COLORS.length],
+    }))
+    .filter((it) => it.num > 0);
+  const total = positive.reduce((acc, it) => acc + it.num, 0);
+  if (total <= 0) return null;
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+        {positive.map((seg) => (
+          <div
+            key={seg.label}
+            style={{ width: `${(seg.num / total) * 100}%`, backgroundColor: seg.color }}
+            title={`${seg.label}: ${formatKrw(seg.valueKrw)}`}
           />
         ))}
       </div>
-      <dl className="share-keys" id={id} aria-label={label}>
-        {segments.map((segment) => (
-          <div key={segment.name}>
-            <dt>
-              <i className={`chart-tone-${segment.tone}`} aria-hidden="true" />
-              {segment.name}
-            </dt>
-            <dd>{amount(segment.value)}</dd>
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
+        {positive.map((seg) => (
+          <div key={seg.label} className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: seg.color }} />
+            <span className="text-[var(--text-secondary)]">{seg.label}</span>
+            <span className="font-semibold text-[var(--text)] tabular-nums">
+              {Math.round((seg.num / total) * 100)}%
+            </span>
           </div>
         ))}
-      </dl>
-    </>
+      </div>
+    </div>
   );
 }

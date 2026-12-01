@@ -1,238 +1,21 @@
 import { Capacitor } from "@capacitor/core";
 import { createApiClient } from "@sallimbook/api-client";
 import type { components } from "@sallimbook/api-client";
+import { isNativeAuth, nativeAuth, NativeBridgeError } from "./nativeAuth";
 
-// The generated client includes credentials and disables response caching. Keep the same origin.
-export const apiClient = createApiClient();
+export type ErrorResponse = components["schemas"]["ErrorResponse"];
 
-const knownCodes = [
-  "PERSON_UNAVAILABLE",
-  "PEOPLE_CLIENT_REQUIRED",
-  "PLAN_CLIENT_REQUIRED",
-  "MEMBER_PERSON_MANAGED",
-  "SETUP_UNAVAILABLE",
-  "SETUP_COMPLETE",
-  "INVALID_CONNECTION_CODE",
-  "INVALID_CURSOR",
-  "INVALID_AUDIT_FILTER",
-  "AUDIT_METADATA_INVALID",
-  "EXPORT_BUSY",
-  "EXPORT_TIMEOUT",
-  "EXPORT_TOO_LARGE",
-  "EXPORT_DOCUMENT_CHANGED",
-  "EXPORT_CONFLICT",
-  "CARD_SECRET_PROTECTED",
-  "VAULT_ACCESS_DENIED",
-  "VAULT_ALREADY_ENROLLED",
-  "VAULT_ALREADY_INITIALIZED",
-  "VAULT_ALREADY_PREPARED",
-  "VAULT_GENERATION_CONFLICT",
-  "VAULT_KEY_VERSION_CONFLICT",
-  "VAULT_CLIENT_UPGRADE_REQUIRED",
-  "VAULT_LAST_MEMBER",
-  "VAULT_MEMBER_UNAVAILABLE",
-  "VAULT_NONCE_REUSED",
-  "VAULT_NOT_INITIALIZED",
-  "VAULT_NOT_PREPARED",
-  "VAULT_ROTATION_INCOMPLETE",
-  "VAULT_ROTATION_IN_PROGRESS",
-  "VAULT_ROTATION_REQUIRED",
-  "VAULT_ROTATION_SNAPSHOT_CONFLICT",
-  "VAULT_ROTATION_UNAVAILABLE",
-  "VAULT_SALT_REUSED",
-  "VAULT_SECRET_NOT_SET",
-  "VAULT_SHARE_PENDING",
-  "VAULT_SHARE_TARGET",
-  "VAULT_SHARE_UNAVAILABLE",
-  "VAULT_STATE_CONFLICT",
-  "VAULT_VERSION_EXHAUSTED",
-  "DOCUMENT_STORAGE_QUOTA_EXCEEDED",
-  "DOCUMENT_STORAGE_CAPACITY_UNAVAILABLE",
-  "DOCUMENT_UPLOAD_BUSY",
-  "APPLIANCE_IN_USE",
-  "CONSUMABLE_IN_USE",
-  "CONSUMABLE_ORDER_STATE_CONFLICT",
-  "APPLIANCE_CONSUMABLE_IN_USE",
-  "INVALID_DOCUMENT_TARGET",
-  "DOCUMENT_UNAVAILABLE",
-  "DOCUMENT_UPLOAD_EXPIRED",
-  "DOCUMENT_UNLINKED",
-  "DOCUMENT_ALREADY_LINKED",
-  "DOCUMENT_CONTENT_MISMATCH",
-  "DOCUMENT_CONTENT_EXISTS",
-  "DOCUMENT_NOT_READY",
-  "DOCUMENT_LINK_ENDED",
-  "DOCUMENT_CONTENT_TYPE",
-  "DOCUMENT_CONTENT_LENGTH",
-  "DOCUMENT_TOO_LARGE",
-  "DOCUMENT_UPLOAD_TIMEOUT",
-  "DOCUMENT_UNSAFE",
-  "DOCUMENT_IMAGE_UNSUPPORTED",
-  "DOCUMENT_TOO_COMPLEX",
-  "DOCUMENT_MALWARE",
-  "DOCUMENT_CARD_DATA",
-  "DOCUMENT_UNREADABLE",
-  "DOCUMENT_SCAN_UNAVAILABLE",
-  "DOCUMENT_OCR_UNAVAILABLE",
-  "DOCUMENT_STORAGE_UNAVAILABLE",
-  "INVALID_HOMECARE_DATE",
-  "INVALID_HOMECARE_INPUT",
-  "APPLIANCE_UNAVAILABLE",
-  "CONSUMABLE_UNAVAILABLE",
-  "APPLIANCE_CONSUMABLE_UNAVAILABLE",
-  "CONSUMABLE_SKU_EXISTS",
-  "CONSUMABLE_UNIT_IN_USE",
-  "APPLIANCE_CONSUMABLE_EXISTS",
-  "INSUFFICIENT_STOCK",
-  "STOCK_LIMIT_EXCEEDED",
-  "INVALID_STOCK_REVERSAL",
-  "STOCK_MOVEMENT_ALREADY_REVERSED",
-  "REPLACEMENT_CANCEL_REQUIRED",
-  "RETURN_EXCEEDS_ALLOCATION",
-  "INSURANCE_PAYOUT_HAS_RETURNS",
-  "CLAIM_ALLOCATION_MISMATCH",
-  "INVALID_SUBMISSION_DATE",
-  "MEDICAL_EXPENSE_UNAVAILABLE",
-  "MEDICAL_EXPENSE_IN_CLAIM",
-  "MEDICAL_EXPENSE_HAS_REFUNDS",
-  "PRESCRIPTION_HAS_NO_PAYMENT",
-  "EVENT_ALREADY_VOID",
-  "APP_LOCKED",
-  "UNAUTHENTICATED",
-  "REAUTHENTICATION_REQUIRED",
-  "CSRF_FAILED",
-  "FORBIDDEN",
-  "ORIGIN_REJECTED",
-  "WRONG_AUTH_TRANSPORT",
-  "AMBIGUOUS_AUTH",
-  "RATE_LIMITED",
-  "HOUSEHOLD_FULL",
-  "LOGIN_UNAVAILABLE",
-  "INVALID_INVITATION",
-  "REGISTRATION_CONFLICT",
-  "VERSION_REQUIRED",
-  "INVALID_VERSION",
-  "VERSION_CONFLICT",
-  "NOT_FOUND",
-  "VALIDATION_ERROR",
-  "JSON_REQUIRED",
-  "NETWORK_UNAVAILABLE",
-  "REQUEST_FAILED",
-  "REQUEST_CANCELLED",
-  "NATIVE_AUTH_UNAVAILABLE",
-  "ALREADY_AUTHENTICATED",
-  "NATIVE_KEY_INVALIDATED",
-  "PASSKEY_UNSUPPORTED",
-  "PASSKEY_CANCELLED",
-  "PASSKEY_EXPIRED",
-  "PASSKEY_FAILED",
-  "PASSKEY_CONFIGURATION_INVALID",
-  "PASSKEY_VERIFICATION_FAILED",
-  "PASSKEY_REQUIRED",
-  "CREDENTIAL_UNAVAILABLE",
-  "STEP_UP_REQUIRED",
-  "PASSKEYS_DISABLED",
-  "REAUTHENTICATION_FAILED",
-  "OWNER_UNAVAILABLE",
-  "INVALID_ASSET",
-  "ASSET_IN_USE",
-  "ASSET_KIND_IN_USE",
-  "ASSET_UNAVAILABLE",
-  "FINANCIAL_ASSET_REQUIRED",
-  "ASSET_ALREADY_LINKED",
-  "INVALID_ACCOUNT",
-  "ACCOUNT_NUMBER_NOT_SET",
-  "FIELD_ENCRYPTION_UNAVAILABLE",
-  "ACCOUNT_NUMBER_UNAVAILABLE",
-  "INVALID_ACCOUNT_DATES",
-  "INVALID_IDEMPOTENCY_KEY",
-  "IDEMPOTENCY_CONFLICT",
-  "OPERATION_IN_PROGRESS",
-  "MONTH_NOT_FOUND",
-  "MONTH_ALREADY_EXISTS",
-  "MONTH_CONFIRMED",
-  "MONTH_NOT_CONFIRMED",
-  "REVISION_CONFLICT",
-  "VALUE_CONFLICT",
-  "INVALID_AS_OF_DATE",
-  "NO_CARRIED_VALUE",
-  "MONTH_SCOPE_CHANGED",
-  "MONTH_UNVERIFIED",
-  "AS_OF_DATE_ACK_REQUIRED",
-  "SCOPE_ACK_REQUIRED",
-  "INVALID_PAGE_SIZE",
-  "TOTAL_OUT_OF_RANGE",
-  "INVALID_OCCURRED_DATE",
-  "ACCOUNT_UNAVAILABLE",
-  "MEMBER_UNAVAILABLE",
-  "INCOME_HAS_RETURNS",
-  "INVALID_CASH_KIND",
-  "MEMBER_REQUIRED",
-  "INVALID_REVERSAL",
-  "RETURN_EXCEEDS_ORIGINAL",
-  "SOURCE_DOMAIN_REQUIRED",
-  "INCOME_VOID",
-  "INCOME_DUPLICATE_SUSPECTED",
-  "INVALID_INCOME",
-  "INVALID_CONVERSION",
-  "CONVERSION_TOTAL_MISMATCH",
-  "INCOMPLETE_CONVERSION",
-  "AMOUNT_OUT_OF_RANGE",
-  "INVALID_CARD",
-  "INVALID_CARD_DATES",
-  "CARD_IN_USE",
-  "PAYMENT_LINK_CONFIRMATION_REQUIRED",
-  "PAYMENT_LINKS_CHANGED",
-  "INVALID_COMPARISON_RANGE",
-  "INVALID_COMPARISON_FILTERS",
-  "INVALID_TREND_RANGE",
-  "LOAN_UNAVAILABLE",
-  "CARD_UNAVAILABLE",
-  "RULE_PERIOD_OVERLAP",
-  "PAST_RULE_CHANGE",
-  "GENERATION_TOO_LARGE",
-  "OBLIGATION_SUPERSEDED",
-  "OBLIGATION_HAS_PAYMENT",
-  "INVALID_OBLIGATION_STATE",
-  "ACTUAL_PAYMENT_REQUIRED",
-  "OBLIGATION_CLOSED",
-  "INVALID_PAYMENT_SPLIT",
-  "VALUATION_ASSET_UNAVAILABLE",
-  "INVALID_INSURANCE_INPUT",
-  "POLICY_NUMBER_NOT_SET",
-  "POLICY_NUMBER_UNAVAILABLE",
-  "POLICY_UNAVAILABLE",
-  "RECURRING_RULE_UNAVAILABLE",
-  "PREMIUM_RULE_ALREADY_LINKED",
-  "INVALID_MEDICAL_DATES",
-  "MEDICAL_NODE_CYCLE",
-  "MEDICAL_NODE_IN_USE",
-  "INSURANCE_CASE_IN_USE",
-  "INSURANCE_POLICY_IN_USE",
-  "INSURANCE_ASSET_REQUIRED",
-  "ASSET_END_IN_FUTURE",
-  "MONTH_IN_FUTURE",
-  "PREVIOUS_MONTH_UNCONFIRMED",
-  "ACCOUNT_IN_USE",
-  "RULE_IN_USE",
-  "AUTH_BUSY",
-] as const;
-
-export type ApiErrorCode = (typeof knownCodes)[number];
-
-/** Deliberately retains no response body, submitted value or server-provided error message. */
 export class ApiError extends Error {
   readonly status: number;
-  readonly code: ApiErrorCode;
-  /** True when the failed request only read data, so the wording says it could not load. */
-  readonly read: boolean;
+  readonly code: string;
+  readonly fields?: string[];
 
-  constructor(status: number, code: ApiErrorCode, read = false) {
-    super(code);
+  constructor(status: number, code: string, message?: string, fields?: string[]) {
+    super(message || code);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
-    this.read = read;
+    this.fields = fields;
   }
 }
 
@@ -247,36 +30,442 @@ export function requireWebAuth(): void {
   if (Capacitor.isNativePlatform()) throw new ApiError(0, "NATIVE_AUTH_UNAVAILABLE");
 }
 
-export function apiErrorCode(received: unknown, status: number): ApiErrorCode {
-  return (
-    knownCodes.find((known) => known === received) ??
-    (status === 401 ? "UNAUTHENTICATED" : "REQUEST_FAILED")
-  );
+// Web CSRF + Session expiry hooks registered by AuthProvider
+let webCsrfToken: string | null = null;
+let csrfRefreshPromise: Promise<string | null> | null = null;
+let onUnauthorizedCallback: (() => void) | null = null;
+let onAppLockedCallback: (() => void) | null = null;
+
+export function setWebCsrfToken(token: string | null): void {
+  webCsrfToken = token;
 }
 
-export function toApiError(error: unknown): ApiError {
-  if (error instanceof ApiError) return error;
-  if (error instanceof DOMException && error.name === "AbortError")
-    return new ApiError(0, "REQUEST_CANCELLED");
-  return new ApiError(0, error instanceof TypeError ? "NETWORK_UNAVAILABLE" : "REQUEST_FAILED");
+export function getWebCsrfToken(): string | null {
+  return webCsrfToken;
 }
+
+export function registerAuthHooks(hooks: {
+  onUnauthorized: () => void;
+  onAppLocked: () => void;
+}): () => void {
+  onUnauthorizedCallback = hooks.onUnauthorized;
+  onAppLockedCallback = hooks.onAppLocked;
+  return () => {
+    if (onUnauthorizedCallback === hooks.onUnauthorized) onUnauthorizedCallback = null;
+    if (onAppLockedCallback === hooks.onAppLocked) onAppLockedCallback = null;
+  };
+}
+
+async function refreshWebCsrf(): Promise<string | null> {
+  if (csrfRefreshPromise) return csrfRefreshPromise;
+  csrfRefreshPromise = (async () => {
+    try {
+      const res = await fetch("/api/v1/auth/web/csrf", {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!res.ok) return null;
+      const body = (await res.json()) as { csrf_token?: string };
+      webCsrfToken = body.csrf_token ?? null;
+      return webCsrfToken;
+    } catch {
+      return null;
+    } finally {
+      csrfRefreshPromise = null;
+    }
+  })();
+  return csrfRefreshPromise;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function isBinaryDownloadPath(path: string): boolean {
+  return path.includes("/download") || path.startsWith("/api/v1/exports");
+}
+
+function normalizePath(input: RequestInfo | URL): string {
+  if (typeof input === "string") {
+    if (input.startsWith("http://") || input.startsWith("https://")) {
+      const parsed = new URL(input);
+      return `${parsed.pathname}${parsed.search}`;
+    }
+    return input;
+  }
+  if (input instanceof URL) {
+    return `${input.pathname}${input.search}`;
+  }
+  const parsed = new URL(input.url, window.location.origin);
+  return `${parsed.pathname}${parsed.search}`;
+}
+
+async function extractRequestPayload(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<{
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  path: string;
+  headers: Record<string, string>;
+  bodyText?: string;
+  bodyBase64?: string;
+}> {
+  const req = input instanceof Request ? input : null;
+  const rawMethod = (init?.method ?? req?.method ?? "GET").toUpperCase();
+  const method = (
+    ["GET", "POST", "PUT", "PATCH", "DELETE"].includes(rawMethod) ? rawMethod : "GET"
+  ) as "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  const path = normalizePath(input);
+  const headerObj = new Headers(req?.headers);
+  if (init?.headers) {
+    new Headers(init.headers).forEach((value, key) => headerObj.set(key, value));
+  }
+  const headers: Record<string, string> = {};
+  headerObj.forEach((value, key) => {
+    headers[key] = value;
+  });
+
+  let bodyText: string | undefined;
+  let bodyBase64: string | undefined;
+
+  const rawBody = init?.body;
+  if (rawBody !== undefined && rawBody !== null) {
+    if (typeof rawBody === "string") {
+      bodyText = rawBody;
+    } else if (rawBody instanceof ArrayBuffer) {
+      bodyBase64 = bytesToBase64(new Uint8Array(rawBody));
+    } else if (ArrayBuffer.isView(rawBody)) {
+      bodyBase64 = bytesToBase64(
+        new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength),
+      );
+    } else if (rawBody instanceof Blob) {
+      const buf = await rawBody.arrayBuffer();
+      bodyBase64 = bytesToBase64(new Uint8Array(buf));
+    } else {
+      bodyText = String(rawBody);
+    }
+  } else if (req && method !== "GET" && method !== "DELETE") {
+    const contentType = headers["content-type"] ?? headers["Content-Type"] ?? "";
+    if (
+      contentType.includes("application/json") ||
+      contentType.startsWith("text/") ||
+      contentType === ""
+    ) {
+      const text = await req.clone().text();
+      if (text.length > 0) bodyText = text;
+    } else {
+      const buf = await req.clone().arrayBuffer();
+      if (buf.byteLength > 0) bodyBase64 = bytesToBase64(new Uint8Array(buf));
+    }
+  }
+
+  return { method, path, headers, bodyText, bodyBase64 };
+}
+
+/**
+ * Unified Fetch adapter:
+ * - On Android: routes EVERY /api/v1/* request through the parallel SallimBookAuth.apiRequest proxy.
+ * - On Web: uses standard fetch with automatic X-CSRF-Token injection & 1x CSRF retry.
+ */
+export const unifiedFetch: typeof fetch = async (input, init) => {
+  if (isNativeAuth()) {
+    const payload = await extractRequestPayload(input, init);
+    const wantsBinary = isBinaryDownloadPath(payload.path);
+    try {
+      const nativeRes = await nativeAuth.apiRequest({
+        method: payload.method,
+        path: payload.path,
+        headers: payload.headers,
+        ...(payload.bodyText !== undefined ? { bodyText: payload.bodyText } : {}),
+        ...(payload.bodyBase64 !== undefined ? { bodyBase64: payload.bodyBase64 } : {}),
+        ...(wantsBinary ? { responseAsBase64: true } : {}),
+      });
+      const responseHeaders = new Headers(nativeRes.headers);
+      if (nativeRes.status === 204 || nativeRes.status === 304) {
+        return new Response(null, { status: nativeRes.status, headers: responseHeaders });
+      }
+      if (nativeRes.bodyBase64 !== undefined) {
+        const bytes = base64ToBytes(nativeRes.bodyBase64);
+        const arrayBuf = bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        ) as ArrayBuffer;
+        return new Response(arrayBuf, { status: nativeRes.status, headers: responseHeaders });
+      }
+      return new Response(nativeRes.bodyText ?? "", {
+        status: nativeRes.status,
+        headers: responseHeaders,
+      });
+    } catch (err) {
+      if (err instanceof NativeBridgeError) {
+        if (err.code === "APP_LOCKED") onAppLockedCallback?.();
+        if (err.status === 401) onUnauthorizedCallback?.();
+        return new Response(JSON.stringify({ error: { code: err.code, message: err.code } }), {
+          status: err.status || 503,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw err;
+    }
+  }
+
+  // Web path: attach CSRF token on mutating methods
+  const req = input instanceof Request ? input : null;
+  const method = (init?.method ?? req?.method ?? "GET").toUpperCase();
+  const isMutation = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
+  const path = normalizePath(input);
+  const skipCsrf =
+    path.startsWith("/api/v1/auth/web/login") ||
+    path.startsWith("/api/v1/auth/web/setup") ||
+    path.startsWith("/api/v1/auth/web/connect") ||
+    path.startsWith("/api/v1/auth/web/passkeys/") ||
+    path.startsWith("/api/v1/auth/invitations/accept");
+
+  const runFetch = async (csrfToken: string | null) => {
+    const headers = new Headers(req?.headers);
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+    }
+    if (isMutation && !skipCsrf && csrfToken && !headers.has("X-CSRF-Token")) {
+      headers.set("X-CSRF-Token", csrfToken);
+    }
+    if (req) {
+      const cloned = req.clone();
+      return fetch(
+        new Request(cloned, {
+          ...init,
+          headers,
+          credentials: "include",
+          cache: "no-store",
+        }),
+      );
+    }
+    return fetch(input, {
+      ...init,
+      headers,
+      credentials: "include",
+      cache: "no-store",
+    });
+  };
+
+  let token = webCsrfToken;
+  if (isMutation && !skipCsrf && !token) {
+    token = await refreshWebCsrf();
+  }
+
+  let response = await runFetch(token);
+
+  // Auto-retry once on CSRF_FAILED
+  if (isMutation && !skipCsrf && response.status === 403) {
+    const cloned = response.clone();
+    try {
+      const body = (await cloned.json()) as { error?: { code?: string } };
+      if (body?.error?.code === "CSRF_FAILED") {
+        const refreshed = await refreshWebCsrf();
+        if (refreshed) {
+          response = await runFetch(refreshed);
+        }
+      }
+    } catch {
+      // ignore non-json 403
+    }
+  }
+
+  if (
+    response.status === 401 &&
+    !path.startsWith("/api/v1/auth/") &&
+    !path.startsWith("/api/v1/me")
+  ) {
+    onUnauthorizedCallback?.();
+  }
+
+  return response;
+};
+
+export const apiClient = createApiClient("", unifiedFetch);
 
 export type ApiResult<T> = {
   data?: T;
-  error?: components["schemas"]["ErrorResponse"];
+  error?: ErrorResponse;
   response: Response;
 };
 
-export async function requestApi<T>(request: () => Promise<ApiResult<T>>): Promise<T> {
+export function toApiError(error: unknown): ApiError {
+  if (error instanceof ApiError) return error;
+  if (error instanceof NativeBridgeError) return new ApiError(errStatus(error), error.code);
+  if (error instanceof DOMException && error.name === "AbortError") {
+    return new ApiError(0, "REQUEST_CANCELLED");
+  }
+  return new ApiError(0, error instanceof TypeError ? "NETWORK_UNAVAILABLE" : "REQUEST_FAILED");
+}
+
+function errStatus(error: NativeBridgeError): number {
+  return error.status;
+}
+
+export async function apiCall<T>(request: () => Promise<ApiResult<T>>): Promise<T> {
   try {
     const result = await request();
     if (!result.response.ok) {
-      const received = result.error?.error?.code;
-      const code = apiErrorCode(received, result.response.status);
-      throw new ApiError(result.response.status, code);
+      const errObj = result.error?.error as
+        { code?: string; message?: string; fields?: string[] } | undefined;
+      const code =
+        errObj?.code ?? (result.response.status === 401 ? "UNAUTHENTICATED" : "REQUEST_FAILED");
+      throw new ApiError(result.response.status, code, errObj?.message, errObj?.fields);
     }
     return result.data as T;
   } catch (error) {
     throw toApiError(error);
+  }
+}
+
+export function newIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `sb-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/** Upload raw bytes to PUT /api/v1/documents/{id}/content through the unified fetch layer. */
+export async function uploadDocumentContent(
+  documentId: string,
+  file: File,
+): Promise<components["schemas"]["DocumentResponse"]> {
+  const buf = await file.arrayBuffer();
+  const res = await unifiedFetch(`/api/v1/documents/${documentId}/content`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": file.type || "application/octet-stream",
+      "X-SallimBook-People": "1",
+    },
+    body: buf,
+  });
+  if (!res.ok) {
+    let code = "REQUEST_FAILED";
+    let message: string | undefined;
+    try {
+      const err = (await res.json()) as { error?: { code?: string; message?: string } };
+      if (err?.error?.code) code = err.error.code;
+      if (err?.error?.message) message = err.error.message;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(res.status, code, message);
+  }
+  return (await res.json()) as components["schemas"]["DocumentResponse"];
+}
+
+/** Download binary content (documents or exports) and trigger a browser download or return Blob. */
+export async function downloadBinary(
+  path: string,
+  options?: { method?: "GET" | "POST"; body?: unknown },
+): Promise<{ blob: Blob; filename: string; contentType: string }> {
+  const method = options?.method ?? "GET";
+  const headers: Record<string, string> = { "X-SallimBook-People": "1" };
+  let body: string | undefined;
+  if (options?.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(options.body);
+  }
+  const res = await unifiedFetch(path, { method, headers, body });
+  if (!res.ok) {
+    let code = "REQUEST_FAILED";
+    try {
+      const err = (await res.json()) as { error?: { code?: string } };
+      if (err?.error?.code) code = err.error.code;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(res.status, code);
+  }
+  const blob = await res.blob();
+  const disposition = res.headers.get("content-disposition") ?? "";
+  const match =
+    /filename\*=UTF-8''([^;]+)/i.exec(disposition) ?? /filename="?([^";]+)"?/i.exec(disposition);
+  const filename = match?.[1] ? decodeURIComponent(match[1]) : "sallimbook-download";
+  return {
+    blob,
+    filename,
+    contentType: res.headers.get("content-type") ?? "application/octet-stream",
+  };
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** Natural, helpful Korean error copy for API failures. */
+export function errorMessageKo(error: unknown): string {
+  const err = toApiError(error);
+  switch (err.code) {
+    case "NETWORK_UNAVAILABLE":
+      return "네트워크 연결을 확인해 주세요.";
+    case "UNAUTHENTICATED":
+    case "SESSION_EXPIRED":
+      return "로그인이 필요해요. 다시 로그인해 주세요.";
+    case "APP_LOCKED":
+      return "앱 잠금을 해제한 뒤 계속해 주세요.";
+    case "VERSION_CONFLICT":
+    case "REVISION_CONFLICT":
+    case "VALUE_CONFLICT":
+      return "배우자가 방금 내용을 수정했어요. 최신 내용을 불러온 뒤 다시 저장해 주세요.";
+    case "VALIDATION_ERROR":
+      return err.fields?.length
+        ? `입력 내용을 확인해 주세요. (${err.fields.join(", ")})`
+        : "입력 내용을 다시 확인해 주세요.";
+    case "DOCUMENT_TOO_LARGE":
+      return "파일 크기가 너무 커요. PDF는 50MB, 이미지는 15MB 이하로 올려 주세요.";
+    case "DOCUMENT_UNSAFE":
+      return "스크립트나 첨부 실행 파일이 포함된 PDF는 안전을 위해 올릴 수 없어요.";
+    case "DOCUMENT_CONTENT_TYPE":
+    case "DOCUMENT_IMAGE_UNSUPPORTED":
+      return "JPG, PNG, WebP 이미지 또는 PDF 파일만 올릴 수 있어요.";
+    case "INSUFFICIENT_STOCK":
+      return "재고가 부족해요. 먼저 재고를 입고해 주세요.";
+    case "RATE_LIMITED":
+      return "요청이 잠시 많아요. 몇 초 뒤에 다시 시도해 주세요.";
+    case "HOUSEHOLD_FULL":
+      return "이미 부부 2계정이 모두 연결되어 있어요.";
+    case "INVALID_CONNECTION_CODE":
+      return "연결 코드가 맞지 않거나 만료되었어요. 새 코드를 발급받아 주세요.";
+    case "ASSET_IN_USE":
+    case "ACCOUNT_IN_USE":
+    case "CARD_IN_USE":
+    case "APPLIANCE_IN_USE":
+    case "CONSUMABLE_IN_USE":
+    case "INSURANCE_CASE_IN_USE":
+    case "INSURANCE_POLICY_IN_USE":
+      return "연결된 기록이 있어 삭제할 수 없어요. 보관(종료) 처리로 정리해 보세요.";
+    case "MONTH_CONFIRMED":
+      return "이미 마감된 달이에요. 수정하려면 마감을 잠시 열어 주세요.";
+    case "REAUTHENTICATION_REQUIRED":
+      return "보안을 위해 비밀번호 확인이 필요해요.";
+    case "PASSKEY_CANCELLED":
+    case "AUTH_CANCELLED":
+    case "REQUEST_CANCELLED":
+      return "작업이 취소되었어요.";
+    default:
+      return "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.";
   }
 }
