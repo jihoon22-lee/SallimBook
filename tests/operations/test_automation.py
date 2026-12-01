@@ -8,7 +8,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -648,180 +648,20 @@ class RuntimeBoundaries(unittest.TestCase):
         )
         self.assertTrue((item.journal.directory / "restore-quarantined.json").exists())
 
-    def test_cvd_candidate_failure_leaves_old_deployment_and_images(self):
+    def test_cvd_refresh_is_noop_in_v2(self):
         item = self.make_runtime()
+        self.assertEqual(item.cvd_refresh(), {"status": "not-applicable-in-v2"})
 
-        @contextmanager
-        def source(*args):
-            yield self.root
-
-        def build(*args, **kwargs):
-            if args[0] == "build":
-                Path(args[args.index("--iidfile") + 1]).write_text("sha256:" + "f" * 64)
-            return ""
-
-        with ExitStack() as stack:
-            stack.enter_context(patch("ops.cvd_retention.Retention.prepare"))
-            stack.enter_context(patch.object(item, "preflight"))
-            stack.enter_context(patch.object(item, "services"))
-            stack.enter_context(
-                patch.object(item, "scanner", return_value={"fresh": True, "refresh_due": True})
-            )
-            stack.enter_context(patch.object(runtime, "source_snapshot", source))
-            stack.enter_context(patch.object(runtime, "stage_api_snapshot", return_value="d" * 64))
-            docker = stack.enter_context(patch.object(item, "docker", side_effect=build))
-            stack.enter_context(patch.object(item, "image", return_value="sha256:" + "f" * 64))
-            stack.enter_context(
-                patch.object(item, "worker", return_value={"status": "image-source-verified"})
-            )
-            stack.enter_context(
-                patch.object(
-                    item,
-                    "candidate_scanner",
-                    side_effect=auto.AutomationError("CANDIDATE_SCANNER_STALE"),
-                )
-            )
-            compose = stack.enter_context(patch.object(item, "compose"))
-            with self.assertRaisesRegex(auto.AutomationError, "CANDIDATE_SCANNER_STALE"):
-                item.cvd_refresh()
-        compose.assert_not_called()
-        self.assertFalse((Path(self.config["state_directory"]) / "active-deployment.json").exists())
-        self.assertTrue(all(call.args[0] != "image" for call in docker.call_args_list))
-
-    def test_cvd_refresh_treats_an_unreachable_scanner_as_due(self):
-        """A scanner that stopped on an expired database must not block its own repair."""
-        for code, reaches_build in (("COMMAND_FAILED", True), ("SCANNER_VOLUME_IDENTITY", False)):
-            with self.subTest(code=code):
-                item = self.make_runtime()
-
-                @contextmanager
-                def source(*args):
-                    yield self.root
-
-                with ExitStack() as stack:
-                    prepare = stack.enter_context(patch("ops.cvd_retention.Retention.prepare"))
-                    stack.enter_context(patch.object(item, "preflight"))
-                    stack.enter_context(patch.object(item, "services"))
-                    stack.enter_context(
-                        patch.object(item, "scanner", side_effect=auto.AutomationError(code))
-                    )
-                    stack.enter_context(patch.object(runtime, "source_snapshot", source))
-                    stack.enter_context(
-                        patch.object(
-                            runtime,
-                            "stage_api_snapshot",
-                            side_effect=auto.AutomationError("SYNTHETIC_BUILD_REACHED"),
-                        )
-                    )
-                    expected = "SYNTHETIC_BUILD_REACHED" if reaches_build else code
-                    with self.assertRaisesRegex(auto.AutomationError, expected):
-                        item.cvd_refresh()
-                self.assertEqual(prepare.called, reaches_build)
-
-    @contextmanager
-    def prepared_cvd(self, item):
-        @contextmanager
-        def source(*args):
-            yield self.root
-
-        def build(*args, **kwargs):
-            if args[0] == "build":
-                Path(args[args.index("--iidfile") + 1]).write_text("sha256:" + "f" * 64)
-            return ""
-
-        with ExitStack() as stack:
-            stack.enter_context(patch("ops.cvd_retention.Retention.prepare"))
-            stack.enter_context(patch.object(item, "preflight"))
-            stack.enter_context(
-                patch.object(
-                    item,
-                    "scanner",
-                    side_effect=[
-                        {"fresh": True, "refresh_due": True},
-                        {"fresh": True, "refresh_due": False},
-                    ],
-                )
-            )
-            stack.enter_context(patch.object(runtime, "source_snapshot", source))
-            stack.enter_context(patch.object(runtime, "stage_api_snapshot", return_value="d" * 64))
-            stack.enter_context(patch.object(item, "docker", side_effect=build))
-            stack.enter_context(patch.object(item, "image", return_value="sha256:" + "f" * 64))
-            stack.enter_context(
-                patch.object(item, "worker", return_value={"status": "image-source-verified"})
-            )
-            stack.enter_context(
-                patch.object(item, "candidate_scanner", return_value={"fresh": True})
-            )
-            compose = stack.enter_context(patch.object(item, "compose"))
-            yield compose
-
-    def test_cvd_failed_promotion_rolls_back_before_pointer_commit(self):
+    def test_service_set_requires_v2_five_containers(self):
         item = self.make_runtime()
-        original = dict(item.manifest)
-        with (
-            self.prepared_cvd(item) as compose,
-            patch.object(
-                item, "services", side_effect=[{}, auto.AutomationError("SERVICE_UNHEALTHY"), {}]
-            ),
-        ):
-            with self.assertRaisesRegex(auto.AutomationError, "SERVICE_UNHEALTHY"):
-                item.cvd_refresh()
-        self.assertEqual(compose.call_count, 2)
-        self.assertIn("binding", compose.call_args_list[0].kwargs)
-        self.assertNotIn("binding", compose.call_args_list[1].kwargs)
-        self.assertEqual(item.manifest, original)
-        self.assertFalse((Path(self.config["state_directory"]) / "active-deployment.json").exists())
-        self.assertTrue((item.journal.directory / "promotion-rolled-back.json").exists())
-        for call in compose.call_args_list:
-            self.assertEqual(call.args[-3:], ("scanner", "inspector", "api"))
-
-    def test_cvd_uncertain_atomic_commit_preserves_new_services_for_recovery(self):
-        item = self.make_runtime()
-
-        def committed_then_failed(path, value):
-            auto.atomic_json(path, value)
-            raise OSError("synthetic fsync failure")
-
-        with (
-            self.prepared_cvd(item) as compose,
-            patch.object(item, "services", return_value={}),
-            patch.object(runtime, "atomic_json", side_effect=committed_then_failed),
-        ):
-            with self.assertRaisesRegex(auto.AutomationError, "PROMOTION_COMMIT_UNCERTAIN"):
-                item.cvd_refresh()
-        self.assertEqual(compose.call_count, 1)
-        self.assertTrue((item.journal.directory / "needs-recovery.json").exists())
-        pointer = auto.read_json(Path(self.config["state_directory"]) / "active-deployment.json")
-        self.assertEqual(pointer["source_run"], item.journal.run_id)
-
-    def test_successful_cvd_keeps_web_apk_and_app_source_binding(self):
-        item = self.make_runtime()
-        item.manifest["app_funnel_enabled"] = True
-        with self.prepared_cvd(item) as compose, patch.object(item, "services", return_value={}):
-            result = item.cvd_refresh()
-        candidate = compose.call_args.kwargs["binding"]["manifest"]
-        self.assertEqual(candidate["api_image"], "sha256:" + "f" * 64)
-        self.assertEqual(
-            {k: v for k, v in candidate.items() if k != "api_image"},
-            {k: v for k, v in item.manifest.items() if k != "api_image"},
-        )
-        self.assertEqual(result["status"], "scanner-refresh-promoted")
-        self.assertTrue(result["web_and_apk_unchanged"])
-        self.assertEqual(compose.call_args.args[-3:], ("scanner", "inspector", "api"))
-        directory = Path(compose.call_args.kwargs["binding"]["directory"])
-        serve = json.loads((directory / "node/serve.json").read_text())
-        self.assertTrue(serve["AllowFunnel"][item.manifest["fqdn"] + ":8443"])
-
-    def test_service_set_requires_the_document_inspector(self):
-        item = self.make_runtime()
-        names = ["api", "db", "scanner", "node", "web", "public"]
+        names = ["api", "db", "node", "web"]
 
         def rows(services):
             return "\n".join(json.dumps({"Service": name, "ID": name}) for name in services)
 
         def inspect(*args, **kwargs):
             name = args[-1]
-            role = "api" if name in {"api", "scanner", "inspector"} else "web"
+            role = "api" if name == "api" else "web"
             return json.dumps({
                 "labels": {
                     "com.docker.compose.project": item.project,
@@ -839,10 +679,11 @@ class RuntimeBoundaries(unittest.TestCase):
                 self.assertRaisesRegex(auto.AutomationError, "SERVICE_SET"),
             ):
                 item.services()
-            with patch.object(item, "compose", return_value=rows(names + ["inspector"])):
-                self.assertIn("inspector", item.services())
+            with patch.object(item, "compose", return_value=rows(names + ["public"])):
+                result = item.services()
+                self.assertEqual(set(result), {"api", "db", "node", "web", "public"})
 
-    def test_interrupted_promotion_recovery_restarts_scanner_inspector_and_api(self):
+    def test_interrupted_promotion_recovery_restarts_api(self):
         item = self.make_runtime()
         previous = auto.Journal(self.config, "cvd-refresh", "d" * 64)
         previous.phase("promotion-started")
@@ -853,7 +694,7 @@ class RuntimeBoundaries(unittest.TestCase):
         ):
             item.recover(auto.unfinished_runs(self.config, exclude=item.journal.run_id))
         compose.assert_called_once()
-        self.assertEqual(compose.call_args.args[-3:], ("scanner", "inspector", "api"))
+        self.assertEqual(compose.call_args.args[-1], "api")
         self.assertTrue((previous.directory / "recovered.json").exists())
 
     def test_recovery_cleans_only_recorded_owned_containers_and_networks(self):
