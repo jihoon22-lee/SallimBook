@@ -203,7 +203,7 @@ def test_event_contract_returns_immutable_money_references_and_preserves_metadat
     app = FastAPI()
     app.include_router(router)
     document = app.openapi()
-    assert sum(len(methods) for methods in document["paths"].values()) == 34
+    assert sum(len(methods) for methods in document["paths"].values()) == 35
     for path, methods in document["paths"].items():
         for method, operation in methods.items():
             if method not in {"post", "patch"}:
@@ -216,9 +216,9 @@ def test_event_contract_returns_immutable_money_references_and_preserves_metadat
                 assert header["Idempotency-Key"]["required"] is False
             else:
                 assert ("Idempotency-Key" in names) is not claim
-            if "{" in path:
+            if "{" in path and not path.endswith("/quick-visit"):
                 assert "If-Match" in names
-            if not claim:
+            if not claim and not path.endswith("/quick-visit"):
                 status = "201" if method == "post" and not path.endswith("/void") else "200"
                 assert operation["responses"][status]["content"]["application/json"]["schema"][
                     "$ref"

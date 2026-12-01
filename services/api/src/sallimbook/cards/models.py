@@ -24,7 +24,7 @@ class Card(EntityMixin, Base):
         UniqueConstraint("household_id", "id"),
         ForeignKeyConstraint(
             ["household_id", "owner_member_id"],
-            ["household_members.household_id", "household_members.id"],
+            ["household_people.household_id", "household_people.id"],
             ondelete="RESTRICT",
             name="fk_cards_household_owner",
         ),
@@ -62,6 +62,7 @@ class Card(EntityMixin, Base):
         ),
         Index("ix_cards_household_owner_id", "household_id", "owner_member_id", "id"),
         Index("ix_cards_household_settlement_account", "household_id", "settlement_account_id"),
+        Index("ix_cards_household_created_id", "household_id", "created_at", "id"),
     )
     household_id: Mapped[UUID]
     annual_fee_krw: Mapped[Decimal | None] = mapped_column(KrwNumeric())

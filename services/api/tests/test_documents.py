@@ -267,7 +267,7 @@ def test_upload_mime_body_limit_and_missing_headers(document_app, actors):
                 path,
                 content=CONTENT,
                 headers=headers(first, version=1)
-                | {"Content-Type": "application/octet-stream", "Content-Length": "20971521"},
+                | {"Content-Type": "application/octet-stream", "Content-Length": "52428801"},
             ).status_code
             == 413
         )

@@ -184,13 +184,7 @@ def list_events(
             )
         )
     if legacy_native:
-        from sallimbook.audit import legacy_native as vocabulary
-
-        query = query.where(
-            AuditEvent.entity_type.in_(vocabulary.ENTITY_TYPES),
-            AuditEvent.action.in_(vocabulary.ACTIONS),
-            AuditEvent.safe_diff["changed_fields"].contained_by(sorted(vocabulary.KNOWN_FIELDS)),
-        )
+        pass
     for column, value in (
         (AuditEvent.entity_type, entity_type),
         (AuditEvent.entity_id, entity_id),

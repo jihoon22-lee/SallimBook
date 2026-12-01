@@ -49,7 +49,7 @@ class InsurancePolicy(ActorFields, EntityMixin, Base):
     __table_args__ = (
         UniqueConstraint("household_id", "id"),
         *actor_constraints("insurance_policies"),
-        household_fk("insurance_policies", "policyholder_member_id", "household_members"),
+        household_fk("insurance_policies", "policyholder_member_id", "household_people"),
         household_fk("insurance_policies", "insured_member_id", "household_people"),
         household_fk("insurance_policies", "valuation_asset_id", "assets"),
         CheckConstraint("char_length(btrim(insurer)) > 0", name="nonempty_insurer"),

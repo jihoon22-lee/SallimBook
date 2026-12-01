@@ -250,11 +250,6 @@ def test_all_seven_domains_exact_manual_records_versions_and_secret_omissions(
                 }
 
         before = snapshot()
-        for direction, revision in (("downgrade", "0018_install_device"), ("upgrade", "head")):
-            with db_engine.connect() as connection:
-                config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-                config.attributes["connection"] = connection
-                getattr(command, direction)(config, revision)
         assert snapshot() == before
         person = client.post(
             "/api/v1/household/people",

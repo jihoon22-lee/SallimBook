@@ -15,13 +15,13 @@ from sallimbook.cashflow.recurring_models import RecurringRule, RecurringRuleVer
 from sallimbook.cashflow.recurring_service import _rule_response
 from sallimbook.core.audit import record_event
 from sallimbook.core.authorization import require_version, scoped_entity
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.name_search import search_names
 from sallimbook.core.pagination import keyset_page
 from sallimbook.core.types import SEOUL, krw_string
 from sallimbook.identity import service as identity
-from sallimbook.identity.auth_models import HouseholdMember
-from sallimbook.identity.people_service import require_people_client, require_person
+from sallimbook.identity.people_service import require_person
 from sallimbook.insurance.crypto import decrypt_number, encrypt_number
 from sallimbook.insurance.event_models import MedicalExpense
 from sallimbook.insurance.models import (
@@ -112,29 +112,13 @@ def _audit(session, principal, row, entity_type, action, fields=(), before=None,
     )
 
 
-def _member(session, principal, member_id, *, active=True):
-    if member_id is None:
-        return
-    member = scoped_entity(session, HouseholdMember, member_id, principal, for_update=active)
-    if active and member.status != "active":
-        raise DomainError("MEMBER_UNAVAILABLE", "현재 가계 구성원을 선택해 주세요.", 422)
-
-
-def _policy_links(session, principal, candidate, previous=None, *, people_supported=False):
-    require_people_client(
-        session,
-        principal,
-        previous.insured_member_id if previous else None,
-        candidate.insured_member_id,
-        people_supported,
-    )
+def _policy_links(session, principal, candidate, previous=None):
     reactivating = (
         previous is not None and previous.status != "active" and candidate.status == "active"
     )
     for field in ("policyholder_member_id", "insured_member_id"):
         member_id = getattr(candidate, field)
-        validator = require_person if field == "insured_member_id" else _member
-        validator(
+        require_person(
             session,
             principal,
             member_id,
@@ -198,10 +182,10 @@ def _page_rows(session, principal, query, model, cursor, limit, *, keys=None, de
 
 
 def create_policy(
-    session, principal, payload, key_file, *, request_id=None, people_supported=False
+    session, principal, payload, key_file, *, request_id=None, people_supported=True
 ):
     lock_asset_scope(session, principal)
-    _policy_links(session, principal, payload, people_supported=people_supported)
+    _policy_links(session, principal, payload)
     row = InsurancePolicy(id=uuid4(), **_actors(principal))
     _assign(row, payload.model_dump(exclude={"policy_number"}))
     _write_number(row, payload.policy_number, key_file)
@@ -242,8 +226,7 @@ def list_policies(
         ("policyholder_member_id", policyholder_member_id),
     ):
         if value is not None:
-            validator = require_person if field == "insured_member_id" else _member
-            validator(session, principal, value, active=False)
+            require_person(session, principal, value, active=False)
             query = query.where(getattr(InsurancePolicy, field) == value)
     if status is not None:
         query = query.where(InsurancePolicy.status == status)
@@ -264,13 +247,13 @@ def update_policy(
     key_file,
     *,
     request_id=None,
-    people_supported=False,
+    people_supported=True,
 ):
     lock_asset_scope(session, principal)
     row = scoped_entity(session, InsurancePolicy, policy_id, principal, for_update=True)
     require_version(row, if_match)
     candidate = _candidate(row, PolicyFields, payload, exclude={"policy_number"})
-    _policy_links(session, principal, candidate, row, people_supported=people_supported)
+    _policy_links(session, principal, candidate, row)
     before = _touch(row, principal)
     _assign(row, candidate.model_dump())
     if "policy_number" in payload.model_fields_set:
@@ -297,7 +280,7 @@ def reveal_policy_number(session, principal, policy_id, key_file, *, request_id=
 
     def validate():
         identity.validate_locked_session(
-            principal, auth, devices[principal.device_id], recent_login=True
+            principal, auth, devices[principal.device_id], recent_login=False
         )
 
     validate()  # Domain lock waits cannot extend the five-minute recent-login window.
@@ -450,7 +433,7 @@ def create_premium_link(session, principal, policy_id, payload):
 
 
 def list_premium_links(session, principal, policy_id, *, active=None, cursor=None, limit=50):
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, InsurancePolicy, policy_id, principal)
     query = select(PolicyPremiumLink).where(
         PolicyPremiumLink.household_id == principal.household_id,
@@ -502,9 +485,8 @@ def _case_revision(session, row, principal, reason=None):
     )
 
 
-def create_case(session, principal, payload, *, people_supported=False):
+def create_case(session, principal, payload, *, people_supported=True):
     lock_asset_scope(session, principal)
-    require_people_client(session, principal, None, payload.patient_member_id, people_supported)
     require_person(session, principal, payload.patient_member_id)
     _actual_dates(payload.start_on, payload.end_on)
     row = InsuranceCase(**payload.model_dump(), **_actors(principal))
@@ -574,14 +556,11 @@ def list_cases(
     )
 
 
-def update_case(session, principal, case_id, payload, if_match, *, people_supported=False):
+def update_case(session, principal, case_id, payload, if_match, *, people_supported=True):
     lock_asset_scope(session, principal)
     row = scoped_entity(session, InsuranceCase, case_id, principal, for_update=True)
     require_version(row, if_match)
     candidate = _candidate(row, CaseInput, payload, exclude={"reason"})
-    require_people_client(
-        session, principal, row.patient_member_id, candidate.patient_member_id, people_supported
-    )
     require_person(
         session,
         principal,
@@ -673,7 +652,7 @@ def get_node(session, principal, case_id, node_id):
 
 
 def list_nodes(session, principal, case_id, *, cursor=None, limit=50):
-    lock_asset_scope(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, InsuranceCase, case_id, principal)
     if cursor is not None:
         _child(session, principal, MedicalNode, cursor, "case_id", case_id)

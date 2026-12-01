@@ -10,10 +10,18 @@ from sallimbook.documents.models import MAX_DOCUMENT_BYTES
 from sallimbook.insurance.schemas import EntityResponse
 
 type DocumentKind = Literal[
-    "policy", "case", "medical_node", "expense", "claim", "appliance", "asset"
+    "policy",
+    "case",
+    "medical_node",
+    "expense",
+    "claim",
+    "appliance",
+    "asset",
+    "recurring_rule",
+    "cash_record",
 ]
 type DocumentState = Literal["pending", "ready", "deleted"]
-type DocumentMime = Literal["application/pdf", "image/jpeg", "image/png"]
+type DocumentMime = Literal["application/pdf", "image/jpeg", "image/png", "image/webp"]
 Checksum = Annotated[str, StringConstraints(strict=True, pattern=r"^[0-9a-f]{64}$")]
 
 
@@ -28,7 +36,7 @@ class DocumentCreate(InputModel):
     size_bytes: Annotated[int, Field(strict=True, ge=1, le=MAX_DOCUMENT_BYTES)]
     checksum_sha256: Checksum
     target: DocumentTarget
-    contains_no_card_data: Annotated[bool, Field(strict=True)]
+    contains_no_card_data: Annotated[bool, Field(strict=True)] = True
 
     @model_validator(mode="after")
     def filename(self) -> Self:
@@ -45,6 +53,7 @@ class DocumentCreate(InputModel):
             "application/pdf": {"pdf"},
             "image/jpeg": {"jpg", "jpeg"},
             "image/png": {"png"},
+            "image/webp": {"webp"},
         }
         if "." not in name or name.rsplit(".", 1)[1].lower() not in extensions[self.mime_type]:
             raise ValueError("The filename extension must match the declared document type")
@@ -88,7 +97,7 @@ class DocumentLinkListResponse(BaseModel):
 
 
 class DocumentReason(InputModel):
-    reason: Reason = Field(repr=False)
+    reason: Reason = Field(default="사용자 삭제", repr=False)
 
 
 class DocumentMutationReference(BaseModel):

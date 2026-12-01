@@ -21,17 +21,26 @@ from sallimbook.cashflow import expense_plan_service, recurring_service
 from sallimbook.cashflow import service as cash_service
 from sallimbook.cashflow.planning_models import IncomePlanningRevision
 from sallimbook.cashflow.recurring_models import RecurringRuleVersion
+from sallimbook.core.audit import AuditEvent
 from sallimbook.core.authorization import Principal
 from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.types import SEOUL, krw_string, month_end, month_start
-from sallimbook.homecare.models import Appliance
+from sallimbook.homecare.calculations import next_check_on
+from sallimbook.homecare.models import (
+    Appliance,
+    ApplianceConsumable,
+    Consumable,
+    ConsumableReplacement,
+    StockMovement,
+)
 from sallimbook.insurance.event_models import InsuranceClaim
 from sallimbook.insurance.models import InsuranceCase, InsurancePolicy
 from sallimbook.overview.schemas import (
     HoldingGroup,
     HoldingGroupTotal,
     HoldingsOverview,
+    HomecareOverview,
     HouseholdOverviewResponse,
     HouseholdTrendsResponse,
     InsuranceOverview,
@@ -42,6 +51,7 @@ from sallimbook.overview.schemas import (
     NetAssetsPoint,
     OverviewHolding,
     PlanPoint,
+    RecentActivityItem,
     RegisteredItems,
 )
 
@@ -162,6 +172,8 @@ def _build_holdings(
                 name=asset.name,
                 kind=asset.kind,
                 category=asset.category,
+                ownership_kind=asset.ownership_kind,
+                owner_member_id=asset.owner_member_id,
                 group=_group(asset, asset.id in accounts_by_asset),
                 included=included,
                 owned_amount_krw=None if amount is None else krw_string(amount),
@@ -617,6 +629,116 @@ def get_trends(
     )
 
 
+def _homecare(session: Session, principal: Principal) -> HomecareOverview:
+    today = recurring_service.today()
+    soon_cutoff = today + timedelta(days=14)
+    warranty_cutoff = today + timedelta(days=30)
+    warranty_expiring = (
+        session.scalar(
+            select(func.count())
+            .select_from(Appliance)
+            .where(
+                Appliance.household_id == principal.household_id,
+                Appliance.ended_on.is_(None),
+                Appliance.warranty_until.is_not(None),
+                Appliance.warranty_until >= today,
+                Appliance.warranty_until <= warranty_cutoff,
+            )
+        )
+        or 0
+    )
+    links = list(
+        session.scalars(
+            select(ApplianceConsumable)
+            .join(
+                Appliance,
+                (Appliance.id == ApplianceConsumable.appliance_id)
+                & (Appliance.household_id == ApplianceConsumable.household_id),
+            )
+            .join(
+                Consumable,
+                (Consumable.id == ApplianceConsumable.consumable_id)
+                & (Consumable.household_id == ApplianceConsumable.household_id),
+            )
+            .where(
+                ApplianceConsumable.household_id == principal.household_id,
+                ApplianceConsumable.active.is_(True),
+                Appliance.ended_on.is_(None),
+                Consumable.ended_on.is_(None),
+            )
+        )
+    )
+    due_soon = overdue = 0
+    if links:
+        link_ids = [link.id for link in links]
+        reversed_ids = (
+            select(StockMovement.reversal_of)
+            .where(
+                StockMovement.household_id == principal.household_id,
+                StockMovement.reversal_of.is_not(None),
+            )
+            .scalar_subquery()
+        )
+        last_by_link = dict(
+            session.execute(
+                select(
+                    ConsumableReplacement.appliance_consumable_id,
+                    func.max(ConsumableReplacement.replaced_on),
+                )
+                .where(
+                    ConsumableReplacement.household_id == principal.household_id,
+                    ConsumableReplacement.appliance_consumable_id.in_(link_ids),
+                    ConsumableReplacement.stock_movement_id.not_in(reversed_ids),
+                )
+                .group_by(ConsumableReplacement.appliance_consumable_id)
+            ).all()
+        )
+        for link in links:
+            if link.interval_unit == "manual":
+                due = link.next_check_override
+            else:
+                due = next_check_on(
+                    last_by_link.get(link.id),
+                    interval_unit=link.interval_unit,
+                    interval_count=link.interval_count,
+                    override=link.next_check_override,
+                )
+            if due is None:
+                continue
+            if due < today:
+                overdue += 1
+            elif due <= soon_cutoff:
+                due_soon += 1
+    return HomecareOverview(
+        due_soon_count=due_soon,
+        overdue_count=overdue,
+        warranty_expiring_count=warranty_expiring,
+    )
+
+
+def _recent_activity(session: Session, principal: Principal) -> list[RecentActivityItem]:
+    rows = session.scalars(
+        select(AuditEvent)
+        .where(
+            AuditEvent.household_id == principal.household_id,
+            AuditEvent.action != "login",
+        )
+        .order_by(AuditEvent.occurred_at.desc(), AuditEvent.id.desc())
+        .limit(5)
+    ).all()
+    return [
+        RecentActivityItem(
+            id=row.id,
+            entity_type=row.entity_type,
+            entity_id=row.entity_id,
+            action=row.action,
+            actor_user_id=row.actor_id,
+            occurred_at=row.occurred_at,
+        )
+        for row in rows
+    ]
+
+
 def get_overview(session: Session, principal: Principal, month: str) -> HouseholdOverviewResponse:
     begin_readonly_snapshot(session)
     holdings, account_rows = _holdings(session, principal, month)
@@ -628,4 +750,6 @@ def get_overview(session: Session, principal: Principal, month: str) -> Househol
         appliances=_registered(session, principal, Appliance, (Appliance.name,)),
         insurance=_insurance(session, principal),
         plan=_plan(session, principal),
+        homecare=_homecare(session, principal),
+        recent_activity=_recent_activity(session, principal),
     )

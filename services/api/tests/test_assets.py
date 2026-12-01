@@ -243,6 +243,10 @@ def asset_actors(db_engine):
                 status="active",
             )
             session.add(member)
+            session.flush()
+            from sallimbook.identity.people_models import add_member_person
+
+            add_member_person(session, member)
             session.commit()
             login = identity_service.login(
                 session,
@@ -509,7 +513,7 @@ class TestAssetsDatabase:
             json=joint_payload(ownership_kind="individual", owner_member_id=str(b.member_id)),
         )
         assert response.status_code == 422
-        assert response.json()["error"]["code"] == "OWNER_UNAVAILABLE"
+        assert response.json()["error"]["code"] == "PERSON_UNAVAILABLE"
 
     def test_partner_edit_uses_version_and_does_not_overwrite_newer_values(
         self, asset_client, asset_actors

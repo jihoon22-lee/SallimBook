@@ -40,6 +40,7 @@ from sallimbook.insurance.event_schemas import (
     AllocationRevisionResponse,
     BenefitSummary,
     CaseSummaryResponse,
+    ClaimEvidenceSummary,
     ClaimFields,
     ClaimHistoryResponse,
     ClaimListItem,
@@ -48,6 +49,7 @@ from sallimbook.insurance.event_schemas import (
     ClaimRevisionResponse,
     EventCashHistoryResponse,
     EventReference,
+    ExpenseCreate,
     ExpenseLineResponse,
     ExpenseListItem,
     ExpenseListResponse,
@@ -56,6 +58,7 @@ from sallimbook.insurance.event_schemas import (
     PayoutListItem,
     PayoutListResponse,
     PayoutResponse,
+    QuickVisitResponse,
     RefundListResponse,
     RefundResponse,
     ReturnListResponse,
@@ -669,22 +672,76 @@ def _claim_responses(session, principal, rows, *, detail=False):
             evidence[link.claim_id].append(link.expense_id)
     schema = ClaimResponse if detail else ClaimListItem
     balances = {}
+    evidence_summaries: dict = defaultdict(list)
     if rows:
         # Claim allocations must share the claim's case (CLAIM_ALLOCATION_MISMATCH).
         payouts, returns = _payout_sources(session, principal, {row.case_id for row in rows})
         balances = _summary([], payouts, [], returns).claims
+    if detail and evidence:
+        all_expense_ids = {eid for eids in evidence.values() for eid in eids}
+        if all_expense_ids:
+            exp_rows = {
+                row.id: row
+                for row in session.scalars(
+                    select(MedicalExpense).where(
+                        MedicalExpense.household_id == principal.household_id,
+                        MedicalExpense.id.in_(all_expense_ids),
+                    )
+                )
+            }
+            node_ids = {row.node_id for row in exp_rows.values()}
+            node_rows = {
+                n.id: n
+                for n in session.scalars(
+                    select(MedicalNode).where(
+                        MedicalNode.household_id == principal.household_id,
+                        MedicalNode.id.in_(node_ids),
+                    )
+                )
+            }
+            cash_rows = _current_cash(
+                session, principal, [row.cash_record_id for row in exp_rows.values()]
+            )
+            for claim_id, eids in evidence.items():
+                summaries = []
+                for eid in eids:
+                    exp = exp_rows.get(eid)
+                    if exp is None:
+                        continue
+                    node = node_rows.get(exp.node_id)
+                    c = cash_rows.get(exp.cash_record_id)
+                    if c is None:
+                        continue
+                    summaries.append(
+                        ClaimEvidenceSummary(
+                            expense_id=eid,
+                            occurred_on=c.occurred_on,
+                            provider_name=(
+                                exp.provider_name or (node.provider_name if node else None)
+                            ),
+                            amount_krw=c.amount_krw,
+                            node_kind=node.kind if node else "outpatient",
+                            node_title=node.label if node else "",
+                        )
+                    )
+                summaries.sort(key=lambda item: (item.occurred_on, str(item.expense_id)))
+                evidence_summaries[claim_id] = summaries
     money = ("received_krw", "returned_krw", "net_received_krw")
 
     def amounts(row):
         balance = balances.get(str(row.id), calc.ClaimBalance(0, 0, 0))
         return {
-            **({"expense_ids": evidence[row.id]} if detail else {}),
+            **(
+                {"expense_ids": evidence[row.id], "evidence_summaries": evidence_summaries[row.id]}
+                if detail
+                else {}
+            ),
             **{name: krw_string(getattr(balance, name)) for name in money},
         }
 
     return [
         schema(
-            **_values(row, schema, {"expense_ids", "expense_count", *money}),
+            **_values(row, schema, {"expense_ids", "evidence_summaries", "expense_count", *money}),
             expense_count=len(evidence[row.id]),
             **amounts(row),
         )
@@ -1630,4 +1687,104 @@ def node_summary(session, principal, case_id, node_id):
         medical_paid_krw=krw_string(balance.medical_paid_krw),
         medical_refunded_krw=krw_string(balance.medical_refunded_krw),
         net_medical_krw=krw_string(balance.net_medical_krw),
+    )
+
+
+def quick_visit(session, principal, case_id, payload, key=None) -> QuickVisitResponse:
+    """Create a hospital visit, optional pharmacy child node, and both expenses atomically."""
+    cash.lock_cash_household(session, principal)
+    scoped_entity(session, InsuranceCase, case_id, principal)
+    today = utcnow().astimezone(SEOUL).date()
+    if payload.occurred_on > today:
+        raise DomainError("INVALID_MEDICAL_DATES", "실제 진료 날짜를 확인해 주세요.", 422)
+
+    note_parts = [
+        p
+        for p in (
+            f"진료과: {payload.department}" if payload.department else None,
+            f"진단코드: {payload.diagnosis_code}" if payload.diagnosis_code else None,
+            payload.note,
+        )
+        if p
+    ]
+    hospital_node = MedicalNode(
+        case_id=case_id,
+        parent_id=None,
+        kind=payload.visit_kind,
+        label=payload.hospital_name,
+        provider_name=payload.hospital_name,
+        start_on=payload.occurred_on,
+        end_on=payload.occurred_on,
+        sort_order=0,
+        note="\n".join(note_parts) if note_parts else None,
+        **_actors(principal),
+    )
+    session.add(hospital_node)
+    session.flush()
+    _audit(session, principal, hospital_node, "medical_node", "create", fields={"label", "kind"})
+
+    hospital_expense_id = None
+    if payload.hospital_amount_krw is not None and payload.hospital_amount_krw != "0":
+        hosp_expense = _new_expense(
+            session,
+            principal,
+            ExpenseCreate(
+                case_id=case_id,
+                node_id=hospital_node.id,
+                amount_krw=payload.hospital_amount_krw,
+                occurred_on=payload.occurred_on,
+                account_id=payload.hospital_account_id,
+                card_id=payload.hospital_card_id,
+                provider_name=payload.hospital_name,
+                note=payload.note,
+            ),
+        )
+        hospital_expense_id = hosp_expense.id
+
+    pharmacy_node_id = None
+    pharmacy_expense_id = None
+    has_pharmacy_amount = (
+        payload.pharmacy_amount_krw is not None and payload.pharmacy_amount_krw != "0"
+    )
+    if payload.pharmacy_name or has_pharmacy_amount:
+        pharm_title = payload.pharmacy_name or f"{payload.hospital_name} 약국"
+        pharmacy_node = MedicalNode(
+            case_id=case_id,
+            parent_id=hospital_node.id,
+            kind="pharmacy",
+            label=pharm_title,
+            provider_name=payload.pharmacy_name or pharm_title,
+            start_on=payload.occurred_on,
+            end_on=payload.occurred_on,
+            sort_order=0,
+            **_actors(principal),
+        )
+        session.add(pharmacy_node)
+        session.flush()
+        pharmacy_node_id = pharmacy_node.id
+        _audit(
+            session, principal, pharmacy_node, "medical_node", "create", fields={"label", "kind"}
+        )
+        if has_pharmacy_amount:
+            pharm_expense = _new_expense(
+                session,
+                principal,
+                ExpenseCreate(
+                    case_id=case_id,
+                    node_id=pharmacy_node.id,
+                    amount_krw=payload.pharmacy_amount_krw,
+                    occurred_on=payload.occurred_on,
+                    account_id=payload.pharmacy_account_id,
+                    card_id=payload.pharmacy_card_id,
+                    provider_name=pharm_title,
+                ),
+            )
+            pharmacy_expense_id = pharm_expense.id
+
+    session.commit()
+    return QuickVisitResponse(
+        hospital_node_id=hospital_node.id,
+        hospital_expense_id=hospital_expense_id,
+        pharmacy_node_id=pharmacy_node_id,
+        pharmacy_expense_id=pharmacy_expense_id,
     )

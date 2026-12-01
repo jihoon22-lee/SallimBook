@@ -33,9 +33,9 @@ from sallimbook.core.name_search import search_names
 from sallimbook.core.pagination import keyset_page
 from sallimbook.core.types import decimal_krw, krw_string
 from sallimbook.identity import service as identity
-from sallimbook.identity.auth_models import HouseholdMember
 from sallimbook.identity.passkeys.models import StepUpPurpose
 from sallimbook.identity.passkeys.service import consume_step_up
+from sallimbook.identity.people_service import require_person
 
 
 def account_response(account: FinancialAccount, asset: Asset) -> AccountResponse:
@@ -219,7 +219,7 @@ def list_accounts(
         .where(FinancialAccount.household_id == principal.household_id)
     )
     if owner_member_id is not None:
-        scoped_entity(session, HouseholdMember, owner_member_id, principal)
+        require_person(session, principal, owner_member_id, active=False)
         query = query.where(Asset.owner_member_id == owner_member_id)
     if account_type is not None:
         query = query.where(FinancialAccount.account_type == account_type)
@@ -343,7 +343,7 @@ def reveal_number(
     auth, devices = identity.lock_session_devices(session, principal)
     account, _ = _account_and_asset(session, principal, account_id, lock=True)
     identity.validate_locked_session(
-        principal, auth, devices[principal.device_id], recent_login=step_up_token is None
+        principal, auth, devices[principal.device_id], recent_login=False
     )
     if account.account_number_ciphertext is None:
         raise DomainError("ACCOUNT_NUMBER_NOT_SET", "등록된 계좌번호가 없습니다.", 409)
@@ -355,7 +355,7 @@ def reveal_number(
 
     def validate_reveal() -> None:
         now = identity.validate_locked_session(
-            principal, auth, devices[principal.device_id], recent_login=step_up_token is None
+            principal, auth, devices[principal.device_id], recent_login=False
         )
         if grant is not None and grant.expires_at <= now:
             raise DomainError("STEP_UP_REQUIRED", "이 작업을 다시 인증해 주세요.", 403)

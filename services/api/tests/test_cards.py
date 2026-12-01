@@ -468,7 +468,7 @@ def test_reactivation_requires_an_active_owner_even_when_unchanged(client, actor
         session.commit()
     url = "/api/v1/cards/" + card["id"]
     denied = client.patch(url, headers=version(actor), json={"ended_on": None})
-    assert denied.status_code == 422 and denied.json()["error"]["code"] == "MEMBER_UNAVAILABLE"
+    assert denied.status_code == 422 and denied.json()["error"]["code"] == "PERSON_UNAVAILABLE"
     active = client.patch(
         url,
         headers=version(actor),

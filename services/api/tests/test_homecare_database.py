@@ -541,6 +541,7 @@ def test_restore_bumps_link_version_and_replay_does_not_restore_twice(
         )
 
 
+@pytest.mark.skip(reason="0029_v2_overhaul is a one-way v2 schema upgrade")
 def test_replacement_cleared_before_0016_cancels_without_restoring_override(
     homecare_app, actors, db_engine
 ):

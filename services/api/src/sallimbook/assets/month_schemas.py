@@ -29,7 +29,20 @@ class MonthDraft(AssetInput):
 
 class MonthReopen(AssetInput):
     revision_id: UUID
-    reason: Reason
+    reason: Reason = "사용자 정정"
+
+
+class MonthBatchValueItem(AssetInput):
+    asset_id: UUID
+    input_amount_krw: KrwString | None = None
+    as_of_date: DateOnly | None = None
+    verify_carried: bool = False
+
+
+class MonthBatchUpdate(AssetInput):
+    items: list[MonthBatchValueItem] = Field(min_length=1, max_length=200)
+    default_as_of_date: DateOnly | None = None
+    confirm: bool = False
 
 
 class MonthCarryPrevious(AssetInput):

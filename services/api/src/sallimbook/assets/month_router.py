@@ -5,6 +5,7 @@ from fastapi import APIRouter, Header, Path, Query, Response
 
 from sallimbook.assets import month_service as service
 from sallimbook.assets.month_schemas import (
+    MonthBatchUpdate,
     MonthCarryPrevious,
     MonthConfirm,
     MonthDraft,
@@ -98,6 +99,24 @@ def update_value(
 ) -> MonthValueResult:
     result = service.update_value(session, principal, month, asset_id, payload, if_match)
     response.headers["ETag"] = f'"{result.value.version}"'
+    return result
+
+
+@router.put(
+    "/{month}/batch-values",
+    response_model=MonthResponse,
+    operation_id="batchUpdateAssetMonthValues",
+    responses={200: {"headers": ETAG_HEADERS}},
+)
+def batch_update_values(
+    month: YearMonth,
+    payload: MonthBatchUpdate,
+    principal: PrincipalDependency,
+    session: SessionDependency,
+    response: Response,
+) -> MonthResponse:
+    result = service.batch_update_values(session, principal, month, payload)
+    response.headers["ETag"] = f'"{result.version}"'
     return result
 
 

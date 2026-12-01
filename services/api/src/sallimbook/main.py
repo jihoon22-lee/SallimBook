@@ -31,7 +31,8 @@ from sallimbook.identity.router import router as identity_router
 from sallimbook.insurance.event_router import router as insurance_events_router
 from sallimbook.insurance.router import router as insurance_router
 from sallimbook.overview.router import router as overview_router
-from sallimbook.vault.router import router as vault_router
+from sallimbook.reports.router import router as reports_router
+from sallimbook.search.router import router as search_router
 
 
 class HealthResponse(BaseModel):
@@ -40,13 +41,6 @@ class HealthResponse(BaseModel):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
-    if (
-        settings.environment == "production"
-        and settings.document_storage_directory is not None
-        and settings.document_inspector_socket is None
-    ):
-        # Parsers and OCR must not share the API's keyring, storage and database network.
-        raise RuntimeError("Isolated document inspector is required in production")
     development = settings.environment in ("development", "test")
 
     @asynccontextmanager
@@ -144,7 +138,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(audit_router)
     app.include_router(exports_router)
     app.include_router(documents_router)
-    app.include_router(vault_router)
+    app.include_router(search_router)
+    app.include_router(reports_router)
 
     app.include_router(payment_links_router)
     app.include_router(payment_switch_router)

@@ -6,9 +6,12 @@ from sallimbook.assets.schemas import DateOnly
 from sallimbook.cashflow import expense_plan_service as service
 from sallimbook.cashflow import payment_switch_service, recurring_service
 from sallimbook.cashflow.expense_plan_schemas import (
+    PlanCalendarResponse,
     PlanChange,
     PlanCreate,
     PlanListResponse,
+    PlanPaidCheckInput,
+    PlanPaidCheckResponse,
     PlanResponse,
     PlanSummaryResponse,
 )
@@ -20,6 +23,7 @@ from sallimbook.cashflow.payment_switch_schemas import (
 from sallimbook.cashflow.recurring_router import IdempotencyKey, IfMatch, Limit, _etag
 from sallimbook.cashflow.recurring_schemas import MutationReference, RuleEnd
 from sallimbook.core.name_search import NameQuery
+from sallimbook.core.types import YearMonth
 from sallimbook.identity.dependencies import PrincipalDependency, SessionDependency
 
 router = APIRouter(prefix="/api/v1", tags=["expense-plans"])
@@ -34,10 +38,60 @@ def plans(
     limit: Limit = 50,
     account_id: UUID | None = None,
     card_id: UUID | None = None,
+    subject_member_id: UUID | None = None,
 ):
     return service.list_plans(
-        session, principal, q=q, cursor=cursor, limit=limit, account_id=account_id, card_id=card_id
+        session,
+        principal,
+        q=q,
+        cursor=cursor,
+        limit=limit,
+        account_id=account_id,
+        card_id=card_id,
+        subject_member_id=subject_member_id,
     )
+
+
+@router.get(
+    "/expense-plans/calendar",
+    response_model=PlanCalendarResponse,
+    operation_id="getExpensePlanCalendar",
+)
+def calendar(
+    month: YearMonth,
+    principal: PrincipalDependency,
+    session: SessionDependency,
+):
+    return service.get_calendar(session, principal, month)
+
+
+@router.post(
+    "/expense-plans/{plan_id}/paid-check",
+    response_model=PlanPaidCheckResponse,
+    operation_id="checkExpensePlanPaid",
+)
+def check_paid(
+    plan_id: UUID,
+    payload: PlanPaidCheckInput,
+    principal: PrincipalDependency,
+    session: SessionDependency,
+):
+    return service.set_paid_check(session, principal, plan_id, payload)
+
+
+@router.delete(
+    "/expense-plans/{plan_id}/paid-check",
+    status_code=204,
+    operation_id="uncheckExpensePlanPaid",
+)
+def uncheck_paid(
+    plan_id: UUID,
+    month: YearMonth,
+    principal: PrincipalDependency,
+    session: SessionDependency,
+):
+    service.delete_paid_check(session, principal, plan_id, month)
+    return Response(status_code=204)
 
 
 @router.post(

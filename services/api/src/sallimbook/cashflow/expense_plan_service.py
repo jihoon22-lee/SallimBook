@@ -1,7 +1,7 @@
 """One version store for plans and schedules; no cash or snapshot side effects."""
 
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import or_, select
@@ -9,7 +9,11 @@ from sqlalchemy import or_, select
 from sallimbook.cashflow import recurring_service as recurring
 from sallimbook.cashflow import service as cash
 from sallimbook.cashflow.expense_plan_schemas import (
+    PlanCalendarItem,
+    PlanCalendarResponse,
     PlanListResponse,
+    PlanPaidCheckInput,
+    PlanPaidCheckResponse,
     PlanResponse,
     PlanSubtotal,
     PlanSummaryResponse,
@@ -17,6 +21,7 @@ from sallimbook.cashflow.expense_plan_schemas import (
     PlanVersionResponse,
 )
 from sallimbook.cashflow.recurring_models import (
+    ExpensePlanCheck,
     RecurringRule,
     RecurringRuleVersion,
     ScheduledObligation,
@@ -27,7 +32,8 @@ from sallimbook.core.errors import DomainError
 from sallimbook.core.idempotency import IdempotentResult, run_idempotent
 from sallimbook.core.name_search import search_names
 from sallimbook.core.pagination import keyset_page
-from sallimbook.identity.auth_models import HouseholdMember
+from sallimbook.core.types import krw_string, month_end, month_start
+from sallimbook.identity.people_service import require_person
 
 
 def monthly_equivalent(version):
@@ -51,7 +57,7 @@ def _validate(session, principal, payload, *, for_update=True):
         for_update=for_update,
     )
     if payload.subject_member_id is not None:
-        scoped_entity(session, HouseholdMember, payload.subject_member_id, principal)
+        require_person(session, principal, payload.subject_member_id, active=False)
 
 
 def _values(payload):
@@ -222,17 +228,38 @@ def get_plan(session, principal, rule_id):
     )
 
 
-def list_plans(session, principal, *, q=None, cursor=None, limit=50, account_id=None, card_id=None):
+def list_plans(
+    session,
+    principal,
+    *,
+    q=None,
+    cursor=None,
+    limit=50,
+    account_id=None,
+    card_id=None,
+    subject_member_id=None,
+):
     begin_readonly_snapshot(session)
     query = select(RecurringRule).where(RecurringRule.household_id == principal.household_id)
-    if q is not None or account_id is not None or card_id is not None:
+    if subject_member_id is not None:
+        require_person(session, principal, subject_member_id, active=False)
+    if (
+        q is not None
+        or account_id is not None
+        or card_id is not None
+        or subject_member_id is not None
+    ):
         matching = select(RecurringRuleVersion.rule_id).where(
             RecurringRuleVersion.household_id == principal.household_id,
             RecurringRuleVersion.revoked_at.is_(None),
         )
         if q is not None:
             matching = search_names(matching, q, RecurringRuleVersion.title)
-        for field, value in (("account_id", account_id), ("card_id", card_id)):
+        for field, value in (
+            ("account_id", account_id),
+            ("card_id", card_id),
+            ("subject_member_id", subject_member_id),
+        ):
             if value is not None:
                 matching = matching.where(
                     getattr(RecurringRuleVersion, field) == value,
@@ -353,3 +380,164 @@ def plan_summary(session, principal, day):
         )
     )
     return summarize_plan_versions(versions, day)
+
+
+def get_calendar(session, principal, month: str) -> PlanCalendarResponse:
+    """Auto-generated monthly payment calendar from active expense plans with a due day."""
+    begin_readonly_snapshot(session)
+    first = month_start(month)
+    last = month_end(month)
+    versions = list(
+        session.scalars(
+            select(RecurringRuleVersion)
+            .where(
+                RecurringRuleVersion.household_id == principal.household_id,
+                RecurringRuleVersion.revoked_at.is_(None),
+                RecurringRuleVersion.effective_from <= last,
+                or_(
+                    RecurringRuleVersion.effective_until.is_(None),
+                    RecurringRuleVersion.effective_until > first,
+                ),
+            )
+            .order_by(
+                RecurringRuleVersion.rule_id,
+                RecurringRuleVersion.effective_from.desc(),
+                RecurringRuleVersion.created_at.desc(),
+            )
+        )
+    )
+    active_by_rule: dict = {}
+    for version in versions:
+        if version.rule_id not in active_by_rule:
+            active_by_rule[version.rule_id] = version
+
+    checks = {
+        row.rule_id: row
+        for row in session.scalars(
+            select(ExpensePlanCheck).where(
+                ExpensePlanCheck.household_id == principal.household_id,
+                ExpensePlanCheck.period_month == first,
+            )
+        )
+    }
+
+    items: list[PlanCalendarItem] = []
+    total_due = paid_total = 0
+    for rule_id, version in active_by_rule.items():
+        if version.frequency == "annual":
+            target_month = version.annual_month or (
+                version.anchor_date.month if version.anchor_date is not None else None
+            )
+            if target_month != first.month:
+                continue
+        raw_day = version.due_day or (
+            version.anchor_date.day if version.anchor_date is not None else None
+        )
+        if raw_day is None:
+            continue
+        clamped_day = min(raw_day, last.day)
+        due_date = date(first.year, first.month, clamped_day)
+        check = checks.get(rule_id)
+        checked = check is not None
+        amount = int(version.expected_amount_krw) if version.expected_amount_krw is not None else 0
+        if version.budget_treatment == "included":
+            total_due += amount
+            if checked:
+                paid_total += amount
+        items.append(
+            PlanCalendarItem(
+                rule_id=rule_id,
+                version_id=version.id,
+                title=version.title,
+                category=version.category,
+                economic_type=version.economic_type,
+                plan_kind=version.plan_kind,
+                budget_treatment=version.budget_treatment,
+                subject_member_id=version.subject_member_id,
+                account_id=version.account_id,
+                card_id=version.card_id,
+                expected_amount_krw=recurring._money(version.expected_amount_krw),
+                due_date=due_date,
+                due_day=raw_day,
+                checked=checked,
+                paid_on=check.paid_on if check is not None else None,
+                checked_by_member_id=check.checked_by_member_id if check is not None else None,
+            )
+        )
+    items.sort(key=lambda item: (item.due_date, item.title, str(item.rule_id)))
+    return PlanCalendarResponse(
+        month=month,
+        items=items,
+        total_due_krw=krw_string(total_due),
+        paid_krw=krw_string(paid_total),
+        remaining_krw=krw_string(max(0, total_due - paid_total)),
+        checked_count=sum(item.checked for item in items),
+        total_count=len(items),
+    )
+
+
+def set_paid_check(
+    session, principal, rule_id, payload: PlanPaidCheckInput
+) -> PlanPaidCheckResponse:
+    cash.lock_cash_household(session, principal)
+    scoped_entity(session, RecurringRule, rule_id, principal)
+    period = month_start(payload.month)
+    paid_on = payload.paid_on or recurring.today()
+    existing = session.scalar(
+        select(ExpensePlanCheck)
+        .where(
+            ExpensePlanCheck.household_id == principal.household_id,
+            ExpensePlanCheck.rule_id == rule_id,
+            ExpensePlanCheck.period_month == period,
+        )
+        .with_for_update()
+    )
+    if existing is None:
+        row = ExpensePlanCheck(
+            household_id=principal.household_id,
+            rule_id=rule_id,
+            period_month=period,
+            paid_on=paid_on,
+            checked_by_member_id=principal.member_id,
+        )
+        session.add(row)
+        session.flush()
+        recurring._audit(
+            session, principal, row, "expense_plan_check", "create", {"period_month", "paid_on"}
+        )
+    else:
+        existing.paid_on = paid_on
+        existing.checked_by_member_id = principal.member_id
+        session.flush()
+        row = existing
+        recurring._audit(
+            session, principal, row, "expense_plan_check", "update", {"paid_on"}, before=1
+        )
+    result = PlanPaidCheckResponse(
+        rule_id=rule_id,
+        period_month=payload.month,
+        checked=True,
+        paid_on=row.paid_on,
+        checked_by_member_id=row.checked_by_member_id,
+    )
+    session.commit()
+    return result
+
+
+def delete_paid_check(session, principal, rule_id, month: str) -> None:
+    cash.lock_cash_household(session, principal)
+    scoped_entity(session, RecurringRule, rule_id, principal)
+    period = month_start(month)
+    existing = session.scalar(
+        select(ExpensePlanCheck)
+        .where(
+            ExpensePlanCheck.household_id == principal.household_id,
+            ExpensePlanCheck.rule_id == rule_id,
+            ExpensePlanCheck.period_month == period,
+        )
+        .with_for_update()
+    )
+    if existing is not None:
+        recurring._audit(session, principal, existing, "expense_plan_check", "delete", (), before=1)
+        session.delete(existing)
+    session.commit()

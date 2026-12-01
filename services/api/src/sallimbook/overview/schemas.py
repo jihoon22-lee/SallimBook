@@ -1,13 +1,13 @@
 """Read-only household status: what is registered, with the latest amount each item has."""
 
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from sallimbook.accounts.schemas import AccountType
-from sallimbook.assets.schemas import AssetCategory, AssetKind
+from sallimbook.assets.schemas import AssetCategory, AssetKind, OwnershipKind
 from sallimbook.core.types import KrwString, SignedKrwString, YearMonth
 
 type HoldingGroup = Literal["accounts", "financial", "real_estate", "deposit", "loan", "other"]
@@ -21,6 +21,8 @@ class OverviewHolding(BaseModel):
     name: str
     kind: AssetKind
     category: AssetCategory
+    ownership_kind: OwnershipKind
+    owner_member_id: UUID | None
     group: HoldingGroup
     included: bool
     owned_amount_krw: KrwString | None
@@ -152,6 +154,21 @@ class HouseholdTrendsResponse(BaseModel):
     plan: list[PlanPoint]
 
 
+class HomecareOverview(BaseModel):
+    due_soon_count: int = 0
+    overdue_count: int = 0
+    warranty_expiring_count: int = 0
+
+
+class RecentActivityItem(BaseModel):
+    id: UUID
+    entity_type: str
+    entity_id: UUID
+    action: str
+    actor_user_id: UUID
+    occurred_at: datetime
+
+
 class HouseholdOverviewResponse(BaseModel):
     month: YearMonth
     holdings: HoldingsOverview
@@ -160,3 +177,5 @@ class HouseholdOverviewResponse(BaseModel):
     appliances: RegisteredItems
     insurance: InsuranceOverview
     plan: MonthlyPlanOverview
+    homecare: HomecareOverview = Field(default_factory=HomecareOverview)
+    recent_activity: list[RecentActivityItem] = Field(default_factory=list)

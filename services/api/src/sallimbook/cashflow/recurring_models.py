@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKeyConstraint,
     Index,
+    SmallInteger,
     String,
     UniqueConstraint,
     func,
@@ -39,6 +40,7 @@ class RecurringRule(EntityMixin, Base):
         CheckConstraint("version > 0", name="positive_version"),
         CheckConstraint("(ended_on IS NULL) = (end_reason IS NULL)", name="end_reason"),
         Index("ix_recurring_rules_household_id", "household_id", "id"),
+        Index("ix_recurring_rules_household_created_id", "household_id", "created_at", "id"),
     )
     household_id: Mapped[UUID]
     created_by_member_id: Mapped[UUID]
@@ -103,7 +105,8 @@ class RecurringRuleVersion(ScheduleFields, Base):
         ),
         household_fk("recurring_rule_versions", "rule_id", "recurring_rules"),
         *schedule_constraints("recurring_rule_versions"),
-        household_fk("recurring_rule_versions", "subject_member_id", "household_members"),
+        household_fk("recurring_rule_versions", "subject_member_id", "household_people"),
+        CheckConstraint("due_day IS NULL OR due_day BETWEEN 1 AND 31", name="due_day"),
         CheckConstraint("tracking_mode IN ('scheduled', 'plan_only')", name="tracking_mode"),
         CheckConstraint("plan_kind IN ('recurring', 'budget')", name="plan_kind"),
         CheckConstraint(
@@ -150,6 +153,7 @@ class RecurringRuleVersion(ScheduleFields, Base):
     budget_treatment: Mapped[str] = mapped_column(String(20), server_default="included")
     subject_member_id: Mapped[UUID | None]
     annual_month: Mapped[int | None]
+    due_day: Mapped[int | None] = mapped_column(SmallInteger)
     frequency: Mapped[str] = mapped_column(String(8))
     interval_count: Mapped[int]
     reason: Mapped[str | None] = mapped_column(String(500))
@@ -203,6 +207,7 @@ class ScheduledObligation(ObligationFields, EntityMixin, Base):
             name="manual_override_derived",
         ),
         Index("ix_obligations_household_scheduled", "household_id", "scheduled_date", "id"),
+        Index("ix_obligations_household_rule_version", "household_id", "rule_version_id"),
     )
 
 
@@ -246,6 +251,7 @@ class FixedSettlement(Base):
             "(economic_type = 'asset_transfer' AND principal_krw = 0 AND consumption_krw = 0)",
             name="breakdown_type",
         ),
+        Index("ix_fixed_settlements_household_obligation", "household_id", "obligation_id"),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     household_id: Mapped[UUID]
@@ -265,6 +271,12 @@ class ObligationGeneration(Base):
         household_fk("obligation_generations", "created_by_member_id", "household_members"),
         household_fk("obligation_generations", "rule_id", "recurring_rules"),
         CheckConstraint("end_date >= start_date", name="date_order"),
+        Index(
+            "ix_obligation_generations_household_rule_end",
+            "household_id",
+            "rule_id",
+            "end_date",
+        ),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     household_id: Mapped[UUID]
@@ -293,3 +305,33 @@ class ObligationGenerationItem(Base):
     obligation_id: Mapped[UUID] = mapped_column(primary_key=True)
     household_id: Mapped[UUID]
     obligation_version: Mapped[int] = mapped_column(BigInteger)
+
+
+class ExpensePlanCheck(EntityMixin, Base):
+    """Lightweight 1-tap monthly paid check for an expense plan (never alters balances)."""
+
+    __tablename__ = "expense_plan_checks"
+    __table_args__ = (
+        UniqueConstraint("household_id", "id"),
+        UniqueConstraint(
+            "household_id",
+            "rule_id",
+            "period_month",
+            name="uq_expense_plan_checks_household_rule_month",
+        ),
+        ForeignKeyConstraint(
+            ["household_id", "rule_id"],
+            ["recurring_rules.household_id", "recurring_rules.id"],
+            ondelete="CASCADE",
+            name="fk_expense_plan_checks_rule_id",
+        ),
+        household_fk("expense_plan_checks", "checked_by_member_id", "household_members"),
+        CheckConstraint("extract(day from period_month) = 1", name="first_of_month"),
+        CheckConstraint("version > 0", name="positive_version"),
+        Index("ix_expense_plan_checks_household_month", "household_id", "period_month"),
+    )
+    household_id: Mapped[UUID]
+    rule_id: Mapped[UUID]
+    period_month: Mapped[date]
+    paid_on: Mapped[date]
+    checked_by_member_id: Mapped[UUID]

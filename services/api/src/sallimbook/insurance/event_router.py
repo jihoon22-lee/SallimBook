@@ -28,6 +28,8 @@ from sallimbook.insurance.event_schemas import (
     PayoutCreate,
     PayoutListResponse,
     PayoutResponse,
+    QuickVisitInput,
+    QuickVisitResponse,
     RefundCreate,
     RefundListResponse,
     RefundResponse,
@@ -508,3 +510,19 @@ def node_summary(
     case_id: UUID, node_id: UUID, principal: PrincipalDependency, session: SessionDependency
 ):
     return service.node_summary(session, principal, case_id, node_id)
+
+
+@router.post(
+    "/cases/{case_id}/quick-visit",
+    response_model=QuickVisitResponse,
+    status_code=201,
+    operation_id="createQuickMedicalVisit",
+)
+def quick_visit(
+    case_id: UUID,
+    payload: QuickVisitInput,
+    principal: PrincipalDependency,
+    session: SessionDependency,
+    idempotency_key: OptionalIdempotencyKey = None,
+) -> QuickVisitResponse:
+    return service.quick_visit(session, principal, case_id, payload, idempotency_key)

@@ -356,13 +356,7 @@ def backup(
                     raise OperationError(
                         "Unexpected database identity or major version"
                     )
-                versions = {
-                    str(row[0]): row[1]
-                    for row in conn.execute(
-                        "SELECT household_id, max(key_version) "
-                        "FROM vault_versions GROUP BY household_id"
-                    )
-                }
+                versions = {}
                 encrypt_stream(
                     [
                         "pg_dump",

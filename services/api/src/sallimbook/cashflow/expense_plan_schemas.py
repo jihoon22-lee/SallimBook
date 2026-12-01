@@ -8,8 +8,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from sallimbook.assets.schemas import DateOnly
 from sallimbook.cashflow.recurring_schemas import ScheduleTerms
-from sallimbook.cashflow.schemas import Reason
-from sallimbook.core.types import KrwString
+from sallimbook.cashflow.schemas import InputModel, Reason
+from sallimbook.core.types import KrwString, YearMonth
 
 PLAN_FIELDS = (
     "tracking_mode",
@@ -17,6 +17,7 @@ PLAN_FIELDS = (
     "budget_treatment",
     "subject_member_id",
     "annual_month",
+    "due_day",
 )
 
 
@@ -29,6 +30,7 @@ class PlanTerms(ScheduleTerms):
     )
     subject_member_id: UUID | None = None
     annual_month: int | None = Field(default=None, strict=True, ge=1, le=12)
+    due_day: int | None = Field(default=None, strict=True, ge=1, le=31)
 
     @model_validator(mode="after")
     def valid_plan(self) -> Self:
@@ -106,3 +108,45 @@ class PlanSummaryResponse(BaseModel):
     categories: list[PlanSubtotal]
     treatments: list[PlanSubtotal]
     economic_types: list[PlanSubtotal]
+
+
+class PlanCalendarItem(BaseModel):
+    rule_id: UUID
+    version_id: UUID
+    title: str
+    category: str
+    economic_type: str
+    plan_kind: Literal["recurring", "budget"]
+    budget_treatment: Literal["included", "external_support", "payroll", "reference_only"]
+    subject_member_id: UUID | None
+    account_id: UUID | None
+    card_id: UUID | None
+    expected_amount_krw: KrwString | None
+    due_date: DateOnly
+    due_day: int = Field(ge=1, le=31)
+    checked: bool
+    paid_on: DateOnly | None
+    checked_by_member_id: UUID | None
+
+
+class PlanCalendarResponse(BaseModel):
+    month: YearMonth
+    items: list[PlanCalendarItem]
+    total_due_krw: KrwString
+    paid_krw: KrwString
+    remaining_krw: KrwString
+    checked_count: int = Field(ge=0)
+    total_count: int = Field(ge=0)
+
+
+class PlanPaidCheckInput(InputModel):
+    month: YearMonth
+    paid_on: DateOnly | None = None
+
+
+class PlanPaidCheckResponse(BaseModel):
+    rule_id: UUID
+    period_month: YearMonth
+    checked: bool
+    paid_on: DateOnly | None
+    checked_by_member_id: UUID | None
