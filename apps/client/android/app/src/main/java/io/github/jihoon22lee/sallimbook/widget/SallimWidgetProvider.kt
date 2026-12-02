@@ -41,6 +41,12 @@ class SallimWidgetProvider : AppWidgetProvider() {
             refreshAll(app)
         }
 
+        fun clear(context: Context) {
+            val app = context.applicationContext
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+            refreshAll(app)
+        }
+
         fun refreshAll(context: Context) {
             val manager = AppWidgetManager.getInstance(context) ?: return
             val ids = manager.getAppWidgetIds(ComponentName(context, SallimWidgetProvider::class.java))

@@ -68,12 +68,12 @@ class ScheduleTests(unittest.TestCase):
             self.assertIn("Persistent=true", path.read_text())
 
     def test_only_health_requires_startup(self):
-        """A failed startup must not skip the backup or the refresh that repairs the scanner."""
+        """A failed startup must not skip backup, restore-check, or document cleanup."""
         project = self.config["project"]
         rendered = schedule.units(self.config, self.configuration, "d" * 64)
         startup = project + "-startup.service\nAfter=" + project + "-startup.service\n"
         self.assertIn("Requires=" + startup, rendered[project + "-health.service"])
-        for task in ("backup", "restore-check", "cvd-refresh"):
+        for task in ("backup", "restore-check", "document-cleanup"):
             unit = rendered[project + "-" + task + ".service"]
             self.assertIn("Wants=" + startup, unit)
             self.assertNotIn("Requires=", unit)

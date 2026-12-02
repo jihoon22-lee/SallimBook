@@ -33,7 +33,13 @@ export const queryClient = new QueryClient({
       retry(failureCount, error) {
         const err = toApiError(error);
         if (err.status >= 400 && err.status < 500) return false;
-        if (err.code === "APP_LOCKED" || err.code === "REQUEST_CANCELLED") return false;
+        if (
+          err.code === "APP_LOCKED" ||
+          err.code === "REQUEST_CANCELLED" ||
+          err.code === "AUTH_CANCELLED"
+        ) {
+          return false;
+        }
         return failureCount < 1;
       },
     },
@@ -68,6 +74,7 @@ export async function hydrateOfflineCache(): Promise<void> {
 }
 
 export async function resetAllClientCaches(): Promise<void> {
+  hydrated = false;
   queryClient.clear();
   setLastSyncedAt(null);
   await clearOfflineCache();

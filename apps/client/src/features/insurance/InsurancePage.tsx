@@ -28,6 +28,7 @@ import {
 import type { OwnerFilterValue } from "../../shared/OwnerFilterBar";
 import { BottomSheet } from "../../shared/BottomSheet";
 import { DocumentSection } from "../../shared/DocumentSection";
+import { invalidateInsurance } from "../../shared/invalidations";
 import { Badge, EmptyState, ErrorBanner, PageSkeleton, SegmentedTabs } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 
@@ -75,16 +76,20 @@ export function InsurancePage() {
         ]}
       />
 
-      <OwnerFilterBar
-        people={people}
-        value={ownerFilter}
-        onChange={setOwnerFilter}
-        currentMemberId={member?.member_id}
-        includeJoint={false}
-      />
+      {tab !== "payouts" && (
+        <OwnerFilterBar
+          people={people}
+          value={ownerFilter}
+          onChange={setOwnerFilter}
+          currentMemberId={member?.member_id}
+          includeJoint={false}
+        />
+      )}
 
       {tab === "cases" && <CasesTab ownerFilter={ownerFilter} />}
-      {tab === "policies" && <PoliciesTab ownerFilter={ownerFilter} />}
+      {tab === "policies" && (
+        <PoliciesTab ownerFilter={ownerFilter} focusId={searchParams.get("focus")} />
+      )}
       {tab === "payouts" && <PayoutsTab />}
     </div>
   );
@@ -140,8 +145,7 @@ function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
       setDiagnosis("");
       setCreateOpen(false);
       toast("보험 사건을 등록했어요.");
-      void qc.invalidateQueries({ queryKey: ["insurance"] });
-      void qc.invalidateQueries({ queryKey: ["overview"] });
+      void invalidateInsurance(qc);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
@@ -239,8 +243,7 @@ function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
         onClose={() => setEditingCase(null)}
         onSaved={() => {
           setEditingCase(null);
-          void qc.invalidateQueries({ queryKey: ["insurance"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateInsurance(qc);
         }}
       />
 
@@ -334,7 +337,13 @@ function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
 /* 2. Insurance Policies Tab (Direct Reveal + 50MB PDF Policy Booklets)       */
 /* -------------------------------------------------------------------------- */
 
-function PoliciesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
+function PoliciesTab({
+  ownerFilter,
+  focusId,
+}: {
+  ownerFilter: OwnerFilterValue;
+  focusId: string | null;
+}) {
   const qc = useQueryClient();
   const { toast } = useToast();
   const { member } = useAuth();
@@ -350,6 +359,7 @@ function PoliciesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
   const [insurer, setInsurer] = useState("");
   const [productName, setProductName] = useState("");
   const [insuredId, setInsuredId] = useState(member?.member_id ?? "");
+  const [policyholderId, setPolicyholderId] = useState(member?.member_id ?? "");
   const [policyNumber, setPolicyNumber] = useState("");
   const [coverageStart, setCoverageStart] = useState(todaySeoul());
 
@@ -411,7 +421,7 @@ function PoliciesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
             product_name: productName.trim(),
             coverage_start: coverageStart,
             insured_member_id: insuredId || null,
-            policyholder_member_id: insuredId || null,
+            policyholder_member_id: policyholderId || null,
             policy_number: policyNumber.trim() || null,
             status: "active",
           },
@@ -423,8 +433,7 @@ function PoliciesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
       setPolicyNumber("");
       setCreateOpen(false);
       toast("보험 계약을 등록했어요.");
-      void qc.invalidateQueries({ queryKey: ["insurance", "policies"] });
-      void qc.invalidateQueries({ queryKey: ["overview"] });
+      void invalidateInsurance(qc);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
@@ -470,7 +479,12 @@ function PoliciesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
           {policies.map((p) => {
             const revealed = revealedNumbers[p.id];
             return (
-              <article key={p.id} className="sb-card p-4 space-y-3">
+              <article
+                key={p.id}
+                className={`sb-card p-4 space-y-3 ${
+                  focusId === p.id ? "ring-2 ring-[var(--accent)] border-[var(--accent)]" : ""
+                }`}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -480,6 +494,12 @@ function PoliciesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
                           피보험자 {personLabel(people, p.insured_member_id, "individual")}
                         </Badge>
                       )}
+                      {p.policyholder_member_id &&
+                        p.policyholder_member_id !== p.insured_member_id && (
+                          <Badge tone="neutral">
+                            계약자 {personLabel(people, p.policyholder_member_id, "individual")}
+                          </Badge>
+                        )}
                     </div>
                     <h3 className="mt-1.5 truncate text-base font-bold text-[var(--text)]">
                       {p.product_name}
@@ -562,8 +582,7 @@ function PoliciesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
               return next;
             });
           }
-          void qc.invalidateQueries({ queryKey: ["insurance", "policies"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateInsurance(qc);
         }}
       />
 
@@ -639,17 +658,37 @@ function PoliciesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
             />
           </div>
 
-          <div className="space-y-1">
-            <label htmlFor="ip-who" className="text-xs font-semibold text-[var(--text-secondary)]">
-              피보험자 (가족 구성원)
-            </label>
-            <OwnerSelect
-              id="ip-who"
-              people={people}
-              value={insuredId}
-              onChange={setInsuredId}
-              allowJoint={false}
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label
+                htmlFor="ip-who"
+                className="text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                피보험자
+              </label>
+              <OwnerSelect
+                id="ip-who"
+                people={people}
+                value={insuredId}
+                onChange={setInsuredId}
+                allowJoint={false}
+              />
+            </div>
+            <div className="space-y-1">
+              <label
+                htmlFor="ip-holder"
+                className="text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                계약자
+              </label>
+              <OwnerSelect
+                id="ip-holder"
+                people={people}
+                value={policyholderId}
+                onChange={setPolicyholderId}
+                allowJoint={false}
+              />
+            </div>
           </div>
 
           <div className="space-y-1">
@@ -735,7 +774,7 @@ function PayoutsTab() {
   );
 }
 
-function EditCaseSheet({
+export function EditCaseSheet({
   item,
   onClose,
   onSaved,
@@ -755,32 +794,48 @@ function EditCaseSheet({
   const [diagnosis, setDiagnosis] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  // List responses intentionally redact diagnosis_note; fetch the detail record before editing
+  // so existing diagnosis notes are never wiped out on save.
+  const detailQuery = useQuery({
+    queryKey: ["insurance", "case", item?.id ?? ""],
+    enabled: Boolean(item?.id),
+    queryFn: () =>
+      apiCall(() =>
+        apiClient.GET("/api/v1/insurance/cases/{case_id}", {
+          params: { path: { case_id: item!.id } },
+        }),
+      ),
+  });
+
+  const activeCase = detailQuery.data ?? item;
+
   useEffect(() => {
-    if (!item) return;
-    setTitle(item.title);
-    setPatientId(item.patient_member_id);
-    setStartOn(item.start_on);
-    setEndOn(item.end_on ?? "");
-    setTreatmentState(item.treatment_state);
-    setFinancialState(item.financial_state);
-    setDiagnosis(item.diagnosis_note ?? "");
+    if (!activeCase) return;
+    setTitle(activeCase.title);
+    setPatientId(activeCase.patient_member_id);
+    setStartOn(activeCase.start_on);
+    setEndOn(activeCase.end_on ?? "");
+    setTreatmentState(activeCase.treatment_state);
+    setFinancialState(activeCase.financial_state);
+    setDiagnosis(activeCase.diagnosis_note ?? "");
     setConfirmDelete(false);
-  }, [item]);
+  }, [activeCase]);
 
   const saveMutation = useMutation({
     mutationFn: () => {
-      if (!item) throw new Error("missing case");
+      if (!activeCase) throw new Error("missing case");
+      const effectiveEndOn = treatmentState === "ended" ? endOn || todaySeoul() : null;
       return apiCall(() =>
         apiClient.PATCH("/api/v1/insurance/cases/{case_id}", {
           params: {
-            path: { case_id: item.id },
-            header: { "If-Match": `"${item.version}"` },
+            path: { case_id: activeCase.id },
+            header: { "If-Match": `"${activeCase.version}"` },
           },
           body: {
             title: title.trim(),
-            patient_member_id: patientId || item.patient_member_id,
-            start_on: startOn || item.start_on,
-            end_on: endOn || null,
+            patient_member_id: patientId || activeCase.patient_member_id,
+            start_on: startOn || activeCase.start_on,
+            end_on: effectiveEndOn,
             treatment_state: treatmentState,
             financial_state: financialState,
             diagnosis_note: diagnosis.trim() || null,
@@ -798,12 +853,12 @@ function EditCaseSheet({
 
   const deleteMutation = useMutation({
     mutationFn: () => {
-      if (!item) throw new Error("missing case");
+      if (!activeCase) throw new Error("missing case");
       return apiCall(() =>
         apiClient.DELETE("/api/v1/insurance/cases/{case_id}", {
           params: {
-            path: { case_id: item.id },
-            header: { "If-Match": `"${item.version}"` },
+            path: { case_id: activeCase.id },
+            header: { "If-Match": `"${activeCase.version}"` },
           },
         }),
       );
@@ -822,6 +877,10 @@ function EditCaseSheet({
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (treatmentState === "ended" && !endOn) {
+            toast({ message: "치료 종료 시 종료일을 입력해 주세요.", tone: "error" });
+            return;
+          }
           saveMutation.mutate();
         }}
         className="space-y-4"
@@ -871,12 +930,14 @@ function EditCaseSheet({
           </div>
           <div className="space-y-1">
             <label htmlFor="eic-end" className="text-xs font-semibold text-[var(--text-secondary)]">
-              종료일 (선택)
+              종료일 {treatmentState === "ended" ? "*" : "(치료 종료 시)"}
             </label>
             <input
               id="eic-end"
               type="date"
-              value={endOn}
+              required={treatmentState === "ended"}
+              disabled={treatmentState !== "ended"}
+              value={treatmentState === "ended" ? endOn : ""}
               onChange={(e) => setEndOn(e.target.value)}
               className="sb-input"
             />
@@ -891,7 +952,12 @@ function EditCaseSheet({
             <select
               id="eic-tr"
               value={treatmentState}
-              onChange={(e) => setTreatmentState(e.target.value as "ongoing" | "ended")}
+              onChange={(e) => {
+                const next = e.target.value as "ongoing" | "ended";
+                setTreatmentState(next);
+                if (next === "ended" && !endOn) setEndOn(todaySeoul());
+                if (next === "ongoing") setEndOn("");
+              }}
               className="sb-input"
             >
               <option value="ongoing">치료 중</option>
@@ -920,6 +986,8 @@ function EditCaseSheet({
           </label>
           <input
             id="eic-note"
+            disabled={detailQuery.isLoading}
+            placeholder={detailQuery.isLoading ? "진단·메모 불러오는 중..." : undefined}
             value={diagnosis}
             onChange={(e) => setDiagnosis(e.target.value)}
             className="sb-input"
@@ -949,7 +1017,11 @@ function EditCaseSheet({
             <button type="button" onClick={onClose} className="sb-btn-secondary">
               취소
             </button>
-            <button type="submit" disabled={saveMutation.isPending} className="sb-btn-primary">
+            <button
+              type="submit"
+              disabled={saveMutation.isPending || detailQuery.isLoading}
+              className="sb-btn-primary"
+            >
               {saveMutation.isPending ? "저장 중..." : "저장"}
             </button>
           </div>
@@ -978,6 +1050,7 @@ function EditPolicySheet({
   const [insurer, setInsurer] = useState("");
   const [productName, setProductName] = useState("");
   const [insuredId, setInsuredId] = useState("");
+  const [policyholderId, setPolicyholderId] = useState("");
   const [coverageStart, setCoverageStart] = useState("");
   const [coverageEnd, setCoverageEnd] = useState("");
   const [policyNumber, setPolicyNumber] = useState("");
@@ -992,6 +1065,7 @@ function EditPolicySheet({
     setInsurer(policy.insurer);
     setProductName(policy.product_name);
     setInsuredId(policy.insured_member_id ?? "");
+    setPolicyholderId(policy.policyholder_member_id ?? "");
     setCoverageStart(policy.coverage_start ?? todaySeoul());
     setCoverageEnd(policy.coverage_end ?? "");
     setPolicyNumber("");
@@ -1010,7 +1084,7 @@ function EditPolicySheet({
         insurer: insurer.trim(),
         product_name: productName.trim(),
         insured_member_id: insuredId || null,
-        policyholder_member_id: insuredId || null,
+        policyholder_member_id: policyholderId || null,
         coverage_start: coverageStart || undefined,
         coverage_end: coverageEnd || null,
         note: note.trim() || null,
@@ -1069,7 +1143,8 @@ function EditPolicySheet({
       >
         <div className="space-y-1">
           <label htmlFor="eip-num" className="text-xs font-semibold text-[var(--text-secondary)]">
-            증권번호 {policy.has_number ? "(새 번호 입력 시 교체 · 암호화)" : "(추가 · 서버 암호화 저장)"}
+            증권번호{" "}
+            {policy.has_number ? "(새 번호 입력 시 교체 · 암호화)" : "(추가 · 서버 암호화 저장)"}
           </label>
           <input
             ref={numberInputRef}
@@ -1100,19 +1175,20 @@ function EditPolicySheet({
           )}
         </div>
 
+        <div className="space-y-1">
+          <label htmlFor="eip-co" className="text-xs font-semibold text-[var(--text-secondary)]">
+            보험사 *
+          </label>
+          <input
+            id="eip-co"
+            required
+            value={insurer}
+            onChange={(e) => setInsurer(e.target.value)}
+            className="sb-input"
+          />
+        </div>
+
         <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label htmlFor="eip-co" className="text-xs font-semibold text-[var(--text-secondary)]">
-              보험사 *
-            </label>
-            <input
-              id="eip-co"
-              required
-              value={insurer}
-              onChange={(e) => setInsurer(e.target.value)}
-              className="sb-input"
-            />
-          </div>
           <div className="space-y-1">
             <label htmlFor="eip-who" className="text-xs font-semibold text-[var(--text-secondary)]">
               피보험자
@@ -1122,6 +1198,21 @@ function EditPolicySheet({
               people={people}
               value={insuredId}
               onChange={setInsuredId}
+              allowJoint={false}
+            />
+          </div>
+          <div className="space-y-1">
+            <label
+              htmlFor="eip-holder"
+              className="text-xs font-semibold text-[var(--text-secondary)]"
+            >
+              계약자
+            </label>
+            <OwnerSelect
+              id="eip-holder"
+              people={people}
+              value={policyholderId}
+              onChange={setPolicyholderId}
               allowJoint={false}
             />
           </div>

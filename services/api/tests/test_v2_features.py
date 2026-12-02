@@ -7,14 +7,15 @@ from datetime import date, timedelta
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
-from sallimbook.config import Settings
-from sallimbook.identity.auth_models import AuthSession
-from sallimbook.identity.service import utcnow
-from sallimbook.main import create_app
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 from test_accounts import key_file as key_file
 from test_accounts import make_actor
+
+from sallimbook.config import Settings
+from sallimbook.identity.auth_models import AuthSession
+from sallimbook.identity.service import utcnow
+from sallimbook.main import create_app
 
 pytestmark = pytest.mark.database
 
@@ -518,3 +519,423 @@ def test_v202_real_world_edit_upload_export_and_people_flows(client, db_engine):
         },
     )
     assert sch_edit.status_code == 200, sch_edit.text
+
+
+def test_v210_annual_report_insurance_receipt_card_start_and_negative_delta(client, db_engine):
+    actor = make_actor(db_engine)
+    report_year = date.today().year - 1
+
+    # Asset drops from 20M in Jan to 15M in Dec -> negative delta (-5M) must NOT clamp to 0
+    asset = client.post(
+        "/api/v1/assets",
+        headers=actor.headers,
+        json={
+            "name": "연간 테스트 예금",
+            "kind": "asset",
+            "category": "financial",
+            "ownership_kind": "joint",
+            "amount_basis": "owned",
+            "started_on": f"{report_year}-01-01",
+        },
+    ).json()
+    r1 = client.put(
+        f"/api/v1/asset-months/{report_year}-01/batch-values",
+        headers=actor.headers,
+        json={"items": [{"asset_id": asset["id"], "input_amount_krw": "20000000"}]},
+    )
+    assert r1.status_code == 200, r1.text
+    r2 = client.put(
+        f"/api/v1/asset-months/{report_year}-12/batch-values",
+        headers=actor.headers,
+        json={"items": [{"asset_id": asset["id"], "input_amount_krw": "15000000"}]},
+    )
+    assert r2.status_code == 200, r2.text
+
+    # Cards: one active during report_year (15,000), one started in report_year + 1 (50,000)
+    c_in = client.post(
+        "/api/v1/cards",
+        headers=actor.headers,
+        json={
+            "owner_member_id": str(actor.member_id),
+            "alias": "작년 카드",
+            "issuer_name": "합성카드",
+            "product_name": "스탠다드",
+            "card_type": "credit",
+            "annual_fee_krw": "15000",
+            "started_on": f"{report_year}-03-01",
+        },
+    )
+    assert c_in.status_code == 201, c_in.text
+    c_future = client.post(
+        "/api/v1/cards",
+        headers=actor.headers,
+        json={
+            "owner_member_id": str(actor.member_id),
+            "alias": "올해 신규 카드",
+            "issuer_name": "합성카드",
+            "product_name": "프리미엄",
+            "card_type": "credit",
+            "annual_fee_krw": "50000",
+            "started_on": f"{report_year + 1}-01-15",
+        },
+    )
+    assert c_future.status_code == 201, c_future.text
+
+    # Insurance expense + payout (insurance_receipt) in report_year
+    case = client.post(
+        "/api/v1/insurance/cases",
+        headers=actor.headers,
+        json={
+            "title": "안과 진료",
+            "patient_member_id": str(actor.member_id),
+            "start_on": f"{report_year}-06-10",
+        },
+    ).json()
+    qv = client.post(
+        f"/api/v1/insurance/cases/{case['id']}/quick-visit",
+        headers=actor.headers | {"Idempotency-Key": "qv-annual-1"},
+        json={
+            "occurred_on": f"{report_year}-06-10",
+            "hospital_name": "맑은안과",
+            "hospital_amount_krw": "100000",
+        },
+    )
+    assert qv.status_code == 201, qv.text
+    payout = client.post(
+        "/api/v1/insurance/payouts",
+        headers=actor.headers | {"Idempotency-Key": "payout-annual-1"},
+        json={
+            "occurred_on": f"{report_year}-06-20",
+            "amount_krw": "80000",
+            "allocations": [
+                {
+                    "case_id": case["id"],
+                    "benefit_type": "reimbursement",
+                    "amount_krw": "80000",
+                }
+            ],
+        },
+    )
+    assert payout.status_code == 201, payout.text
+
+    # Bonus summary single source of truth
+    bonus = client.post(
+        "/api/v1/income-planning/bonuses",
+        headers=actor.headers | {"Idempotency-Key": "bonus-annual-1"},
+        json={
+            "member_id": str(actor.member_id),
+            "performance_year": report_year - 1,
+            "award_kind": "opi",
+            "payment_month": f"{report_year}-01",
+            "gross_krw": "5000000",
+            "net_cash_krw": "4000000",
+            "received": True,
+        },
+    )
+    assert bonus.status_code == 201, bonus.text
+    summary = client.get("/api/v1/income-planning/bonus-summary", headers=actor.headers)
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["years"][0]["net_cash_known_krw"] == "4000000"
+
+    annual = client.get(f"/api/v1/reports/annual?year={report_year}", headers=actor.headers)
+    assert annual.status_code == 200, annual.text
+    body = annual.json()
+    assert body["net_assets_change_krw"] == "-5000000"
+    assert body["annual_card_fees_krw"] == "15000"
+    assert body["medical"]["medical_paid_krw"] == "100000"
+    assert body["medical"]["insurance_received_krw"] == "80000"
+    assert body["medical"]["net_received_krw"] == "80000"
+    assert body["medical"]["recovery_percent"] == "80.0"
+
+
+def test_v210_quick_visit_idempotency_replay_and_conflict(client, db_engine):
+    actor = make_actor(db_engine)
+    today_str = str(date.today())
+    case = client.post(
+        "/api/v1/insurance/cases",
+        headers=actor.headers,
+        json={
+            "title": "피부과 통원",
+            "patient_member_id": str(actor.member_id),
+            "start_on": today_str,
+        },
+    ).json()
+    payload = {
+        "occurred_on": today_str,
+        "hospital_name": "맑은피부과",
+        "hospital_amount_krw": "35000",
+        "pharmacy_name": "건강약국",
+        "pharmacy_amount_krw": "8000",
+    }
+    first = client.post(
+        f"/api/v1/insurance/cases/{case['id']}/quick-visit",
+        headers=actor.headers | {"Idempotency-Key": "qv-idem-1"},
+        json=payload,
+    )
+    assert first.status_code == 201, first.text
+    replay = client.post(
+        f"/api/v1/insurance/cases/{case['id']}/quick-visit",
+        headers=actor.headers | {"Idempotency-Key": "qv-idem-1"},
+        json=payload,
+    )
+    assert replay.status_code == 201, replay.text
+    assert replay.json()["hospital_node_id"] == first.json()["hospital_node_id"]
+    assert replay.json()["hospital_expense_id"] == first.json()["hospital_expense_id"]
+
+    # Same key with different body returns 409
+    conflict = client.post(
+        f"/api/v1/insurance/cases/{case['id']}/quick-visit",
+        headers=actor.headers | {"Idempotency-Key": "qv-idem-1"},
+        json={**payload, "hospital_amount_krw": "99000"},
+    )
+    assert conflict.status_code == 409, conflict.text
+
+
+def test_v210_batch_values_if_match_idempotency_reopen_and_stale_prune(client, db_engine):
+    from sqlalchemy import select
+
+    from sallimbook.core.audit import AuditEvent
+
+    actor = make_actor(db_engine)
+    a1 = client.post(
+        "/api/v1/assets",
+        headers=actor.headers,
+        json={
+            "name": "주거래 예금",
+            "kind": "asset",
+            "category": "financial",
+            "ownership_kind": "joint",
+            "amount_basis": "owned",
+            "started_on": "2025-01-01",
+        },
+    ).json()
+    a2 = client.post(
+        "/api/v1/assets",
+        headers=actor.headers,
+        json={
+            "name": "해지 예정 적금",
+            "kind": "asset",
+            "category": "financial",
+            "ownership_kind": "joint",
+            "amount_basis": "owned",
+            "started_on": "2025-01-01",
+        },
+    ).json()
+
+    # Initial batch save with Idempotency-Key
+    first = client.put(
+        "/api/v1/asset-months/2025-03/batch-values",
+        headers=actor.headers | {"Idempotency-Key": "batch-idem-1"},
+        json={
+            "items": [
+                {"asset_id": a1["id"], "input_amount_krw": "1000000"},
+                {"asset_id": a2["id"], "input_amount_krw": "500000"},
+            ]
+        },
+    )
+    assert first.status_code == 200, first.text
+    ver1 = first.json()["version"]
+
+    # Replay with same Idempotency-Key returns identical revision/version
+    replay = client.put(
+        "/api/v1/asset-months/2025-03/batch-values",
+        headers=actor.headers | {"Idempotency-Key": "batch-idem-1"},
+        json={
+            "items": [
+                {"asset_id": a1["id"], "input_amount_krw": "1000000"},
+                {"asset_id": a2["id"], "input_amount_krw": "500000"},
+            ]
+        },
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["version"] == ver1
+
+    # Wrong If-Match fails with 409
+    bad_match = client.put(
+        "/api/v1/asset-months/2025-03/batch-values",
+        headers=actor.headers | {"If-Match": '"999"'},
+        json={"items": [{"asset_id": a1["id"], "input_amount_krw": "2000000"}]},
+    )
+    assert bad_match.status_code == 409, bad_match.text
+
+    # Confirm month, then batch-update again -> auto-reopens with action='reopen' audit
+    conf = client.post(
+        "/api/v1/asset-months/2025-03/confirm",
+        headers=actor.headers | {"If-Match": f'"{ver1}"', "Idempotency-Key": "confirm-2025-03"},
+        json={
+            "revision_id": first.json()["revision_id"],
+            "acknowledge_non_month_end_dates": True,
+            "acknowledge_scope_change": True,
+        },
+    )
+    assert conf.status_code == 200, conf.text
+    conf_state = client.get("/api/v1/asset-months/2025-03", headers=actor.headers)
+    assert conf_state.status_code == 200 and conf_state.json()["state"] == "confirmed"
+
+    # End a2 before 2025-03 via /archive so it becomes ineligible in 2025-03
+    ended = client.post(
+        f"/api/v1/assets/{a2['id']}/archive",
+        headers=actor.headers | {"If-Match": f'"{a2["version"]}"'},
+        json={"ended_on": "2025-02-15", "closure_ack": False},
+    )
+    assert ended.status_code == 200, ended.text
+
+    reopened = client.put(
+        "/api/v1/asset-months/2025-03/batch-values",
+        headers=actor.headers
+        | {"If-Match": f'"{conf.json()["version"]}"', "Idempotency-Key": "batch-reopen-1"},
+        json={"items": [{"asset_id": a1["id"], "input_amount_krw": "1200000"}]},
+    )
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["state"] == "reopened"
+    # Stale ineligible asset a2 must have been pruned from month values
+    remaining_ids = [v["asset_id"] for v in reopened.json()["values"]]
+    assert a1["id"] in remaining_ids
+    assert a2["id"] not in remaining_ids
+
+    with Session(db_engine) as session:
+        reopen_events = session.scalars(
+            select(AuditEvent).where(
+                AuditEvent.household_id == actor.household_id,
+                AuditEvent.entity_type == "asset_month",
+                AuditEvent.action == "reopen",
+            )
+        ).all()
+        assert len(reopen_events) == 1
+
+
+def test_v210_expense_plan_calendar_intervals_days_and_bounds(client, db_engine):
+    actor = make_actor(db_engine)
+    y = date.today().year + 1
+
+    # 1. Bi-monthly plan starting Jan 15 -> appears in Jan & Mar, NOT Feb; ended Apr 30 -> NOT May
+    bimonthly = client.post(
+        "/api/v1/expense-plans",
+        headers=actor.headers | {"Idempotency-Key": "plan-bimonthly"},
+        json={
+            "title": "수도요금 격월",
+            "category": "주거",
+            "economic_type": "expense",
+            "amount_mode": "fixed",
+            "frequency": "monthly",
+            "interval_count": 2,
+            "expected_amount_krw": "40000",
+            "anchor_date": f"{y}-01-15",
+            "due_day": 15,
+            "effective_from": f"{y}-01-01",
+        },
+    )
+    assert bimonthly.status_code == 201, bimonthly.text
+    ended = client.post(
+        f"/api/v1/expense-plans/{bimonthly.json()['id']}/end",
+        headers=actor.headers
+        | {"If-Match": f'"{bimonthly.json()["version"]}"', "Idempotency-Key": "plan-bimonthly-end"},
+        json={"effective_on": f"{y}-04-30", "reason": "합성 종료"},
+    )
+    assert ended.status_code == 200, ended.text
+
+    # 2. Every-14-days plan starting Mar 1 -> 3 occurrences in March (01, 15, 29)
+    biweekly = client.post(
+        "/api/v1/expense-plans",
+        headers=actor.headers | {"Idempotency-Key": "plan-biweekly"},
+        json={
+            "title": "정기 장보기",
+            "category": "식비",
+            "economic_type": "expense",
+            "amount_mode": "fixed",
+            "frequency": "days",
+            "interval_count": 14,
+            "expected_amount_krw": "100000",
+            "anchor_date": f"{y}-03-01",
+            "effective_from": f"{y}-03-01",
+        },
+    )
+    assert biweekly.status_code == 201, biweekly.text
+
+    feb = client.get(f"/api/v1/expense-plans/calendar?month={y}-02", headers=actor.headers).json()
+    assert [i["title"] for i in feb["items"]] == []
+
+    mar = client.get(f"/api/v1/expense-plans/calendar?month={y}-03", headers=actor.headers).json()
+    bimonthly_dates = [i["due_date"] for i in mar["items"] if i["title"] == "수도요금 격월"]
+    biweekly_dates = [i["due_date"] for i in mar["items"] if i["title"] == "정기 장보기"]
+    assert bimonthly_dates == [f"{y}-03-15"]
+    assert biweekly_dates == [f"{y}-03-01"]
+    assert mar["total_due_krw"] == "140000"
+
+    # Past ended_on (Apr 30): 수도요금 격월 must NOT appear in May
+    may = client.get(f"/api/v1/expense-plans/calendar?month={y}-05", headers=actor.headers).json()
+    assert all(i["title"] != "수도요금 격월" for i in may["items"])
+
+
+def test_v210_document_size_limits_image_15mb_vs_pdf_50mb(client, db_engine):
+    actor = make_actor(db_engine)
+    pol = client.post(
+        "/api/v1/insurance/policies",
+        headers=actor.headers,
+        json={
+            "insurer": "합성생명",
+            "product_name": "용량테스트보험",
+            "coverage_start": "2025-01-01",
+        },
+    ).json()
+    fake_sha = "a" * 64
+    target = {"kind": "policy", "id": pol["id"]}
+
+    # Image > 15 MiB -> 422
+    img_over = client.post(
+        "/api/v1/documents",
+        headers=actor.headers | {"Idempotency-Key": "doc-img-over"},
+        json={
+            "original_name": "huge.jpg",
+            "mime_type": "image/jpeg",
+            "size_bytes": 15 * 1024 * 1024 + 1,
+            "checksum_sha256": fake_sha,
+            "contains_no_card_data": True,
+            "target": target,
+        },
+    )
+    assert img_over.status_code == 422, img_over.text
+
+    # Image == 15 MiB -> 201
+    img_ok = client.post(
+        "/api/v1/documents",
+        headers=actor.headers | {"Idempotency-Key": "doc-img-ok"},
+        json={
+            "original_name": "photo.jpg",
+            "mime_type": "image/jpeg",
+            "size_bytes": 15 * 1024 * 1024,
+            "checksum_sha256": fake_sha,
+            "contains_no_card_data": True,
+            "target": target,
+        },
+    )
+    assert img_ok.status_code == 201, img_ok.text
+
+    # PDF == 50 MiB -> 201, PDF > 50 MiB -> 422
+    pdf_ok = client.post(
+        "/api/v1/documents",
+        headers=actor.headers | {"Idempotency-Key": "doc-pdf-ok"},
+        json={
+            "original_name": "policy-terms.pdf",
+            "mime_type": "application/pdf",
+            "size_bytes": 50 * 1024 * 1024,
+            "checksum_sha256": fake_sha,
+            "contains_no_card_data": True,
+            "target": target,
+        },
+    )
+    assert pdf_ok.status_code == 201, pdf_ok.text
+
+    pdf_over = client.post(
+        "/api/v1/documents",
+        headers=actor.headers | {"Idempotency-Key": "doc-pdf-over"},
+        json={
+            "original_name": "too-big.pdf",
+            "mime_type": "application/pdf",
+            "size_bytes": 50 * 1024 * 1024 + 1,
+            "checksum_sha256": fake_sha,
+            "contains_no_card_data": True,
+            "target": target,
+        },
+    )
+    assert pdf_over.status_code == 422, pdf_over.text

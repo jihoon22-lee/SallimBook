@@ -1,4 +1,4 @@
-"""SallimBook v2 overhaul: family ownership FKs, plan paid checks, 50MiB docs, indexes, drop legacy vault."""
+"""SallimBook v2 overhaul: family FKs, plan paid checks, 50MiB docs, indexes, drop vault."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -81,14 +81,17 @@ def upgrade() -> None:
         )
     ):
         raise RuntimeError(
-            "Active legacy E2EE vault card secrets exist; migrate them to card_stored_details first."
+            "Active legacy E2EE vault card secrets exist; "
+            "migrate them to card_stored_details first."
         )
 
     for table in (*_VAULT_TABLES, "cards"):
         op.execute(f"DROP TRIGGER IF EXISTS {table}_vault_consistency ON {table}")
         op.execute(f"DROP TRIGGER IF EXISTS {table}_vault_guard ON {table}")
     op.execute("DROP FUNCTION IF EXISTS verify_vault_consistency()")
-    op.execute("DROP FUNCTION IF EXISTS check_vault_rotation(uuid,bigint,bigint,integer,integer,boolean)")
+    op.execute(
+        "DROP FUNCTION IF EXISTS check_vault_rotation(uuid,bigint,bigint,integer,integer,boolean)"
+    )
     op.execute("DROP FUNCTION IF EXISTS protect_vault_mutation()")
 
     op.drop_table("vault_rotation_cards")
@@ -103,7 +106,8 @@ def upgrade() -> None:
     op.drop_table("vault_memberships")
     op.drop_table("vault_versions")
 
-    # 2. Ensure every household member has a matching household_people row, then switch ownership FKs.
+    # 2. Ensure every household member has a matching household_people row,
+    # then switch ownership FKs.
     op.execute(
         sa.text(
             "INSERT INTO household_people "
@@ -286,9 +290,7 @@ def upgrade() -> None:
     op.create_index(
         "ix_assets_household_created_id", "assets", ["household_id", "created_at", "id"]
     )
-    op.create_index(
-        "ix_cards_household_created_id", "cards", ["household_id", "created_at", "id"]
-    )
+    op.create_index("ix_cards_household_created_id", "cards", ["household_id", "created_at", "id"])
     op.create_index(
         "ix_recurring_rules_household_created_id",
         "recurring_rules",

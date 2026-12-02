@@ -87,17 +87,16 @@ class OperationsChecks(unittest.TestCase):
                           "docker/build-push-action", "secrets."):
             self.assertNotIn(forbidden, text)
 
-    def test_the_clamav_image_is_built_only_for_changed_inputs_without_a_final_wait(self):
+    def test_the_api_image_is_built_only_for_changed_inputs_on_prs(self):
         text = job(CI, "ops-images")
         build = text.split("- name: Build the API image\n", 1)[1].split("\n      - ", 1)[0]
         self.assertIn("if: steps.api-inputs.outputs.changed == 'true'", build)
         gate = text.split("id: api-inputs\n", 1)[1].split("\n      - ", 1)[0]
         for path in ("services/api", "ops/Dockerfile.api", "ops/build_context.py",
-                     "infra/documents", ".github/workflows/ci.yml"):
+                     ".github/workflows/ci.yml"):
             self.assertIn(path, gate)
         # Pushes to main and manual runs always build the image.
         self.assertIn('"$GITHUB_EVENT_NAME" != pull_request', gate)
-        self.assertIn('if [ "$attempt" -lt 3 ]; then sleep 60; fi', build)
         self.assertIn("fetch-depth: 2", text)
 
     def test_migration_row_job_runs_exactly_the_migration_tests_and_checks_they_ran(self):

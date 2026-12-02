@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -19,6 +19,8 @@ import { useAuth } from "../auth/AuthProvider";
 import { useMonth } from "../../shared/MonthContext";
 import {
   addKrw,
+  currentMonthSeoul,
+  ENTITY_LABEL_KO,
   formatKrw,
   formatKrwCompact,
   formatKrwSigned,
@@ -36,31 +38,9 @@ import type { OwnerFilterValue } from "../../shared/OwnerFilterBar";
 import { TrendLineChart, ShareBar } from "../../shared/Charts";
 import { Badge, ErrorBanner, PageSkeleton } from "../../shared/Skeleton";
 
-const ENTITY_LABEL_KO: Record<string, string> = {
-  asset: "자산",
-  account: "계좌",
-  asset_month: "월별 자산",
-  card: "카드",
-  card_stored_detail: "카드 정보",
-  recurring_rule: "지출 계획",
-  expense_plan: "지출 계획",
-  cash_record: "수입 기록",
-  expected_income: "예상 수입",
-  bonus_award: "상여 기록",
-  insurance_policy: "보험 계약",
-  insurance_case: "보험 사건",
-  insurance_claim: "보험 청구",
-  medical_expense: "의료비",
-  insurance_payout: "보험금 수령",
-  appliance: "가전",
-  consumable: "소모품",
-  consumable_order: "소모품 주문",
-  appliance_consumable: "교체 주기",
-  document: "첨부 서류",
-  household_person: "가족 구성원",
-};
+const REMINDER_ENABLED_KEY = "sallimbook_reminders_enabled";
 
-const ACTION_LABEL_KO: Record<string, string> = {
+const HOME_ACTION_KO: Record<string, string> = {
   create: "등록했어요",
   update: "수정했어요",
   delete: "삭제했어요",
@@ -70,20 +50,47 @@ const ACTION_LABEL_KO: Record<string, string> = {
   batch_update: "월말 잔액을 업데이트했어요",
   replace: "교체 기록을 남겼어요",
   receive: "입고 처리했어요",
-  reveal: "번호를 확인했어요",
+  cancel: "취소했어요",
+  submit: "주문했어요",
+  correct: "정정했어요",
+  void: "취소했어요",
 };
 
 function describeActivity(action: string, entityType: string): string {
   const entity = ENTITY_LABEL_KO[entityType] ?? entityType;
   const suffix = action.split(".").pop() ?? action;
-  const verb = ACTION_LABEL_KO[suffix] ?? "업데이트했어요";
+  const verb = HOME_ACTION_KO[suffix] ?? "업데이트했어요";
   return `${entity}을(를) ${verb}`;
+}
+
+/** Next upcoming 09:00 KST (UTC+9) timestamp in milliseconds. */
+function nextMorningKstMillis(offsetMinutes = 0): number {
+  const now = Date.now();
+  const kstOffsetMs = 9 * 60 * 60 * 1000;
+  const kstNow = new Date(now + kstOffsetMs);
+  const targetUtc = Date.UTC(
+    kstNow.getUTCFullYear(),
+    kstNow.getUTCMonth(),
+    kstNow.getUTCDate(),
+    9,
+    offsetMinutes,
+    0,
+    0,
+  );
+  let targetEpoch = targetUtc - kstOffsetMs;
+  if (targetEpoch <= now + 60_000) {
+    targetEpoch += 24 * 60 * 60 * 1000;
+  }
+  return targetEpoch;
 }
 
 export function HomePage() {
   const { member } = useAuth();
   const { month } = useMonth();
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilterValue>("all");
+  const lastReminderFingerprint = useRef<string | null>(null);
+  const currentMonth = currentMonthSeoul();
+  const trendsTo = month > currentMonth ? currentMonth : month;
 
   const { data: people } = useHouseholdPeople();
 
@@ -98,18 +105,18 @@ export function HomePage() {
   });
 
   const trendsQuery = useQuery({
-    queryKey: ["trends", month, 12],
+    queryKey: ["trends", trendsTo, 12],
     queryFn: () =>
       apiCall(() =>
         apiClient.GET("/api/v1/household-trends", {
-          params: { query: { to: month, months: 12 } },
+          params: { query: { to: trendsTo, months: 12 } },
         }),
       ),
   });
 
   const overview = overviewQuery.data;
 
-  // Filtered holdings summary by selected owner chip
+  // Filtered holdings summary by selected owner chip (respecting `included` policy)
   const filteredHoldings = useMemo(() => {
     const items = overview?.holdings.items ?? [];
     const matched = items.filter((item) =>
@@ -118,6 +125,7 @@ export function HomePage() {
     let assets = 0n;
     let liabilities = 0n;
     for (const it of matched) {
+      if (!it.included) continue;
       const amt = parseKrwBigInt(it.owned_amount_krw);
       if (it.kind === "liability") liabilities += amt;
       else assets += amt;
@@ -130,9 +138,9 @@ export function HomePage() {
     };
   }, [overview, ownerFilter]);
 
-  // Sync Android Home Screen Widget & Local Reminders whenever overview loads
+  // Sync Android Home Screen Widget & Local Reminders only for the current month
   useEffect(() => {
-    if (!overview || !isNativeAuth()) return;
+    if (!overview || !isNativeAuth() || overview.month !== currentMonth) return;
     const dueParts: string[] = [];
     if (overview.homecare && overview.homecare.overdue_count > 0) {
       dueParts.push(`교체 지연 ${overview.homecare.overdue_count}건`);
@@ -149,30 +157,45 @@ export function HomePage() {
       updatedLabel: `${formatMonthKo(overview.month)} 기준`,
     });
 
-    const reminderItems = [];
-    if (
-      overview.homecare &&
-      overview.homecare.overdue_count + overview.homecare.due_soon_count > 0
-    ) {
-      reminderItems.push({
-        id: "homecare-due",
-        title: "살림북 · 소모품 교체 알림",
-        body: `교체가 필요한 소모품이 ${overview.homecare.overdue_count + overview.homecare.due_soon_count}건 있어요.`,
-        triggerAtMillis: Date.now() + 60 * 60 * 1000,
-      });
+    const remindersEnabled = window.localStorage.getItem(REMINDER_ENABLED_KEY) === "1";
+    const reminderItems: Array<{
+      id: string;
+      title: string;
+      body: string;
+      triggerAtMillis: number;
+      route?: string;
+    }> = [];
+    if (remindersEnabled) {
+      const homecareDue =
+        (overview.homecare?.overdue_count ?? 0) + (overview.homecare?.due_soon_count ?? 0);
+      if (homecareDue > 0) {
+        reminderItems.push({
+          id: "homecare-due",
+          title: "살림북 · 소모품 교체 알림",
+          body: `교체가 필요한 소모품이 ${homecareDue}건 있어요.`,
+          triggerAtMillis: nextMorningKstMillis(0),
+          route: "/homecare?tab=due",
+        });
+      }
+      if (overview.insurance.documents_required_count > 0) {
+        reminderItems.push({
+          id: "insurance-docs",
+          title: "살림북 · 보험 청구 서류 확인",
+          body: `서류 보완이 필요한 보험 청구가 ${overview.insurance.documents_required_count}건 있어요.`,
+          triggerAtMillis: nextMorningKstMillis(5),
+          route: "/insurance",
+        });
+      }
     }
-    if (overview.insurance.documents_required_count > 0) {
-      reminderItems.push({
-        id: "insurance-docs",
-        title: "살림북 · 보험 청구 서류 확인",
-        body: `서류 보완이 필요한 보험 청구가 ${overview.insurance.documents_required_count}건 있어요.`,
-        triggerAtMillis: Date.now() + 2 * 60 * 60 * 1000,
-      });
-    }
-    if (reminderItems.length > 0) {
+    const fingerprint = JSON.stringify({
+      enabled: remindersEnabled,
+      items: reminderItems.map((i) => [i.id, i.body]),
+    });
+    if (lastReminderFingerprint.current !== fingerprint) {
+      lastReminderFingerprint.current = fingerprint;
       void nativeAuth.scheduleReminders(reminderItems);
     }
-  }, [overview]);
+  }, [overview, currentMonth]);
 
   if (overviewQuery.isLoading && !overview) {
     return <PageSkeleton />;
@@ -214,7 +237,7 @@ export function HomePage() {
     todayTasks.push({
       id: "hc-soon",
       title: `곧 교체할 소모품 ${homecare.due_soon_count}건`,
-      detail: "7일 안에 교체 예정인 항목이 있어요.",
+      detail: "14일 안에 교체 예정인 항목이 있어요.",
       to: "/homecare?tab=due",
       tone: "warning",
       icon: Wrench,

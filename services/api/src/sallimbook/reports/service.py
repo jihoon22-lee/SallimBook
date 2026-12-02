@@ -79,11 +79,12 @@ def get_annual_report(session: Session, principal: Principal, year: int) -> Annu
         or 0
     )
 
-    # Active card annual fees
+    # Active card annual fees (exclude cards opened after year_end)
     card_fees = (
         session.scalar(
             select(func.coalesce(func.sum(Card.annual_fee_krw), 0)).where(
                 Card.household_id == principal.household_id,
+                or_(Card.started_on.is_(None), Card.started_on <= year_end),
                 or_(Card.ended_on.is_(None), Card.ended_on >= year_start),
             )
         )
@@ -107,7 +108,7 @@ def get_annual_report(session: Session, principal: Principal, year: int) -> Annu
                 CashRecord.household_id == principal.household_id,
                 CashRecord.state == "active",
                 CashRecord.kind.in_(
-                    ("medical_payment", "medical_refund", "insurance_payout", "insurance_return")
+                    ("medical_payment", "medical_refund", "insurance_receipt", "insurance_return")
                 ),
                 CashRecordRevision.occurred_on >= year_start,
                 CashRecordRevision.occurred_on <= year_end,
@@ -117,10 +118,10 @@ def get_annual_report(session: Session, principal: Principal, year: int) -> Annu
     )
     med_paid = int(cash_sums.get("medical_payment", 0))
     med_refund = int(cash_sums.get("medical_refund", 0))
-    ins_recv = int(cash_sums.get("insurance_payout", 0))
+    ins_recv = int(cash_sums.get("insurance_receipt", 0))
     ins_ret = int(cash_sums.get("insurance_return", 0))
-    net_med = max(0, med_paid - med_refund)
-    net_recv = max(0, ins_recv - ins_ret)
+    net_med = med_paid - med_refund
+    net_recv = ins_recv - ins_ret
     medical = AnnualMedicalSummary(
         medical_paid_krw=krw_string(med_paid),
         medical_refunded_krw=krw_string(med_refund),
@@ -128,7 +129,7 @@ def get_annual_report(session: Session, principal: Principal, year: int) -> Annu
         insurance_received_krw=krw_string(ins_recv),
         insurance_returned_krw=krw_string(ins_ret),
         net_received_krw=krw_string(net_recv),
-        recovery_percent=overview_service.percent(net_recv, net_med),
+        recovery_percent=overview_service.percent(net_recv, net_med) if net_med > 0 else None,
     )
 
     # Per-owner breakdown using HouseholdPerson + User display names

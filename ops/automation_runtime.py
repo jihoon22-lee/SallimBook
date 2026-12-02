@@ -403,17 +403,6 @@ class Runtime:
             }
         return result
 
-    def scanner(self):
-        volume = self.project + "_scanner_socket"
-        value = json.loads(self.docker("volume", "inspect", "--format", "{{json .Labels}}", volume))
-        if value.get("com.docker.compose.project") != self.project or (
-            value.get("com.docker.compose.volume") != "scanner_socket"
-        ):
-            raise AutomationError("SCANNER_VOLUME_IDENTITY")
-        return self.worker(
-            "scanner", mounts=[self.mount(volume, "/run/scanner", volume=True)], timeout=60
-        )
-
     def disk_check(self):
         """Free space of every filesystem the operator relies on; needs no backup."""
         free = shutil.disk_usage(self.config["state_directory"]).free
@@ -612,86 +601,22 @@ class Runtime:
                 self.journal.phase("needs-recovery", reason="restore-cleanup")
                 raise AutomationError("RESOURCE_CLEANUP_FAILED") from None
 
-    def candidate_scanner(self, image):
-        name = self.resource("container", "candidate-scanner")
-        job = self.job_file("scanner")
-        try:
-            self.docker(
-                "run",
-                "--detach",
-                "--name",
-                name,
-                *self.labels(),
-                "--network",
-                "none",
-                "--user",
-                "10001:10001",
-                "--read-only",
-                "--cap-drop",
-                "ALL",
-                "--security-opt",
-                "no-new-privileges:true",
-                "--log-driver",
-                "none",
-                "--memory",
-                "1536m",
-                "--memory-swap",
-                "1536m",
-                "--pids-limit",
-                "128",
-                "--tmpfs",
-                "/tmp:rw,nosuid,nodev,size=64m,mode=0700,uid=10001,gid=10001",
-                "--tmpfs",
-                "/run/scanner:rw,nosuid,nodev,size=1m,mode=0700,uid=10001,gid=10001",
-                *self.mount(self.bundle(), "/run/operator-tools"),
-                *self.mount(job, "/run/job.json"),
-                "--entrypoint",
-                "/usr/local/sbin/clamd",
-                image,
-                "--foreground",
-                "--config-file=/etc/sallimbook/clamd.conf",
-            )
-            deadline = time.monotonic() + 120
-            while True:
-                try:
-                    value = json.loads(
-                        self.docker(
-                            "exec",
-                            "--user",
-                            "10001:10001",
-                            name,
-                            "python",
-                            "/run/operator-tools/automation_worker.py",
-                            timeout=15,
-                        )
-                    )
-                    if (
-                        value.get("status") != "scanner-checked"
-                        or not value.get("fresh")
-                        or value.get("refresh_due")
-                    ):
-                        raise AutomationError("CANDIDATE_SCANNER_STALE")
-                    return value
-                except AutomationError as failure:
-                    if failure.code == "CANDIDATE_SCANNER_STALE" or time.monotonic() >= deadline:
-                        raise
-                    time.sleep(1)
-        finally:
-            try:
-                self.remove_container(name)
-            except Exception:
-                self.journal.phase("needs-recovery", reason="candidate-scanner-cleanup")
-                raise AutomationError("RESOURCE_CLEANUP_FAILED") from None
-
-    def cvd_prune(self, keep, previous_states=(), dry_run=False):
-        from ops.cvd_retention import Retention
-
-        return Retention(self).prune(keep, previous_states, dry_run)
-
-    def cvd_refresh(self):
-        # ClamAV scanner was retired in SallimBook v2; keep as a clean no-op
-        # for existing schedule compatibility.
-        return {"status": "not-applicable-in-v2"}
+    def document_cleanup(self):
+        runtime = Path(self.manifest["runtime_directory"])
+        result = self.worker(
+            "document-cleanup",
+            network=self.database_network(),
+            timeout=240,
+            mounts=[
+                self.mount(
+                    self.config["backup_service_file"], "/run/private/backup-service.conf"
+                ),
+                self.mount(runtime / "documents", "/srv/documents", readonly=False),
+            ],
+        )
+        if result.get("status") != "documents-cleaned":
+            raise AutomationError("DOCUMENT_CLEANUP_FAILED")
+        return result
 
     def recover(self, pending):
         for directory, started in pending:

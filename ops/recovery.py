@@ -140,7 +140,6 @@ def prepare(service_file, directory, password_provider=None):
         "user_versions": user_versions,
         "backup_manifest_sha256": digest(directory / "backup-manifest.json"),
         "auth_revoked": sorted(AUTH_REVOKE),
-        "vault_policy": "rotate-before-promotion",
     }
     # A filesystem failure after commit is safe: quarantine remains, and preparation
     # can be repeated explicitly with new passwords if no receipt was published.
@@ -155,12 +154,18 @@ def check_rotations(conn, baseline, prepared):
 
 def check_ciphertexts(conn, objects, keyring_file):
     from sallimbook.accounts.crypto import KeyRing, SealedNumber, decrypt_number
+    from sallimbook.cards.stored_crypto import decrypt_details
     from sallimbook.documents.storage import PrivateStore
     from sallimbook.insurance.crypto import decrypt_number as decrypt_policy
 
     keyring = KeyRing.load(keyring_file)
     store = PrivateStore(objects)
-    counts = {"documents": 0, "account_numbers": 0, "policy_numbers": 0}
+    counts = {
+        "documents": 0,
+        "account_numbers": 0,
+        "policy_numbers": 0,
+        "card_stored_details": 0,
+    }
     with conn.cursor() as cur:
         cur.execute(
             "SELECT household_id,id,storage_key,encryption_key_version,nonce,mime_type,size_bytes,"
@@ -212,6 +217,25 @@ def check_ciphertexts(conn, objects, keyring_file):
                         raise OperationError("Field ciphertext suffix mismatch")
                     del plaintext
                     counts[counter] += 1
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT d.household_id,d.card_id,d.key_version,d.nonce,d.ciphertext,c.last_four "
+            "FROM card_stored_details d "
+            "JOIN cards c ON c.household_id=d.household_id AND c.id=d.card_id"
+        )
+        while rows := cur.fetchmany(100):
+            for household, card_id, version, nonce, ciphertext, last_four in rows:
+                details = decrypt_details(
+                    keyring,
+                    household,
+                    card_id,
+                    SealedNumber(version, nonce, ciphertext),
+                )
+                pan = details.pan.get_secret_value()
+                if last_four is not None and pan[-4:] != last_four:
+                    raise OperationError("Card ciphertext suffix mismatch")
+                del pan, details
+                counts["card_stored_details"] += 1
     return counts
 
 
@@ -220,8 +244,6 @@ ACKS = {
     "money_and_stock_reconciled",
     "deletion_and_membership_reviewed",
     "both_new_password_logins_verified",
-    "both_vault_passwords_verified",
-    "new_recovery_code_verified",
     "old_device_local_state_cleared",
     "old_server_and_node_offline",
     "private_recovery_access_verified",
@@ -293,7 +315,7 @@ def verify(service_file, directory, keyring_file, evidence_file):
                 (UUID(user_id), epoch, epoch, epoch),
             ).fetchone():
                 failures.append("new-device-login")
-        failures += check_rotations(conn, manifest["vault_max_versions"], epoch)
+        failures += check_rotations(conn, manifest.get("vault_max_versions", {}), epoch)
         counts = check_ciphertexts(conn, directory / "objects", keyring_file)
         conn.execute("COMMIT")
     if failures:

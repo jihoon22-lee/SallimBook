@@ -6438,29 +6438,29 @@ export interface components {
             change_percent: string | null;
             filters: components["schemas"]["ComparisonFilters"];
             /** From Assets Krw */
-            from_assets_krw: string;
+            from_assets_krw: string | null;
             /** From Confirmed */
             from_confirmed: boolean;
             /** From Liabilities Krw */
-            from_liabilities_krw: string;
+            from_liabilities_krw: string | null;
             /** From Month */
             from_month: string;
             /** From Net Assets Krw */
-            from_net_assets_krw: string;
+            from_net_assets_krw: string | null;
             /** Items */
             items: components["schemas"]["HouseholdComparisonItem"][];
             /** Net Delta Krw */
-            net_delta_krw: string;
+            net_delta_krw: string | null;
             /** To Assets Krw */
-            to_assets_krw: string;
+            to_assets_krw: string | null;
             /** To Confirmed */
             to_confirmed: boolean;
             /** To Liabilities Krw */
-            to_liabilities_krw: string;
+            to_liabilities_krw: string | null;
             /** To Month */
             to_month: string;
             /** To Net Assets Krw */
-            to_net_assets_krw: string;
+            to_net_assets_krw: string | null;
         };
         /** HouseholdOverviewResponse */
         HouseholdOverviewResponse: {
@@ -12483,7 +12483,10 @@ export interface operations {
     batchUpdateAssetMonthValues: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "Idempotency-Key"?: string | null;
+            };
             path: {
                 month: string;
             };

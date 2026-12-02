@@ -5,6 +5,8 @@ import type {
   NativeAppLockState,
   NativeAuthErrorCode,
   NativeAuthResult,
+  NativeDownloadOptions,
+  NativeDownloadResult,
   NativeReminderItem,
   NativeWidgetPayload,
   SallimBookAuth,
@@ -14,6 +16,8 @@ export type {
   NativeApiRequestOptions,
   NativeApiResponse,
   NativeAppLockState,
+  NativeDownloadOptions,
+  NativeDownloadResult,
   NativeReminderItem,
   NativeWidgetPayload,
 };
@@ -79,6 +83,14 @@ async function invoke<T>(action: () => Promise<NativeAuthResult<T>>): Promise<T>
 export const nativeAuth = {
   apiRequest: (options: NativeApiRequestOptions) =>
     invoke(() => nativeAuthPlugin.apiRequest(options)),
+  cancelApiRequest: (requestId: string) =>
+    invoke(() => nativeAuthPlugin.cancelApiRequest({ requestId })),
+  downloadFile: (options: NativeDownloadOptions) =>
+    invoke(() => nativeAuthPlugin.downloadFile(options)),
+  openDownloadedFile: (uri: string, mimeType?: string) =>
+    invoke(() => nativeAuthPlugin.openDownloadedFile({ uri, mimeType })),
+  shareDownloadedFile: (uri: string, mimeType?: string) =>
+    invoke(() => nativeAuthPlugin.shareDownloadedFile({ uri, mimeType })),
   getSession: () => invoke(() => nativeAuthPlugin.getSession()),
   getSetupStatus: () => invoke(() => nativeAuthPlugin.getSetupStatus()),
   createHousehold: () => invoke(() => nativeAuthPlugin.createHousehold()),
@@ -105,6 +117,11 @@ export const nativeAuth = {
   lockApp: () => invoke(() => nativeAuthPlugin.lockApp()),
   onAppLock: (listener: (state: NativeAppLockState) => void) =>
     nativeAuthPlugin.addListener("appLockChanged", listener),
+  onDeepLink: (listener: (event: { route: string }) => void) =>
+    nativeAuthPlugin.addListener("deepLink", listener),
+  getNotificationPermission: () => invoke(() => nativeAuthPlugin.getNotificationPermission()),
+  requestNotificationPermission: () =>
+    invoke(() => nativeAuthPlugin.requestNotificationPermission()),
 
   async copySensitiveText(text: string, label = "살림북"): Promise<boolean> {
     if (hasNativeAuth()) {

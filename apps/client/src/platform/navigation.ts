@@ -1,6 +1,24 @@
 import { App } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 
+const modalBackHandlers: Array<() => void> = [];
+
+/** Register an open modal/sheet so Android hardware Back closes the topmost overlay first. */
+export function registerModalBackHandler(close: () => void): () => void {
+  modalBackHandlers.push(close);
+  return () => {
+    const idx = modalBackHandlers.lastIndexOf(close);
+    if (idx >= 0) modalBackHandlers.splice(idx, 1);
+  };
+}
+
+export function consumeModalBackHandler(): boolean {
+  const top = modalBackHandlers[modalBackHandlers.length - 1];
+  if (!top) return false;
+  top();
+  return true;
+}
+
 /** Only history created by this router is eligible for in-app back navigation. */
 export function canGoBackWithinApp(historyState: unknown): boolean {
   return (

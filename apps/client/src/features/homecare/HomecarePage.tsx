@@ -26,6 +26,7 @@ import {
 } from "../../shared/format";
 import { BottomSheet } from "../../shared/BottomSheet";
 import { DocumentSection } from "../../shared/DocumentSection";
+import { invalidateHomecare } from "../../shared/invalidations";
 import { Badge, EmptyState, ErrorBanner, PageSkeleton, SegmentedTabs } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 
@@ -62,9 +63,9 @@ export function HomecarePage() {
       />
 
       {tab === "due" && <DueReplacementsTab />}
-      {tab === "stock" && <StockTab />}
+      {tab === "stock" && <StockTab focusId={searchParams.get("focus")} />}
       {tab === "orders" && <OrdersTab />}
-      {tab === "appliances" && <AppliancesTab />}
+      {tab === "appliances" && <AppliancesTab focusId={searchParams.get("focus")} />}
     </div>
   );
 }
@@ -111,8 +112,7 @@ function DueReplacementsTab() {
         }),
       ),
     onSuccess: (created, item) => {
-      void qc.invalidateQueries({ queryKey: ["homecare"] });
-      void qc.invalidateQueries({ queryKey: ["overview"] });
+      void invalidateHomecare(qc);
       toast({
         message: `${item.appliance_name} · ${item.consumable_name} 교체 완료!`,
         durationMs: 5500,
@@ -137,8 +137,7 @@ function DueReplacementsTab() {
                 },
               ),
             );
-            void qc.invalidateQueries({ queryKey: ["homecare"] });
-            void qc.invalidateQueries({ queryKey: ["overview"] });
+            void invalidateHomecare(qc);
             toast("교체 기록을 되돌렸어요.");
           } catch (err) {
             toast({ message: errorMessageKo(err), tone: "error" });
@@ -189,7 +188,9 @@ function DueReplacementsTab() {
                   <div className="flex flex-wrap items-center gap-1.5">
                     {item.replacement_due && <Badge tone="danger">교체 필요</Badge>}
                     {item.low_stock && <Badge tone="warning">재고 부족</Badge>}
-                    {!item.replacement_due && !item.low_stock && <Badge tone="positive">여유</Badge>}
+                    {!item.replacement_due && !item.low_stock && (
+                      <Badge tone="positive">여유</Badge>
+                    )}
                     {item.appliance_location && (
                       <Badge tone="neutral">{item.appliance_location}</Badge>
                     )}
@@ -237,7 +238,7 @@ function DueReplacementsTab() {
         onClose={() => setLinkOpen(false)}
         onCreated={() => {
           setLinkOpen(false);
-          void qc.invalidateQueries({ queryKey: ["homecare"] });
+          void invalidateHomecare(qc);
         }}
       />
 
@@ -246,8 +247,7 @@ function DueReplacementsTab() {
         onClose={() => setEditingLink(null)}
         onSaved={() => {
           setEditingLink(null);
-          void qc.invalidateQueries({ queryKey: ["homecare"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateHomecare(qc);
         }}
       />
     </div>
@@ -301,7 +301,7 @@ function LinkApplianceConsumableSheet({
           body: {
             appliance_id: resolvedApp,
             consumable_id: resolvedCon,
-            interval_count: Number(intervalCount) || 6,
+            interval_count: intervalUnit === "manual" ? null : Number(intervalCount) || 6,
             interval_unit: intervalUnit,
             quantity_per_replacement: 1,
             active: true,
@@ -369,7 +369,9 @@ function LinkApplianceConsumableSheet({
               id="lk-cnt"
               type="number"
               min={1}
-              value={intervalCount}
+              max={intervalUnit === "months" ? 120 : 3650}
+              disabled={intervalUnit === "manual"}
+              value={intervalUnit === "manual" ? "" : intervalCount}
               onChange={(e) => setIntervalCount(e.target.value)}
               className="sb-input text-center tabular-nums"
             />
@@ -412,7 +414,7 @@ function LinkApplianceConsumableSheet({
 /* 2. Consumables Stock Tab                                                   */
 /* -------------------------------------------------------------------------- */
 
-function StockTab() {
+function StockTab({ focusId }: { focusId: string | null }) {
   const qc = useQueryClient();
   const { toast } = useToast();
   const [createOpen, setCreateOpen] = useState(false);
@@ -440,7 +442,7 @@ function StockTab() {
           body: {
             name: name.trim(),
             unit: unit.trim() || "개",
-            low_stock_threshold: Number(threshold) || 1,
+            low_stock_threshold: threshold === "" ? 0 : Math.max(0, Number(threshold)),
           },
         }),
       ),
@@ -448,7 +450,7 @@ function StockTab() {
       setName("");
       setCreateOpen(false);
       toast("소모품을 등록했어요.");
-      void qc.invalidateQueries({ queryKey: ["homecare"] });
+      void invalidateHomecare(qc);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
@@ -479,7 +481,7 @@ function StockTab() {
         }),
       ),
     onSuccess: (_res, { item, delta }) => {
-      void qc.invalidateQueries({ queryKey: ["homecare"] });
+      void invalidateHomecare(qc);
       toast(`${item.name} 재고를 ${delta > 0 ? `+${delta}` : delta}${item.unit} 반영했어요.`);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
@@ -516,7 +518,14 @@ function StockTab() {
       ) : (
         <div className="sb-card divide-y divide-[var(--border)]/70">
           {items.map((item) => (
-            <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
+            <div
+              key={item.id}
+              className={`flex items-center justify-between gap-3 px-4 py-3.5 ${
+                focusId === item.id
+                  ? "bg-[var(--accent-soft)]/50 ring-2 ring-inset ring-[var(--accent)]"
+                  : ""
+              }`}
+            >
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="truncate text-sm font-bold text-[var(--text)]">{item.name}</span>
@@ -566,8 +575,7 @@ function StockTab() {
         onClose={() => setEditingConsumable(null)}
         onSaved={() => {
           setEditingConsumable(null);
-          void qc.invalidateQueries({ queryKey: ["homecare"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateHomecare(qc);
         }}
       />
 
@@ -651,6 +659,7 @@ function OrdersTab() {
   const qc = useQueryClient();
   const { toast } = useToast();
   const [orderOpen, setOrderOpen] = useState(false);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
 
   const planQuery = useQuery({
     queryKey: ["homecare", "purchase-plan"],
@@ -677,8 +686,29 @@ function OrdersTab() {
         }),
       ),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["homecare"] });
+      void invalidateHomecare(qc);
       toast("구매 예정 목록에 담았어요.");
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  const submitOrderMutation = useMutation({
+    mutationFn: (order: components["schemas"]["ConsumableOrderResponse"]) =>
+      apiCall(() =>
+        apiClient.POST("/api/v1/consumable-orders/{order_id}/submit", {
+          params: {
+            path: { order_id: order.id },
+            header: {
+              "If-Match": `"${order.version}"`,
+              "Idempotency-Key": newIdempotencyKey(),
+            },
+          },
+          body: { ordered_on: todaySeoul() },
+        }),
+      ),
+    onSuccess: (_res, order) => {
+      void invalidateHomecare(qc);
+      toast(`${order.consumable_name} 주문을 완료 처리했어요.`);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
@@ -707,7 +737,7 @@ function OrdersTab() {
       );
     },
     onSuccess: (_res, order) => {
-      void qc.invalidateQueries({ queryKey: ["homecare"] });
+      void invalidateHomecare(qc);
       toast(`${order.consumable_name} ${order.quantity}${order.unit} 입고 완료!`);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
@@ -728,7 +758,8 @@ function OrdersTab() {
         }),
       ),
     onSuccess: (_res, order) => {
-      void qc.invalidateQueries({ queryKey: ["homecare"] });
+      setConfirmCancelId(null);
+      void invalidateHomecare(qc);
       toast(`${order.consumable_name} 주문을 취소했어요.`);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
@@ -820,7 +851,17 @@ function OrdersTab() {
                     </p>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  {o.state === "planned" && (
+                    <button
+                      type="button"
+                      disabled={submitOrderMutation.isPending}
+                      onClick={() => submitOrderMutation.mutate(o)}
+                      className="sb-btn-secondary !min-h-9 text-xs"
+                    >
+                      주문 완료 처리
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={receiveMutation.isPending}
@@ -830,15 +871,25 @@ function OrdersTab() {
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     입고 완료
                   </button>
-                  <button
-                    type="button"
-                    disabled={cancelOrderMutation.isPending}
-                    onClick={() => cancelOrderMutation.mutate(o)}
-                    aria-label={`${o.consumable_name} 주문 취소`}
-                    className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--danger)]"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+                  {confirmCancelId === o.id ? (
+                    <button
+                      type="button"
+                      disabled={cancelOrderMutation.isPending}
+                      onClick={() => cancelOrderMutation.mutate(o)}
+                      className="sb-btn-danger !min-h-9 !px-2.5 text-xs"
+                    >
+                      취소 확인
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmCancelId(o.id)}
+                      aria-label={`${o.consumable_name} 주문 취소`}
+                      className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--danger)]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -851,7 +902,7 @@ function OrdersTab() {
         onClose={() => setOrderOpen(false)}
         onCreated={() => {
           setOrderOpen(false);
-          void qc.invalidateQueries({ queryKey: ["homecare"] });
+          void invalidateHomecare(qc);
         }}
       />
     </div>
@@ -862,7 +913,7 @@ function OrdersTab() {
 /* 4. Appliances Tab                                                          */
 /* -------------------------------------------------------------------------- */
 
-function AppliancesTab() {
+function AppliancesTab({ focusId }: { focusId: string | null }) {
   const qc = useQueryClient();
   const { toast } = useToast();
   const [createOpen, setCreateOpen] = useState(false);
@@ -905,8 +956,7 @@ function AppliancesTab() {
       setWarrantyUntil("");
       setCreateOpen(false);
       toast("가전을 등록했어요.");
-      void qc.invalidateQueries({ queryKey: ["homecare"] });
-      void qc.invalidateQueries({ queryKey: ["overview"] });
+      void invalidateHomecare(qc);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
@@ -942,7 +992,12 @@ function AppliancesTab() {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           {items.map((app) => (
-            <article key={app.id} className="sb-card p-4 flex items-start justify-between gap-3">
+            <article
+              key={app.id}
+              className={`sb-card p-4 flex items-start justify-between gap-3 ${
+                focusId === app.id ? "ring-2 ring-[var(--accent)] border-[var(--accent)]" : ""
+              }`}
+            >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {app.location && <Badge tone="neutral">{app.location}</Badge>}
@@ -984,8 +1039,7 @@ function AppliancesTab() {
         onClose={() => setEditingApp(null)}
         onSaved={() => {
           setEditingApp(null);
-          void qc.invalidateQueries({ queryKey: ["homecare"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateHomecare(qc);
         }}
       />
 
@@ -1172,8 +1226,9 @@ function EditLinkSheet({
               id="elk-cnt"
               type="number"
               min={1}
+              max={intervalUnit === "months" ? 120 : 3650}
               disabled={intervalUnit === "manual"}
-              value={intervalCount}
+              value={intervalUnit === "manual" ? "" : intervalCount}
               onChange={(e) => setIntervalCount(e.target.value)}
               className="sb-input text-center tabular-nums"
             />
@@ -1279,7 +1334,7 @@ function EditConsumableSheet({
           body: {
             name: name.trim(),
             unit: unit.trim() || "개",
-            low_stock_threshold: Number(threshold) || 0,
+            low_stock_threshold: threshold === "" ? 0 : Math.max(0, Number(threshold)),
           },
         }),
       );

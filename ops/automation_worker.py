@@ -193,28 +193,41 @@ def acknowledge_backup(job, directory=Path("/srv/backups")):
     return {"status": "backup-acknowledged"}
 
 
-def scanner_report():
-    from sallimbook.documents.validation import _scanner_command
+def cleanup_documents():
+    import configparser
 
-    path = "/run/scanner/clamd.sock"
-    if _scanner_command(path, b"zPING\0") != b"PONG":
-        raise backup.OperationError("Scanner unavailable")
-    version = _scanner_command(path, b"zVERSIONCOMMANDS\0")
-    prefix, separator, commands = version.partition(b"| COMMANDS:")
-    matched = re.fullmatch(rb"ClamAV (1\.4\.6)/([1-9][0-9]{0,9})/([^|\r\n]+)", prefix.strip())
-    if not matched or not separator or b"INSTREAM" not in commands.split():
-        raise backup.OperationError("Scanner protocol differs")
-    built = datetime.strptime(matched[3].strip().decode("ascii"), "%a %b %d %H:%M:%S %Y").replace(
-        tzinfo=UTC
+    from sallimbook.config import Settings
+    from sallimbook.core.database import make_engine
+    from sallimbook.documents.cleanup import cleanup_files
+    from sqlalchemy.engine import URL
+    from sqlalchemy.orm import Session
+
+    service_path = validate_service_file("/run/private/backup-service.conf")
+    documents = backup.private_directory("/srv/documents")
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(service_path)
+    params = dict(config["sallimbook"])
+    url = URL.create(
+        drivername="postgresql+psycopg",
+        username=params["user"],
+        password=params["password"],
+        host=params["host"],
+        port=int(params["port"]),
+        database=params["dbname"],
     )
-    age = (datetime.now(UTC) - built).total_seconds()
-    return {
-        "status": "scanner-checked",
-        "built_at": built.isoformat(),
-        "age_seconds": int(age),
-        "fresh": -300 <= age <= 7 * 86400,
-        "refresh_due": age >= 4 * 86400,
-    }
+    settings = Settings(
+        environment="production",
+        database_url=url.render_as_string(hide_password=False),
+        document_storage_directory=documents,
+        _env_file=None,
+    )
+    engine = make_engine(settings.database_url.get_secret_value())
+    try:
+        with Session(engine) as session:
+            counts = cleanup_files(session, settings, apply=True)
+    finally:
+        engine.dispose()
+    return {"status": "documents-cleaned", **counts}
 
 
 def prepare_restore(job, root=Path("/srv/restores")):
@@ -298,8 +311,8 @@ def run(job):
         return check_backup(job)
     if action == "backup-ack":
         return acknowledge_backup(job)
-    if action == "scanner":
-        return scanner_report()
+    if action == "document-cleanup":
+        return cleanup_documents()
     if action == "restore-prepare":
         return prepare_restore(job)
     if action == "restore-check":

@@ -13,8 +13,8 @@ android {
         applicationId "io.github.jihoon22lee.sallimbook"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.1.0"
+        versionCode 26
+        versionName "2.1.0"
         buildConfigField "String", "SALLIMBOOK_API_ORIGIN", groovy.json.JsonOutput.toJson(
             providers.gradleProperty("sallimbookApiOrigin").getOrElse("")
         )
@@ -76,7 +76,6 @@ dependencies {
     implementation "androidx.webkit:webkit:1.14.0"
     implementation "androidx.credentials:credentials:1.6.0"
     implementation "androidx.credentials:credentials-play-services-auth:1.6.0"
-    debugImplementation "androidx.biometric:biometric:1.1.0"
     implementation project(':capacitor-android')
     implementation "com.squareup.okhttp3:okhttp:5.4.0"
     implementation "com.google.crypto.tink:tink-android:1.24.0"

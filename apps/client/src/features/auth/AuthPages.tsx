@@ -18,7 +18,7 @@ function AuthCardShell({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg)] px-4 py-10">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--bg)] px-4 py-10 pt-safe">
       <div className="w-full max-w-md space-y-6">
         <div className="flex flex-col items-center text-center">
           <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--accent)] text-white shadow-md">
@@ -72,7 +72,12 @@ export function LoginPage() {
         const ok = await loginNative(true);
         if (ok) navigate("/", { replace: true });
       } else {
-        await loginWebPasskey(email);
+        const trimmed = email.trim();
+        if (!trimmed) {
+          setError("패스키로 로그인할 아이디를 먼저 입력해 주세요.");
+          return;
+        }
+        await loginWebPasskey(trimmed);
         navigate("/", { replace: true });
       }
     } catch (err) {
@@ -125,7 +130,7 @@ export function LoginPage() {
                 htmlFor="login-email"
                 className="block text-xs font-semibold text-[var(--text-secondary)]"
               >
-                아이디 (또는 이름)
+                로그인 아이디 (영문·숫자)
               </label>
               <input
                 id="login-email"
@@ -134,7 +139,7 @@ export function LoginPage() {
                 autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="로그인 이름 입력"
+                placeholder="예: owner 또는 partner"
                 className="sb-input"
               />
             </div>
@@ -212,8 +217,13 @@ export function OnboardingPage({ connect = false }: { connect?: boolean }) {
     setBusy(true);
     try {
       if (connect) {
+        const digits = code.replace(/\D/g, "");
+        if (digits.length !== 8) {
+          setError("배우자 연결 코드는 숫자 8자리로 입력해 주세요.");
+          return;
+        }
         await connectHouseholdWeb({
-          code: code.trim(),
+          code: digits,
           display_name: displayName.trim(),
           password,
           device_label: "웹 브라우저",
@@ -273,15 +283,17 @@ export function OnboardingPage({ connect = false }: { connect?: boolean }) {
                   htmlFor="onb-code"
                   className="block text-xs font-semibold text-[var(--text-secondary)]"
                 >
-                  배우자 연결 코드 (8자리)
+                  배우자 연결 코드 (숫자 8자리)
                 </label>
                 <input
                   id="onb-code"
                   required
+                  inputMode="numeric"
+                  maxLength={10}
                   value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  placeholder="ABCD-1234"
-                  className="sb-input tracking-wider uppercase"
+                  onChange={(e) => setCode(e.target.value.replace(/[^\d-\s]/g, ""))}
+                  placeholder="12345678"
+                  className="sb-input tracking-widest tabular-nums"
                 />
               </div>
             )}
@@ -308,16 +320,16 @@ export function OnboardingPage({ connect = false }: { connect?: boolean }) {
                 htmlFor="onb-pw"
                 className="block text-xs font-semibold text-[var(--text-secondary)]"
               >
-                비밀번호 (10자 이상 권장)
+                비밀번호 (15자 이상)
               </label>
               <input
                 id="onb-pw"
                 type="password"
                 required
-                minLength={8}
+                minLength={15}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="안전한 비밀번호 입력"
+                placeholder="15자 이상 안전한 비밀번호 입력"
                 className="sb-input"
               />
             </div>

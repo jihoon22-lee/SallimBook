@@ -568,6 +568,8 @@ def get_household_comparison(
     """Compare latest registered asset values at `from_month` vs `to_month` without lock-in."""
     current_start = month_start(to_month)
     if from_month is None:
+        if current_start == date.min:
+            raise DomainError("INVALID_COMPARISON_RANGE", "비교할 이전 월을 선택해 주세요.", 422)
         prior = current_start - timedelta(days=1)
         from_month = f"{prior.year:04d}-{prior.month:02d}"
     if month_start(from_month) >= current_start:
@@ -611,6 +613,7 @@ def get_household_comparison(
     )
 
     from_assets = from_liab = to_assets = to_liab = 0
+    from_known = to_known = 0
     items: list[HouseholdComparisonItem] = []
     for asset in assets:
         held_from = asset.started_on <= from_end and (
@@ -629,11 +632,13 @@ def get_household_comparison(
 
         if included:
             if f_amt is not None:
+                from_known += 1
                 if asset.kind == "liability":
                     from_liab += f_amt
                 else:
                     from_assets += f_amt
             if t_amt is not None:
+                to_known += 1
                 if asset.kind == "liability":
                     to_liab += t_amt
                 else:
@@ -674,21 +679,25 @@ def get_household_comparison(
             )
         )
 
-    from_net = from_assets - from_liab
-    to_net = to_assets - to_liab
-    net_delta = to_net - from_net
-    percent, _ = _percent("available", krw_string(from_net), net_delta)
+    from_net = (from_assets - from_liab) if from_known > 0 else None
+    to_net = (to_assets - to_liab) if to_known > 0 else None
+    net_delta = (to_net - from_net) if (from_net is not None and to_net is not None) else None
+    percent, _ = (
+        _percent("available", krw_string(from_net), net_delta)
+        if from_net is not None and net_delta is not None
+        else (None, None)
+    )
     return HouseholdComparisonResponse(
         from_month=from_month,
         to_month=to_month,
         filters=filters,
-        from_assets_krw=krw_string(from_assets),
-        from_liabilities_krw=krw_string(from_liab),
-        from_net_assets_krw=krw_string(from_net),
-        to_assets_krw=krw_string(to_assets),
-        to_liabilities_krw=krw_string(to_liab),
-        to_net_assets_krw=krw_string(to_net),
-        net_delta_krw=krw_string(net_delta),
+        from_assets_krw=krw_string(from_assets) if from_known > 0 else None,
+        from_liabilities_krw=krw_string(from_liab) if from_known > 0 else None,
+        from_net_assets_krw=krw_string(from_net) if from_net is not None else None,
+        to_assets_krw=krw_string(to_assets) if to_known > 0 else None,
+        to_liabilities_krw=krw_string(to_liab) if to_known > 0 else None,
+        to_net_assets_krw=krw_string(to_net) if to_net is not None else None,
+        net_delta_krw=krw_string(net_delta) if net_delta is not None else None,
         change_percent=percent,
         from_confirmed=month_start(from_month) in confirmed_periods,
         to_confirmed=month_start(to_month) in confirmed_periods,

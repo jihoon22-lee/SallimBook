@@ -19,7 +19,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="SallimBook"
-            android:textColor="#22675F"
+            android:textColor="@color/widget_accent"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -30,7 +30,7 @@
             android:paddingHorizontal="10dp"
             android:paddingVertical="4dp"
             android:text="숨기기"
-            android:textColor="#22675F"
+            android:textColor="@color/widget_accent"
             android:textSize="11sp" />
     </LinearLayout>
 
@@ -40,7 +40,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:text="앱을 열어 동기화하세요"
-        android:textColor="#172624"
+        android:textColor="@color/widget_text_primary"
         android:textSize="20sp"
         android:textStyle="bold"
         android:maxLines="1" />
@@ -51,7 +51,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:text="월 여유 -"
-        android:textColor="#5A6D69"
+        android:textColor="@color/widget_text_secondary"
         android:textSize="13sp"
         android:maxLines="1" />
 
@@ -61,7 +61,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:text="오늘 챙길 일 없음"
-        android:textColor="#22675F"
+        android:textColor="@color/widget_accent"
         android:textSize="12sp"
         android:maxLines="1" />
 

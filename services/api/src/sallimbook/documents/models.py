@@ -19,6 +19,7 @@ from sallimbook.core.database import Base, EntityMixin
 from sallimbook.insurance.models import ActorFields, actor_constraints, household_fk
 
 MAX_DOCUMENT_BYTES = 50 * 1024 * 1024
+MAX_IMAGE_BYTES = 15 * 1024 * 1024
 TARGET_TABLES = {
     "policy": "insurance_policies",
     "case": "insurance_cases",

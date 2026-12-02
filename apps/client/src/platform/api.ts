@@ -4,13 +4,14 @@ import type { components } from "@sallimbook/api-client";
 import { isNativeAuth, nativeAuth, NativeBridgeError } from "./nativeAuth";
 
 export type ErrorResponse = components["schemas"]["ErrorResponse"];
+export type ApiFieldError = string | { field: string; code?: string };
 
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  readonly fields?: string[];
+  readonly fields?: ApiFieldError[];
 
-  constructor(status: number, code: string, message?: string, fields?: string[]) {
+  constructor(status: number, code: string, message?: string, fields?: ApiFieldError[]) {
     super(message || code);
     this.name = "ApiError";
     this.status = status;
@@ -188,6 +189,15 @@ export const unifiedFetch: typeof fetch = async (input, init) => {
       payload.headers["X-SallimBook-People"] = "1";
     }
     const wantsBinary = isBinaryDownloadPath(payload.path);
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    const requestId = signal ? newIdempotencyKey() : undefined;
+    const onAbort = () => {
+      if (requestId) void nativeAuth.cancelApiRequest(requestId).catch(() => {});
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const nativeRes = await nativeAuth.apiRequest({
         method: payload.method,
@@ -196,7 +206,15 @@ export const unifiedFetch: typeof fetch = async (input, init) => {
         ...(payload.bodyText !== undefined ? { bodyText: payload.bodyText } : {}),
         ...(payload.bodyBase64 !== undefined ? { bodyBase64: payload.bodyBase64 } : {}),
         ...(wantsBinary ? { responseAsBase64: true } : {}),
+        ...(requestId ? { requestId } : {}),
       });
+      if (
+        nativeRes.status === 401 &&
+        !payload.path.startsWith("/api/v1/auth/") &&
+        !payload.path.startsWith("/api/v1/me")
+      ) {
+        onUnauthorizedCallback?.();
+      }
       const responseHeaders = new Headers(nativeRes.headers);
       if (nativeRes.status === 204 || nativeRes.status === 304) {
         return new Response(null, { status: nativeRes.status, headers: responseHeaders });
@@ -223,6 +241,8 @@ export const unifiedFetch: typeof fetch = async (input, init) => {
         });
       }
       throw err;
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -316,6 +336,9 @@ export function toApiError(error: unknown): ApiError {
   if (error instanceof DOMException && error.name === "AbortError") {
     return new ApiError(0, "REQUEST_CANCELLED");
   }
+  if (error instanceof Error && error.message && /[가-힣]/.test(error.message)) {
+    return new ApiError(422, "VALIDATION_ERROR", error.message);
+  }
   return new ApiError(0, error instanceof TypeError ? "NETWORK_UNAVAILABLE" : "REQUEST_FAILED");
 }
 
@@ -328,7 +351,7 @@ export async function apiCall<T>(request: () => Promise<ApiResult<T>>): Promise<
     const result = await request();
     if (!result.response.ok) {
       const errObj = result.error?.error as
-        { code?: string; message?: string; fields?: string[] } | undefined;
+        { code?: string; message?: string; fields?: ApiFieldError[] } | undefined;
       const code =
         errObj?.code ?? (result.response.status === 401 ? "UNAUTHENTICATED" : "REQUEST_FAILED");
       throw new ApiError(result.response.status, code, errObj?.message, errObj?.fields);
@@ -424,6 +447,111 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+export interface DownloadedFileInfo {
+  native: boolean;
+  filename: string;
+  uri?: string;
+  mimeType: string;
+}
+
+/**
+ * Unified file download:
+ * - On Android: streams directly via OkHttp into Downloads/SallimBook (no WebView blob/Base64 OOM).
+ * - On Web: downloads Blob and triggers browser download.
+ */
+export async function downloadAuthenticatedFile(
+  path: string,
+  options: {
+    method?: "GET" | "POST";
+    body?: unknown;
+    filename: string;
+    mimeType?: string;
+  },
+): Promise<DownloadedFileInfo> {
+  const method = options.method ?? "GET";
+  if (isNativeAuth()) {
+    try {
+      const saved = await nativeAuth.downloadFile({
+        method,
+        path,
+        ...(options.body !== undefined ? { bodyText: JSON.stringify(options.body) } : {}),
+        filename: options.filename,
+        ...(options.mimeType ? { mimeType: options.mimeType } : {}),
+      });
+      return {
+        native: true,
+        filename: saved.filename,
+        uri: saved.uri,
+        mimeType: saved.mimeType,
+      };
+    } catch (err) {
+      if (err instanceof NativeBridgeError) {
+        if (err.code === "APP_LOCKED") onAppLockedCallback?.();
+        if (err.status === 401) onUnauthorizedCallback?.();
+      }
+      throw toApiError(err);
+    }
+  }
+  const { blob, filename, contentType } = await downloadBinary(path, {
+    method,
+    body: options.body,
+  });
+  const finalName = filename !== "sallimbook-download" ? filename : options.filename;
+  triggerBlobDownload(blob, finalName);
+  return {
+    native: false,
+    filename: finalName,
+    mimeType: contentType,
+  };
+}
+
+const FIELD_LABEL_KO: Record<string, string> = {
+  password: "비밀번호",
+  current_password: "현재 비밀번호",
+  new_password: "새 비밀번호",
+  login_name: "로그인 아이디",
+  display_name: "이름",
+  code: "연결 코드",
+  name: "이름",
+  title: "제목",
+  alias: "카드 별칭",
+  institution_name: "금융기관",
+  account_number: "계좌번호",
+  card_number: "카드번호",
+  expiry_month: "유효기간(월)",
+  expiry_year: "유효기간(년)",
+  cvc: "CVC",
+  policy_number: "증권번호",
+  amount_krw: "금액",
+  expected_amount_krw: "예정 금액",
+  input_amount_krw: "금액",
+  net_cash_krw: "실수령액",
+  payment_month: "지급월",
+  occurred_on: "발생일",
+  start_on: "시작일",
+  end_on: "종료일",
+  started_on: "시작일",
+  ended_on: "종료일",
+  effective_from: "적용 시작일",
+  due_day: "납부일",
+  annual_month: "연간 납부월",
+  interval_count: "주기 간격",
+  loan_asset_id: "연결 대출",
+  items: "항목",
+  size_bytes: "파일 크기",
+};
+
+function formatFieldErrors(fields: ApiFieldError[]): string {
+  const labels = fields
+    .map((entry) => {
+      const raw = typeof entry === "string" ? entry : entry.field;
+      const tail = raw.split(".").pop() ?? raw;
+      return FIELD_LABEL_KO[tail] ?? tail;
+    })
+    .filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx);
+  return labels.join(", ");
+}
+
 /** Natural, helpful Korean error copy for API failures. */
 export function errorMessageKo(error: unknown): string {
   const err = toApiError(error);
@@ -439,13 +567,24 @@ export function errorMessageKo(error: unknown): string {
     case "REVISION_CONFLICT":
     case "VALUE_CONFLICT":
       return "배우자가 방금 내용을 수정했어요. 최신 내용을 불러온 뒤 다시 저장해 주세요.";
-    case "VALIDATION_ERROR":
-      return err.fields?.length
-        ? `입력 내용을 확인해 주세요. (${err.fields.join(", ")})`
+    case "VALIDATION_ERROR": {
+      if (
+        err.message &&
+        err.message !== err.code &&
+        /[가-힣]/.test(err.message) &&
+        !err.fields?.length
+      ) {
+        return err.message;
+      }
+      const fieldText = err.fields?.length ? formatFieldErrors(err.fields) : "";
+      return fieldText
+        ? `입력 내용을 확인해 주세요. (${fieldText})`
         : "입력 내용을 다시 확인해 주세요.";
+    }
     case "DOCUMENT_TOO_LARGE":
       return "파일 크기가 너무 커요. PDF는 50MB, 이미지는 15MB 이하로 올려 주세요.";
     case "DOCUMENT_UNSAFE":
+    case "DOCUMENT_MALWARE":
       return "스크립트나 첨부 실행 파일이 포함된 PDF는 안전을 위해 올릴 수 없어요.";
     case "DOCUMENT_CONTENT_TYPE":
     case "DOCUMENT_IMAGE_UNSUPPORTED":
@@ -470,6 +609,8 @@ export function errorMessageKo(error: unknown): string {
       return "이미 마감된 달이에요. 수정하려면 마감을 잠시 열어 주세요.";
     case "REAUTHENTICATION_REQUIRED":
       return "보안을 위해 비밀번호 확인이 필요해요.";
+    case "ACCESS_DENIED":
+      return "잠시 후 다시 시도해 주세요. 화면이 전환되는 중일 수 있어요.";
     case "PASSKEY_CANCELLED":
     case "AUTH_CANCELLED":
     case "REQUEST_CANCELLED":

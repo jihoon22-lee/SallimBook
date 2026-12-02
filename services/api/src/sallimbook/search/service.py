@@ -51,7 +51,7 @@ def search_household(session: Session, principal: Principal, q: str) -> GlobalSe
                 id=account.id,
                 title=asset.name,
                 subtitle=account.institution_name,
-                route=f"/accounts?focus={account.id}",
+                route=f"/assets?focus={account.id}",
             )
         )
 

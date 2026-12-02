@@ -112,9 +112,7 @@ def _validate_links(session: Session, principal: Principal, payload: CardCreate,
         principal,
         payload.owner_member_id,
         active=(
-            previous is None
-            or previous.owner_member_id != payload.owner_member_id
-            or reactivating
+            previous is None or previous.owner_member_id != payload.owner_member_id or reactivating
         ),
     )
 

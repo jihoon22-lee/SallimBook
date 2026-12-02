@@ -717,11 +717,14 @@ def _homecare(session: Session, principal: Principal) -> HomecareOverview:
 
 
 def _recent_activity(session: Session, principal: Principal) -> list[RecentActivityItem]:
+    from sallimbook.audit.activity import BUSINESS_TYPES
+
     rows = session.scalars(
         select(AuditEvent)
         .where(
             AuditEvent.household_id == principal.household_id,
-            AuditEvent.action != "login",
+            AuditEvent.entity_type.in_(BUSINESS_TYPES),
+            AuditEvent.action.notin_(("login", "reveal")),
         )
         .order_by(AuditEvent.occurred_at.desc(), AuditEvent.id.desc())
         .limit(5)

@@ -9,8 +9,9 @@ from sallimbook.cashflow.related_schemas import (
     RuleInsuranceLink,
     RulePolicyLink,
 )
-from sallimbook.cashflow.service import _income_record, lock_cash_household
+from sallimbook.cashflow.service import _income_record
 from sallimbook.core.authorization import scoped_entity
+from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
 from sallimbook.core.types import krw_string
 from sallimbook.insurance.event_models import InsurancePayout, InsuranceReturn, PayoutAllocation
@@ -18,7 +19,7 @@ from sallimbook.insurance.models import InsuranceCase, InsurancePolicy, PolicyPr
 
 
 def income_source(session, principal, record_id):
-    lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     cash = _income_record(session, principal, record_id)
     payout_id = return_id = allocation_id = None
     allocations = []
@@ -69,7 +70,7 @@ def income_source(session, principal, record_id):
 
 
 def rule_insurance(session, principal, rule_id):
-    lock_cash_household(session, principal)
+    begin_readonly_snapshot(session)
     scoped_entity(session, RecurringRule, rule_id, principal)
     row = session.execute(
         select(PolicyPremiumLink, InsurancePolicy)

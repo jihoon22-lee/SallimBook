@@ -17,13 +17,21 @@ import {
   Trash2,
   Wallet,
 } from "lucide-react";
-import { apiCall, apiClient, errorMessageKo, newIdempotencyKey } from "../../platform/api";
+import {
+  ApiError,
+  apiCall,
+  apiClient,
+  errorMessageKo,
+  newIdempotencyKey,
+  toApiError,
+} from "../../platform/api";
 import { nativeAuth } from "../../platform/nativeAuth";
 import { useAuth } from "../auth/AuthProvider";
 import { useMonth } from "../../shared/MonthContext";
 import {
   addDaysIso,
   addKrw,
+  currentMonthSeoul,
   formatCardPan,
   formatDateKo,
   formatKrw,
@@ -44,8 +52,18 @@ import {
 import type { OwnerFilterValue } from "../../shared/OwnerFilterBar";
 import { BottomSheet } from "../../shared/BottomSheet";
 import { DualBarChart } from "../../shared/Charts";
+import { invalidateFinancial } from "../../shared/invalidations";
 import { Badge, EmptyState, ErrorBanner, PageSkeleton, SegmentedTabs } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
+
+const INCOME_KIND_KO: Record<string, string> = {
+  salary: "월급",
+  bonus: "상여금",
+  other_income: "기타 수입",
+  income_return: "수입 반환",
+  insurance_receipt: "보험금 수령",
+  insurance_return: "보험금 반환",
+};
 
 type FlowTab = "plans" | "calendar" | "income" | "cards" | "flow";
 
@@ -112,10 +130,14 @@ export function MoneyFlowPage() {
         />
       )}
 
-      {tab === "plans" && <ExpensePlansTab ownerFilter={ownerFilter} />}
+      {tab === "plans" && (
+        <ExpensePlansTab ownerFilter={ownerFilter} focusId={searchParams.get("focus")} />
+      )}
       {tab === "calendar" && <PaymentCalendarTab month={month} ownerFilter={ownerFilter} />}
       {tab === "income" && <IncomeAndBonusTab month={month} ownerFilter={ownerFilter} />}
-      {tab === "cards" && <CardsTab ownerFilter={ownerFilter} />}
+      {tab === "cards" && (
+        <CardsTab ownerFilter={ownerFilter} focusId={searchParams.get("focus")} />
+      )}
       {tab === "flow" && <MonthlyFlowTab month={month} />}
     </div>
   );
@@ -125,7 +147,13 @@ export function MoneyFlowPage() {
 /* 1. Expense Plans Tab                                                       */
 /* -------------------------------------------------------------------------- */
 
-function ExpensePlansTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
+function ExpensePlansTab({
+  ownerFilter,
+  focusId,
+}: {
+  ownerFilter: OwnerFilterValue;
+  focusId: string | null;
+}) {
   const qc = useQueryClient();
   const { data: people } = useHouseholdPeople();
   const [search, setSearch] = useState("");
@@ -154,7 +182,9 @@ function ExpensePlansTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
     );
   }
 
+  const today = todaySeoul();
   const normalized = (plansQuery.data?.items ?? [])
+    .filter((plan) => !plan.ended_on || plan.ended_on > today)
     .flatMap((plan) => {
       const latest = plan.versions[plan.versions.length - 1];
       return latest ? [{ plan, latest }] : [];
@@ -173,7 +203,11 @@ function ExpensePlansTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
         : true,
     );
 
-  const totalKrw = addKrw(normalized.map((n) => n.latest.expected_amount_krw));
+  const totalKrw = addKrw(
+    normalized
+      .filter((n) => n.latest.budget_treatment === "included")
+      .map((n) => n.latest.monthly_equivalent_krw ?? n.latest.expected_amount_krw),
+  );
 
   return (
     <div className="space-y-4">
@@ -216,7 +250,14 @@ function ExpensePlansTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
       ) : (
         <div className="sb-card divide-y divide-[var(--border)]/70">
           {normalized.map(({ plan, latest }) => (
-            <div key={plan.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
+            <div
+              key={plan.id}
+              className={`flex items-center justify-between gap-3 px-4 py-3.5 ${
+                focusId === plan.id
+                  ? "bg-[var(--accent-soft)]/50 ring-2 ring-inset ring-[var(--accent)]"
+                  : ""
+              }`}
+            >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="truncate text-sm font-bold text-[var(--text)]">
@@ -260,9 +301,7 @@ function ExpensePlansTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
         onClose={() => setCreateOpen(false)}
         onCreated={() => {
           setCreateOpen(false);
-          void qc.invalidateQueries({ queryKey: ["expense-plans"] });
-          void qc.invalidateQueries({ queryKey: ["expense-calendar"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateFinancial(qc, [["expense-plans"], ["expense-calendar"]]);
         }}
       />
 
@@ -271,9 +310,7 @@ function ExpensePlansTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
         onClose={() => setEditingPlan(null)}
         onSaved={() => {
           setEditingPlan(null);
-          void qc.invalidateQueries({ queryKey: ["expense-plans"] });
-          void qc.invalidateQueries({ queryKey: ["expense-calendar"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateFinancial(qc, [["expense-plans"], ["expense-calendar"]]);
         }}
       />
     </div>
@@ -299,12 +336,18 @@ function CreateExpensePlanSheet({
   const [frequency, setFrequency] =
     useState<components["schemas"]["PlanCreate"]["frequency"]>("monthly");
   const [dueDay, setDueDay] = useState("25");
+  const [annualMonth, setAnnualMonth] = useState(() =>
+    String(Number(currentMonthSeoul().slice(5, 7)) || 1),
+  );
+  const [intervalCount, setIntervalCount] = useState("1");
   const [subjectId, setSubjectId] = useState("");
 
   const mutation = useMutation({
     mutationFn: () => {
       const cleanAmt = sanitizeKrwInput(amount);
       const parsedDay = Number(dueDay);
+      const parsedInterval = Math.max(1, Number(intervalCount) || 1);
+      const parsedAnnualMonth = Math.min(12, Math.max(1, Number(annualMonth) || 1));
       return apiCall(() =>
         apiClient.POST("/api/v1/expense-plans", {
           params: { header: { "Idempotency-Key": newIdempotencyKey() } },
@@ -315,11 +358,13 @@ function CreateExpensePlanSheet({
             expected_amount_krw: cleanAmt || null,
             economic_type: economicType,
             frequency,
-            interval_count: 1,
+            interval_count: parsedInterval,
+            annual_month: frequency === "annual" ? parsedAnnualMonth : null,
+            anchor_date: frequency === "days" ? todaySeoul() : null,
             plan_kind: "recurring",
             budget_treatment: "included",
             tracking_mode: "plan_only",
-            due_day: parsedDay >= 1 && parsedDay <= 31 ? parsedDay : null,
+            due_day: frequency !== "days" && parsedDay >= 1 && parsedDay <= 31 ? parsedDay : null,
             subject_member_id: subjectId || null,
             effective_from: todaySeoul(),
           },
@@ -428,19 +473,54 @@ function CreateExpensePlanSheet({
           </div>
           <div className="space-y-1">
             <label htmlFor="ep-day" className="text-xs font-semibold text-[var(--text-secondary)]">
-              납부일
+              {frequency === "days" ? "주기(일)" : "납부일"}
             </label>
-            <input
-              id="ep-day"
-              type="number"
-              min={1}
-              max={31}
-              value={dueDay}
-              onChange={(e) => setDueDay(e.target.value)}
-              className="sb-input text-center tabular-nums"
-            />
+            {frequency === "days" ? (
+              <input
+                id="ep-day"
+                type="number"
+                min={1}
+                max={365}
+                value={intervalCount}
+                onChange={(e) => setIntervalCount(e.target.value)}
+                className="sb-input text-center tabular-nums"
+              />
+            ) : (
+              <input
+                id="ep-day"
+                type="number"
+                min={1}
+                max={31}
+                value={dueDay}
+                onChange={(e) => setDueDay(e.target.value)}
+                className="sb-input text-center tabular-nums"
+              />
+            )}
           </div>
         </div>
+
+        {frequency === "annual" && (
+          <div className="space-y-1">
+            <label
+              htmlFor="ep-annual-month"
+              className="text-xs font-semibold text-[var(--text-secondary)]"
+            >
+              연간 납부월
+            </label>
+            <select
+              id="ep-annual-month"
+              value={annualMonth}
+              onChange={(e) => setAnnualMonth(e.target.value)}
+              className="sb-input"
+            >
+              {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                <option key={m} value={String(m)}>
+                  매년 {m}월
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div className="space-y-1">
           <label htmlFor="ep-owner" className="text-xs font-semibold text-[var(--text-secondary)]">
@@ -532,7 +612,7 @@ function EditExpensePlanSheet({
             annual_month: frequency === "annual" ? (latest.annual_month ?? null) : null,
             account_id: latest.account_id ?? null,
             card_id: latest.card_id ?? null,
-            loan_asset_id: latest.loan_asset_id ?? null,
+            loan_asset_id: economicType === "loan" ? (latest.loan_asset_id ?? null) : null,
             note: latest.note ?? null,
             due_day: parsedDay >= 1 && parsedDay <= 31 ? parsedDay : null,
             subject_member_id: subjectId || null,
@@ -583,10 +663,7 @@ function EditExpensePlanSheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label
-            htmlFor="eep-title"
-            className="text-xs font-semibold text-[var(--text-secondary)]"
-          >
+          <label htmlFor="eep-title" className="text-xs font-semibold text-[var(--text-secondary)]">
             항목 이름 *
           </label>
           <input
@@ -600,10 +677,7 @@ function EditExpensePlanSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label
-              htmlFor="eep-cat"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eep-cat" className="text-xs font-semibold text-[var(--text-secondary)]">
               카테고리
             </label>
             <input
@@ -615,10 +689,7 @@ function EditExpensePlanSheet({
             />
           </div>
           <div className="space-y-1">
-            <label
-              htmlFor="eep-amt"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eep-amt" className="text-xs font-semibold text-[var(--text-secondary)]">
               예상 금액 (원)
             </label>
             <input
@@ -633,10 +704,7 @@ function EditExpensePlanSheet({
 
         <div className="grid grid-cols-3 gap-2.5">
           <div className="space-y-1">
-            <label
-              htmlFor="eep-eco"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eep-eco" className="text-xs font-semibold text-[var(--text-secondary)]">
               성격
             </label>
             <select
@@ -677,10 +745,7 @@ function EditExpensePlanSheet({
             </select>
           </div>
           <div className="space-y-1">
-            <label
-              htmlFor="eep-day"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eep-day" className="text-xs font-semibold text-[var(--text-secondary)]">
               납부일
             </label>
             <input
@@ -696,10 +761,7 @@ function EditExpensePlanSheet({
         </div>
 
         <div className="space-y-1">
-          <label
-            htmlFor="eep-owner"
-            className="text-xs font-semibold text-[var(--text-secondary)]"
-          >
+          <label htmlFor="eep-owner" className="text-xs font-semibold text-[var(--text-secondary)]">
             대상자
           </label>
           <OwnerSelect id="eep-owner" people={people} value={subjectId} onChange={setSubjectId} />
@@ -781,6 +843,7 @@ function PaymentCalendarTab({
     },
     onSuccess: (_res, item) => {
       void qc.invalidateQueries({ queryKey: ["expense-calendar", month] });
+      void qc.invalidateQueries({ queryKey: ["activity"] });
       toast(item.checked ? `${item.title} 납부 체크를 해제했어요.` : `${item.title} 납부 완료!`);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
@@ -798,7 +861,23 @@ function PaymentCalendarTab({
   const items = cal.items.filter((it) =>
     ownerMatches(ownerFilter, it.subject_member_id, it.subject_member_id ? "individual" : "joint"),
   );
-  const pct = cal.total_count > 0 ? Math.round((cal.checked_count / cal.total_count) * 100) : 0;
+  const filteredTotalCount = items.length;
+  const filteredCheckedCount = items.filter((it) => it.checked).length;
+  const filteredTotalDue = addKrw(
+    items.filter((it) => it.budget_treatment === "included").map((it) => it.expected_amount_krw),
+  );
+  const filteredPaid = addKrw(
+    items
+      .filter((it) => it.budget_treatment === "included" && it.checked)
+      .map((it) => it.expected_amount_krw),
+  );
+  const filteredRemainingBig = parseKrwBigInt(filteredTotalDue) - parseKrwBigInt(filteredPaid);
+  const filteredRemaining = (filteredRemainingBig > 0n ? filteredRemainingBig : 0n).toString();
+  const displayChecked = ownerFilter === "all" ? cal.checked_count : filteredCheckedCount;
+  const displayTotal = ownerFilter === "all" ? cal.total_count : filteredTotalCount;
+  const displayPaid = ownerFilter === "all" ? cal.paid_krw : filteredPaid;
+  const displayRemaining = ownerFilter === "all" ? cal.remaining_krw : filteredRemaining;
+  const pct = displayTotal > 0 ? Math.round((displayChecked / displayTotal) * 100) : 0;
 
   return (
     <div className="space-y-4">
@@ -809,12 +888,12 @@ function PaymentCalendarTab({
               {formatMonthKo(cal.month)} 납부 진행률
             </p>
             <p className="mt-0.5 text-xl font-extrabold text-[var(--text)] tabular-nums">
-              {cal.checked_count} / {cal.total_count}건 완료 ({pct}%)
+              {displayChecked} / {displayTotal}건 완료 ({pct}%)
             </p>
           </div>
           <div className="text-right text-xs tabular-nums">
-            <p className="text-[var(--positive)] font-semibold">완료 {formatKrw(cal.paid_krw)}</p>
-            <p className="text-[var(--text-muted)]">남음 {formatKrw(cal.remaining_krw)}</p>
+            <p className="text-[var(--positive)] font-semibold">완료 {formatKrw(displayPaid)}</p>
+            <p className="text-[var(--text-muted)]">남음 {formatKrw(displayRemaining)}</p>
           </div>
         </div>
         <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
@@ -948,11 +1027,16 @@ function IncomeAndBonusTab({
   );
 
   const totalExpected = addKrw(expectedItems.map((e) => e.amount_krw));
-  const totalActual = addKrw(actualItems.map((a) => a.amount_krw));
+  const totalActual = actualItems
+    .reduce(
+      (sum, a) =>
+        sum + (a.flow === "out" ? -parseKrwBigInt(a.amount_krw) : parseKrwBigInt(a.amount_krw)),
+      0n,
+    )
+    .toString();
 
   const invalidateIncome = () => {
-    void qc.invalidateQueries({ queryKey: ["income"] });
-    void qc.invalidateQueries({ queryKey: ["overview"] });
+    void invalidateFinancial(qc, [["income"]]);
   };
 
   return (
@@ -1044,34 +1128,47 @@ function IncomeAndBonusTab({
               이번 달 기록된 실제 수입이 없어요.
             </p>
           ) : (
-            actualItems.map((rec) => (
-              <div key={rec.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-semibold text-[var(--text)]">
-                      {rec.note || rec.kind}
-                    </span>
-                    <Badge tone="neutral">{personLabel(people, rec.member_id, "individual")}</Badge>
+            actualItems.map((rec) => {
+              const isOut = rec.flow === "out";
+              return (
+                <div key={rec.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-semibold text-[var(--text)]">
+                        {rec.note || INCOME_KIND_KO[rec.kind] || rec.kind}
+                      </span>
+                      <Badge tone="neutral">
+                        {personLabel(people, rec.member_id, "individual")}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      {INCOME_KIND_KO[rec.kind] ?? rec.kind} ·{" "}
+                      {rec.occurred_on ? formatDateKo(rec.occurred_on) : rec.period_month}
+                    </p>
                   </div>
-                  <p className="text-xs text-[var(--text-muted)]">
-                    {rec.occurred_on ? formatDateKo(rec.occurred_on) : rec.period_month}
-                  </p>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span
+                      className={`text-sm font-bold tabular-nums ${
+                        isOut ? "text-[var(--danger)]" : "text-[var(--positive)]"
+                      }`}
+                    >
+                      {isOut ? "-" : "+"}
+                      {formatKrw(rec.amount_krw)}
+                    </span>
+                    {rec.editable && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingActual(rec)}
+                        aria-label="수입 기록 수정"
+                        className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="text-sm font-bold text-[var(--positive)] tabular-nums">
-                    +{formatKrw(rec.amount_krw)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setEditingActual(rec)}
-                    aria-label="수입 기록 수정"
-                    className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </section>
@@ -1199,9 +1296,18 @@ function QuickIncomeSheet({
     [people],
   );
   const resolvedMemberId = memberId || memberPeople[0]?.member_id || defaultMemberId;
+  const defaultOccurredOn = month === currentMonthSeoul() ? todaySeoul() : `${month}-01`;
+  const [incomeKind, setIncomeKind] = useState<"salary" | "bonus" | "other_income">("salary");
+  const [occurredOn, setOccurredOn] = useState(defaultOccurredOn);
+  const [duplicateWarning, setDuplicateWarning] = useState(false);
 
-  const mutation = useMutation<unknown>({
-    mutationFn: async () => {
+  useEffect(() => {
+    setOccurredOn(month === currentMonthSeoul() ? todaySeoul() : `${month}-01`);
+    setDuplicateWarning(false);
+  }, [month, mode]);
+
+  const mutation = useMutation<unknown, unknown, boolean>({
+    mutationFn: async (ackDuplicate: boolean) => {
       const cleanAmt = sanitizeKrwInput(amount);
       if (mode === "expected") {
         return apiCall(() =>
@@ -1216,17 +1322,19 @@ function QuickIncomeSheet({
           }),
         );
       }
+      const dateStr = occurredOn.trim();
+      const derivedMonth = dateStr ? dateStr.slice(0, 7) : month;
       return apiCall(() =>
         apiClient.POST("/api/v1/income", {
           params: { header: { "Idempotency-Key": newIdempotencyKey() } },
           body: {
             member_id: resolvedMemberId,
-            kind: "salary",
+            kind: incomeKind,
             amount_krw: cleanAmt,
-            period_month: month,
-            date_precision: "day",
-            occurred_on: todaySeoul(),
-            duplicate_acknowledged: false,
+            period_month: derivedMonth,
+            date_precision: dateStr ? "day" : "month",
+            occurred_on: dateStr || null,
+            duplicate_acknowledged: ackDuplicate,
             note: label.trim() || null,
           },
         }),
@@ -1234,9 +1342,22 @@ function QuickIncomeSheet({
     },
     onSuccess: () => {
       setAmount("");
+      setDuplicateWarning(false);
       onSaved();
     },
-    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+    onError: (err) => {
+      const apiErr = toApiError(err);
+      if (apiErr.code === "INCOME_DUPLICATE_SUSPECTED") {
+        setDuplicateWarning(true);
+        toast({
+          message:
+            "같은 날·비슷한 금액의 수입이 이미 있어요. 중복 저장하려면 한 번 더 눌러 주세요.",
+          tone: "info",
+        });
+        return;
+      }
+      toast({ message: errorMessageKo(err), tone: "error" });
+    },
   });
 
   return (
@@ -1248,7 +1369,7 @@ function QuickIncomeSheet({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          mutation.mutate();
+          mutation.mutate(duplicateWarning);
         }}
         className="space-y-4"
       >
@@ -1269,6 +1390,46 @@ function QuickIncomeSheet({
             ))}
           </select>
         </div>
+
+        {mode === "actual" && (
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label
+                htmlFor="inc-kind"
+                className="text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                구분
+              </label>
+              <select
+                id="inc-kind"
+                value={incomeKind}
+                onChange={(e) =>
+                  setIncomeKind(e.target.value as "salary" | "bonus" | "other_income")
+                }
+                className="sb-input"
+              >
+                <option value="salary">월급</option>
+                <option value="bonus">상여금</option>
+                <option value="other_income">기타 수입</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label
+                htmlFor="inc-date"
+                className="text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                입금일 (선택)
+              </label>
+              <input
+                id="inc-date"
+                type="date"
+                value={occurredOn}
+                onChange={(e) => setOccurredOn(e.target.value)}
+                className="sb-input"
+              />
+            </div>
+          </div>
+        )}
 
         <div className="space-y-1">
           <label htmlFor="inc-label" className="text-xs font-semibold text-[var(--text-secondary)]">
@@ -1293,7 +1454,10 @@ function QuickIncomeSheet({
             required
             inputMode="numeric"
             value={formatKrwInputDisplay(amount)}
-            onChange={(e) => setAmount(sanitizeKrwInput(e.target.value))}
+            onChange={(e) => {
+              setAmount(sanitizeKrwInput(e.target.value));
+              setDuplicateWarning(false);
+            }}
             placeholder="4,500,000"
             className="sb-input text-right tabular-nums"
           />
@@ -1304,7 +1468,7 @@ function QuickIncomeSheet({
             취소
           </button>
           <button type="submit" disabled={mutation.isPending} className="sb-btn-primary">
-            {mutation.isPending ? "저장 중..." : "저장"}
+            {mutation.isPending ? "저장 중..." : duplicateWarning ? "중복 확인 · 저장" : "저장"}
           </button>
         </div>
       </form>
@@ -1488,7 +1652,7 @@ function EditActualIncomeSheet({
     if (!item) return;
     setNote(item.note ?? "");
     setAmount(item.amount_krw);
-    setOccurredOn(item.occurred_on ?? todaySeoul());
+    setOccurredOn(item.occurred_on ?? "");
     setMemberId(item.member_id ?? "");
     setConfirmVoid(false);
   }, [item]);
@@ -1496,6 +1660,7 @@ function EditActualIncomeSheet({
   const saveMutation = useMutation({
     mutationFn: () => {
       if (!item) throw new Error("missing item");
+      const trimmedDate = occurredOn.trim();
       return apiCall(() =>
         apiClient.PATCH("/api/v1/income/{record_id}", {
           params: {
@@ -1508,7 +1673,9 @@ function EditActualIncomeSheet({
           body: {
             member_id: memberId || item.member_id || undefined,
             amount_krw: sanitizeKrwInput(amount),
-            occurred_on: occurredOn || null,
+            period_month: trimmedDate ? trimmedDate.slice(0, 7) : item.period_month,
+            date_precision: trimmedDate ? "day" : "month",
+            occurred_on: trimmedDate || null,
             note: note.trim() || null,
             duplicate_acknowledged: true,
             reason: "수입 기록 수정",
@@ -1678,8 +1845,9 @@ function BonusSheet({
     [people],
   );
 
+  const seoulYear = Number(currentMonthSeoul().slice(0, 4)) || 2026;
   const [memberId, setMemberId] = useState(defaultMemberId);
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [year, setYear] = useState(String(seoulYear));
   const [awardKind, setAwardKind] =
     useState<components["schemas"]["BonusInput"]["award_kind"]>("opi");
   const [paymentMonth, setPaymentMonth] = useState("");
@@ -1702,7 +1870,7 @@ function BonusSheet({
       setNote(bonus.note ?? "");
     } else {
       setMemberId(defaultMemberId || memberPeople[0]?.member_id || "");
-      setYear(String(new Date().getFullYear()));
+      setYear(String(seoulYear));
       setAwardKind("opi");
       setPaymentMonth("");
       setNetCash("");
@@ -1711,7 +1879,7 @@ function BonusSheet({
       setNote("");
     }
     setConfirmRemove(false);
-  }, [target, bonus, defaultMemberId, memberPeople]);
+  }, [target, bonus, defaultMemberId, memberPeople, seoulYear]);
 
   const resolvedMemberId = memberId || memberPeople[0]?.member_id || defaultMemberId;
 
@@ -1719,6 +1887,13 @@ function BonusSheet({
     mutationFn: (active: boolean) => {
       const cleanNet = sanitizeKrwInput(netCash);
       const cleanGross = sanitizeKrwInput(gross);
+      if (active && received && (!paymentMonth.trim() || !cleanNet)) {
+        throw new ApiError(
+          422,
+          "VALIDATION_ERROR",
+          "수령 완료로 기록할 때는 지급월과 실수령액을 모두 입력해 주세요.",
+        );
+      }
       if (bonus) {
         return apiCall(() =>
           apiClient.PUT("/api/v1/income-planning/bonuses/{record_id}", {
@@ -1749,7 +1924,7 @@ function BonusSheet({
           params: { header: { "Idempotency-Key": newIdempotencyKey() } },
           body: {
             member_id: resolvedMemberId,
-            performance_year: Number(year) || new Date().getFullYear(),
+            performance_year: Number(year) || seoulYear,
             award_kind: awardKind,
             payment_month: paymentMonth.trim() || null,
             net_cash_krw: cleanNet || null,
@@ -1842,11 +2017,12 @@ function BonusSheet({
           </div>
           <div className="space-y-1">
             <label htmlFor="bn-pm" className="text-xs font-semibold text-[var(--text-secondary)]">
-              지급월 (선택)
+              지급월 {received ? "*" : "(선택)"}
             </label>
             <input
               id="bn-pm"
               type="month"
+              required={received}
               value={paymentMonth}
               onChange={(e) => setPaymentMonth(e.target.value)}
               className="sb-input"
@@ -1857,11 +2033,12 @@ function BonusSheet({
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
             <label htmlFor="bn-net" className="text-xs font-semibold text-[var(--text-secondary)]">
-              실수령액 (원)
+              실수령액 (원) {received ? "*" : ""}
             </label>
             <input
               id="bn-net"
               inputMode="numeric"
+              required={received}
               value={formatKrwInputDisplay(netCash)}
               onChange={(e) => setNetCash(sanitizeKrwInput(e.target.value))}
               placeholder="3,000,000"
@@ -1949,7 +2126,13 @@ function BonusSheet({
 /* 4. Cards Tab (Passwordless Server-Encrypted Card Details Reveal & Edit)    */
 /* -------------------------------------------------------------------------- */
 
-function CardsTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
+function CardsTab({
+  ownerFilter,
+  focusId,
+}: {
+  ownerFilter: OwnerFilterValue;
+  focusId: string | null;
+}) {
   const qc = useQueryClient();
   const { data: people } = useHouseholdPeople();
   const [createOpen, setCreateOpen] = useState(false);
@@ -2008,7 +2191,9 @@ function CardsTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
               key={card.id}
               type="button"
               onClick={() => setActiveCardId(card.id)}
-              className="sb-card p-4 text-left transition-all hover:border-[var(--accent)]/60"
+              className={`sb-card p-4 text-left transition-all hover:border-[var(--accent)]/60 ${
+                focusId === card.id ? "ring-2 ring-[var(--accent)] border-[var(--accent)]" : ""
+              }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
@@ -2043,8 +2228,7 @@ function CardsTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
         onClose={() => setCreateOpen(false)}
         onCreated={() => {
           setCreateOpen(false);
-          void qc.invalidateQueries({ queryKey: ["cards"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateFinancial(qc, [["cards"]]);
         }}
       />
 
@@ -2052,13 +2236,11 @@ function CardsTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
         card={activeCard}
         onClose={() => setActiveCardId(null)}
         onUpdated={async () => {
-          await qc.invalidateQueries({ queryKey: ["cards"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          await invalidateFinancial(qc, [["cards"]]);
         }}
         onRemoved={() => {
           setActiveCardId(null);
-          void qc.invalidateQueries({ queryKey: ["cards"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateFinancial(qc, [["cards"]]);
         }}
       />
     </div>
@@ -2088,6 +2270,11 @@ function CreateCardSheet({
   const [expiryMonth, setExpiryMonth] = useState("");
   const [expiryYear, setExpiryYear] = useState("");
   const [cvc, setCvc] = useState("");
+  const [createdCard, setCreatedCard] = useState<{ id: string; version: number } | null>(null);
+
+  useEffect(() => {
+    if (!open) setCreatedCard(null);
+  }, [open]);
 
   const resolvedOwner = ownerId || people?.find((p) => p.active)?.id || member?.member_id || "";
 
@@ -2095,41 +2282,65 @@ function CreateCardSheet({
     mutationFn: async () => {
       const cleanPan = pan.replace(/\D/g, "");
       const hasDetails = cleanPan.length > 0;
-      if (hasDetails && (!expiryMonth || !expiryYear)) {
-        throw new Error("카드번호를 입력할 때는 만료 월/연도도 함께 입력해 주세요.");
+      const expMonthNum = Number(expiryMonth);
+      const expYearNum = Number(expiryYear.length === 2 ? `20${expiryYear}` : expiryYear);
+      const cleanCvc = cvc.replace(/\D/g, "");
+      if (hasDetails) {
+        if (cleanPan.length < 13 || cleanPan.length > 19) {
+          throw new ApiError(422, "VALIDATION_ERROR", "카드번호는 숫자 13~19자리로 입력해 주세요.");
+        }
+        if (!expiryMonth || !expiryYear || expMonthNum < 1 || expMonthNum > 12) {
+          throw new ApiError(
+            422,
+            "VALIDATION_ERROR",
+            "카드번호를 입력할 때는 올바른 만료 월(1~12)과 연도를 함께 입력해 주세요.",
+          );
+        }
+        if (expYearNum < 2020 || expYearNum > 2099) {
+          throw new ApiError(422, "VALIDATION_ERROR", "유효기간 연도를 확인해 주세요.");
+        }
+        if (cleanCvc && (cleanCvc.length < 3 || cleanCvc.length > 4)) {
+          throw new ApiError(422, "VALIDATION_ERROR", "CVC는 숫자 3~4자리로 입력해 주세요.");
+        }
       }
-      const created = await apiCall(() =>
-        apiClient.POST("/api/v1/cards", {
-          body: {
-            owner_member_id: resolvedOwner,
-            issuer_name: issuer.trim(),
-            product_name: productName.trim(),
-            alias: alias.trim() || null,
-            card_type: cardType,
-            settlement_day: Number(settlementDay) || null,
-            annual_fee_krw: sanitizeKrwInput(annualFee) || null,
-          },
-        }),
-      );
+      const targetCard =
+        createdCard ??
+        (await apiCall(() =>
+          apiClient.POST("/api/v1/cards", {
+            body: {
+              owner_member_id: resolvedOwner,
+              issuer_name: issuer.trim(),
+              product_name: productName.trim(),
+              alias: alias.trim() || null,
+              card_type: cardType,
+              settlement_day: Number(settlementDay) || null,
+              annual_fee_krw: sanitizeKrwInput(annualFee) || null,
+            },
+          }),
+        ));
+      if (!createdCard) {
+        setCreatedCard({ id: targetCard.id, version: targetCard.version });
+      }
       if (hasDetails) {
         await apiCall(() =>
           apiClient.PUT("/api/v1/cards/{card_id}/stored-details", {
             params: {
-              path: { card_id: created.id },
-              header: { "If-Match": `"${created.version}"` },
+              path: { card_id: targetCard.id },
+              header: { "If-Match": `"${targetCard.version}"` },
             },
             body: {
               pan: cleanPan,
-              expiry_month: Number(expiryMonth),
-              expiry_year: Number(expiryYear.length === 2 ? `20${expiryYear}` : expiryYear),
-              cvc: cvc.replace(/\D/g, "") || null,
+              expiry_month: expMonthNum,
+              expiry_year: expYearNum,
+              cvc: cleanCvc || null,
             },
           }),
         );
       }
-      return created;
+      return targetCard;
     },
     onSuccess: () => {
+      setCreatedCard(null);
       setIssuer("");
       setProductName("");
       setAlias("");
@@ -2343,6 +2554,10 @@ function CardDetailSheet({
   const [settlementDay, setSettlementDay] = useState("");
   const [annualFee, setAnnualFee] = useState("");
   const [confirmAction, setConfirmAction] = useState<"delete" | "archive" | null>(null);
+  const [archiveLinkInfo, setArchiveLinkInfo] = useState<{
+    count: number;
+    usageDigest: string | null;
+  } | null>(null);
 
   useEffect(() => {
     if (!card) return;
@@ -2354,6 +2569,7 @@ function CardDetailSheet({
     setSettlementDay(card.settlement_day ? String(card.settlement_day) : "");
     setAnnualFee(card.annual_fee_krw ?? "");
     setConfirmAction(null);
+    setArchiveLinkInfo(null);
   }, [card]);
 
   const handleClose = () => {
@@ -2364,6 +2580,7 @@ function CardDetailSheet({
     setExpiryYear("");
     setCvc("");
     setConfirmAction(null);
+    setArchiveLinkInfo(null);
     onClose();
   };
 
@@ -2477,24 +2694,45 @@ function CardDetailSheet({
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
 
+  const prepareArchive = async () => {
+    if (!card) return;
+    try {
+      const links = await apiCall(() =>
+        apiClient.GET("/api/v1/cards/{resource_id}/payment-links", {
+          params: { path: { resource_id: card.id }, query: { as_of_date: todaySeoul() } },
+        }),
+      );
+      const count = links.rules.total_count + links.obligations.total_count;
+      setArchiveLinkInfo({
+        count,
+        usageDigest: links.requires_confirmation ? links.usage_digest : null,
+      });
+    } catch {
+      setArchiveLinkInfo({ count: 0, usageDigest: null });
+    }
+    setConfirmAction("archive");
+  };
+
   const archiveMutation = useMutation({
     mutationFn: async () => {
       if (!card) throw new Error("no card");
       const endedOn = todaySeoul();
-      let closureAck = false;
-      let usageDigest: string | null = null;
-      try {
-        const links = await apiCall(() =>
-          apiClient.GET("/api/v1/cards/{resource_id}/payment-links", {
-            params: { path: { resource_id: card.id }, query: { as_of_date: endedOn } },
-          }),
-        );
-        if (links.requires_confirmation) {
-          closureAck = true;
-          usageDigest = links.usage_digest;
+      let closureAck = Boolean(archiveLinkInfo?.usageDigest);
+      let usageDigest = archiveLinkInfo?.usageDigest ?? null;
+      if (!archiveLinkInfo) {
+        try {
+          const links = await apiCall(() =>
+            apiClient.GET("/api/v1/cards/{resource_id}/payment-links", {
+              params: { path: { resource_id: card.id }, query: { as_of_date: endedOn } },
+            }),
+          );
+          if (links.requires_confirmation) {
+            closureAck = true;
+            usageDigest = links.usage_digest;
+          }
+        } catch {
+          // Proceed with default closure_ack=false if payment-links lookup is unavailable.
         }
-      } catch {
-        // Proceed with default closure_ack=false if payment-links lookup is unavailable.
       }
       return apiCall(() =>
         apiClient.POST("/api/v1/cards/{card_id}/archive", {
@@ -2875,12 +3113,14 @@ function CardDetailSheet({
                     onClick={() => archiveMutation.mutate()}
                     className="sb-btn-secondary !min-h-9 !px-3 text-xs text-[var(--warning)]"
                   >
-                    사용 종료 확인
+                    {archiveLinkInfo && archiveLinkInfo.count > 0
+                      ? `연결 ${archiveLinkInfo.count}건 확인 · 종료`
+                      : "사용 종료 확인"}
                   </button>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setConfirmAction("archive")}
+                    onClick={() => void prepareArchive()}
                     className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--text-muted)]"
                   >
                     <Archive className="h-3.5 w-3.5" /> 사용 종료
@@ -2912,12 +3152,14 @@ function CardDetailSheet({
 /* -------------------------------------------------------------------------- */
 
 function MonthlyFlowTab({ month }: { month: string }) {
+  const currentMonth = currentMonthSeoul();
+  const trendsTo = month > currentMonth ? currentMonth : month;
   const query = useQuery({
-    queryKey: ["trends", month, 12],
+    queryKey: ["trends", trendsTo, 12],
     queryFn: () =>
       apiCall(() =>
         apiClient.GET("/api/v1/household-trends", {
-          params: { query: { to: month, months: 12 } },
+          params: { query: { to: trendsTo, months: 12 } },
         }),
       ),
   });

@@ -167,15 +167,9 @@ def stage_api_snapshot(api, commit, checkout, *, uv="uv"):
         )
     shutil.copyfile(checkout / "services/api/alembic.ini", api / "alembic.ini")
     write_image_source(api, checkout / "ops/Dockerfile.api", commit, "api")
-    shutil.copyfile(checkout / "infra/documents/freshclam.conf", api / "freshclam.conf")
-    scanner = (checkout / "infra/documents/clamd.conf").read_text()
-    scanner = scanner.replace(
-        "/run/sallimbook/clamd.sock", "/run/scanner/clamd.sock"
-    ).replace("/run/sallimbook/spool", "/tmp")
-    (api / "clamd.conf").write_text(scanner)
     # The scheduler uses umask 077. These are public build inputs copied into an
     # image that runs as UID 10001, not operator secrets.
-    for name in ("requirements.txt", "alembic.ini", "freshclam.conf", "clamd.conf"):
+    for name in ("requirements.txt", "alembic.ini"):
         (api / name).chmod(0o644)
     return lock_hash
 

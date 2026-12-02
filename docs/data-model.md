@@ -16,7 +16,7 @@ PostgreSQL 18 + SQLAlchemy 2 + Alembic을 사용합니다. 모든 가계 데이�
    - `recurring_rule_versions.due_day` (`SMALLINT`, `1..31` 체크 제약) 추가.
    - `expense_plan_checks` 테이블 신설 (`(household_id, rule_id, month)` 유니크 제약으로 월별 원탭 납부 체크 기록).
 4. **첨부 문서 확장**:
-   - `documents` 및 `document_storage_reservations` 최대 크기를 **50 MiB (`52,428,800` bytes)**로 확장하고 `image/webp` 허용.
+   - `documents` 및 `document_storage_reservations` 최대 크기를 PDF **50 MiB (`52,428,800` bytes)**, 이미지 **15 MiB (`15,728,640` bytes)**(서버 검증)로 설정하고 `image/webp` 허용. 가계 저장 할당량은 **1 GiB**, 전역 상한은 **4 GiB**입니다.
    - `document_links.target_kind`에 `recurring_rule`, `cash_record` 추가.
    - Pillow 재인코딩 후 `size_bytes`/`checksum_sha256` 갱신이 안전하도록 `protect_document()` DB 트리거 보완.
 5. **성능 인덱스 14개 추가**:

@@ -260,7 +260,13 @@ def update_asset(
     ):
         require_closure(session, principal, "account", account.id, payload, candidate.ended_on)
     if candidate.owner_member_id != asset.owner_member_id:
-        _validate_owner(session, principal, candidate.owner_member_id)
+        new_owner = _validate_owner(session, principal, candidate.owner_member_id)
+        if (
+            new_owner is not None
+            and new_owner.relation == "parent"
+            and "inclusion_status" not in payload.model_fields_set
+        ):
+            candidate = candidate.model_copy(update={"inclusion_status": "excluded"})
     for field, value in candidate.model_dump().items():
         setattr(asset, field, Decimal(value) if field == "household_share" else value)
     asset.updated_by_member_id = principal.member_id

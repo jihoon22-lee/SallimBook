@@ -4,19 +4,15 @@ import hashlib
 import io
 import json
 import os
-import socket
 import stat
-import time
 import urllib.error
 import urllib.request
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
 from uuid import uuid4
 
 
 def main():
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image
     from sallimbook.config import Settings
     from sallimbook.core.database import make_engine
     from sallimbook.identity import service
@@ -48,40 +44,7 @@ def main():
     )
     assert Path("/run/secrets/field-keyring.json").stat().st_uid == 10001
     assert Path("/proc/mounts").read_text().find(" /tmp tmpfs ") >= 0
-    assert settings.document_inspector_socket == Path("/run/inspector/inspector.sock")
-    assert 10003 in os.getgroups()
-    health.check("inspector")
-    deadline = time.monotonic() + 90
-    while True:
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as scanner:
-                scanner.settimeout(2)
-                scanner.connect(str(settings.document_scanner_socket))
-                scanner.sendall(b"zPING\0")
-                assert b"PONG" in scanner.recv(100)
-                break
-        except (OSError, AssertionError):
-            if time.monotonic() >= deadline:
-                raise RuntimeError("Synthetic scanner did not become ready") from None
-            time.sleep(0.25)
-    # Use the real Unix daemon protocol with a synthetic clock only in this test
-    # process. Database HTTP readiness remains 200 but stale CVD must fail both
-    # Compose health modes, using the exact upload freshness policy.
-    health.check("scanner")
     health.check("api")
-    from sallimbook.core.errors import DomainError
-
-    with patch(
-        "sallimbook.documents.validation._utc_now",
-        return_value=datetime.now(UTC) + timedelta(days=8),
-    ):
-        for mode in ("scanner", "api"):
-            try:
-                health.check(mode)
-            except DomainError as error:
-                assert error.code == "DOCUMENT_SCAN_UNAVAILABLE"
-            else:
-                raise AssertionError("Stale scanner passed container readiness")
     engine = make_engine(url)
     assert verify_runtime()["status"] == "runtime-role-verified"
     with engine.connect() as connection:
@@ -175,22 +138,9 @@ def main():
     )
     assert code == 201
     asset_id = json.loads(body)["id"]
-    image = Image.new("RGB", (1200, 700), "white")
-    draw = ImageDraw.Draw(image)
-    font = ImageFont.truetype(
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 52
-    )
-    for number, line in enumerate(
-        [
-            "합성 진료비 영수증",
-            "합성 병원 검사 진료",
-            "합성 환자 진료 날짜",
-            "납부 금액 확인 문서",
-        ]
-    ):
-        draw.text((40, 45 + 125 * number), line, font=font, fill="black")
+    image = Image.new("RGB", (600, 400), "white")
     output = io.BytesIO()
-    image.save(output, format="PNG", resolution=200)
+    image.save(output, format="PNG")
     content = output.getvalue()
     code, body, _ = request(
         "POST",
@@ -213,7 +163,6 @@ def main():
         version=document["version"],
     )
     if code != 200:
-        # Only a schema-controlled error code, never response text or request data.
         raise RuntimeError(
             "Synthetic upload failed: " + json.loads(body)["error"]["code"]
         )
@@ -237,9 +186,8 @@ def main():
     )
     print(
         "PASS: API UID10001, DDL/trigger-disable/TRUNCATE/audit-UPDATE-DELETE denied, "
-        "private socket, tmpfs, "
-        "native login, real Korean OCR/ClamAV upload, AEAD storage/download, anonymous denial, "
-        "audit INSERT/SELECT, real scanner PING and stale readiness rejection"
+        "tmpfs, native login, image upload, AEAD storage/download, anonymous denial, "
+        "audit INSERT/SELECT"
     )
 
 

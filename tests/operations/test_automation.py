@@ -407,9 +407,6 @@ class RuntimeBoundaries(unittest.TestCase):
         stack = ExitStack()
         mocks = {
             "services": stack.enter_context(patch.object(item, "services", return_value={})),
-            "scanner": stack.enter_context(
-                patch.object(item, "scanner", return_value={"fresh": True})
-            ),
             "latest_backup": stack.enter_context(
                 patch.object(
                     item,
@@ -534,7 +531,7 @@ class RuntimeBoundaries(unittest.TestCase):
         )
 
     def make_runtime(self):
-        journal = auto.Journal(self.config, "cvd-refresh", "d" * 64)
+        journal = auto.Journal(self.config, "document-cleanup", "d" * 64)
         binding = {
             "directory": str(self.root / "deployment"),
             "sha256": "c" * 64,
@@ -648,9 +645,28 @@ class RuntimeBoundaries(unittest.TestCase):
         )
         self.assertTrue((item.journal.directory / "restore-quarantined.json").exists())
 
-    def test_cvd_refresh_is_noop_in_v2(self):
+    def test_document_cleanup_runs_worker_with_rw_documents_and_db_network(self):
         item = self.make_runtime()
-        self.assertEqual(item.cvd_refresh(), {"status": "not-applicable-in-v2"})
+        with (
+            patch.object(item, "database_network", return_value="sallimbook-staging_database"),
+            patch.object(
+                item,
+                "worker",
+                return_value={
+                    "status": "documents-cleaned",
+                    "eligible": 0,
+                    "removed": 0,
+                    "ignored": 1,
+                },
+            ) as worker,
+        ):
+            result = item.document_cleanup()
+        self.assertEqual(result["status"], "documents-cleaned")
+        worker.assert_called_once()
+        self.assertEqual(worker.call_args.args[0], "document-cleanup")
+        self.assertEqual(worker.call_args.kwargs["network"], "sallimbook-staging_database")
+        mounts = [arg for group in worker.call_args.kwargs["mounts"] for arg in group]
+        self.assertTrue(any("target=/srv/documents" in m and "readonly" not in m for m in mounts))
 
     def test_service_set_requires_v2_five_containers(self):
         item = self.make_runtime()
@@ -685,7 +701,7 @@ class RuntimeBoundaries(unittest.TestCase):
 
     def test_interrupted_promotion_recovery_restarts_api(self):
         item = self.make_runtime()
-        previous = auto.Journal(self.config, "cvd-refresh", "d" * 64)
+        previous = auto.Journal(self.config, "document-cleanup", "d" * 64)
         previous.phase("promotion-started")
         with (
             patch.object(item, "preflight"),
@@ -748,15 +764,12 @@ class BuildPermissions(unittest.TestCase):
                 "services/api/src",
                 "services/api/migrations",
                 "ops",
-                "infra/documents",
             ):
                 (checkout / directory).mkdir(parents=True)
             for name in (
                 "services/api/uv.lock",
                 "services/api/alembic.ini",
                 "ops/Dockerfile.api",
-                "infra/documents/freshclam.conf",
-                "infra/documents/clamd.conf",
             ):
                 (checkout / name).write_text("synthetic")
             old_umask = os.umask(0o077)
@@ -777,8 +790,6 @@ class BuildPermissions(unittest.TestCase):
                 "source-revision.json",
                 "requirements.txt",
                 "alembic.ini",
-                "freshclam.conf",
-                "clamd.conf",
             ):
                 self.assertEqual(stat.S_IMODE((root / "api" / name).stat().st_mode), 0o644)
             self.assertFalse((root / "web").exists())

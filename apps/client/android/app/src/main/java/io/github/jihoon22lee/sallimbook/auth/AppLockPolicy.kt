@@ -22,13 +22,14 @@ internal class AppLockPolicy(
 
     @Synchronized fun configure(enabled: Boolean, graceMillis: Long) {
         val clamped = graceMillis.coerceIn(60_000L, 300_000L)
+        val wasEnabled = this.enabled
         this.enabled = enabled
         this.graceMillis = clamped
         if (!enabled) {
             locked = false
             backgroundAt = null
+            if (wasEnabled) generation++
         }
-        generation++
     }
 
     @Synchronized fun resume(now: Long, deviceLocked: Boolean) {

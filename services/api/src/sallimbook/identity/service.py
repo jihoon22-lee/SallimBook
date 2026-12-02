@@ -1275,7 +1275,18 @@ def rotate_refresh(session: Session, token: str, source: str) -> NativeTokenResp
 def renew_csrf(session: Session, principal: Principal) -> str:
     if principal.transport != "web":
         raise DomainError("WRONG_AUTH_TRANSPORT", "인증 경로를 확인해 주세요.", 403)
-    auth = session.get(AuthSession, principal.session_id)
+    auth = session.scalar(
+        select(AuthSession)
+        .where(
+            AuthSession.id == principal.session_id,
+            AuthSession.household_id == principal.household_id,
+            AuthSession.user_id == principal.user_id,
+            AuthSession.kind == "web",
+        )
+        .with_for_update()
+    )
+    if auth is None or auth.revoked_at is not None:
+        raise _unauthenticated()
     token = secrets.token_urlsafe(32)
     auth.csrf_hash = token_hash("csrf", token)
     session.commit()
@@ -1312,8 +1323,17 @@ def revoke_device(session: Session, principal: Principal, device: RegisteredDevi
 
 def logout(session: Session, principal: Principal) -> None:
     now = utcnow()
-    auth = session.get(AuthSession, principal.session_id)
-    auth.revoked_at = now
+    auth = session.scalar(
+        select(AuthSession)
+        .where(
+            AuthSession.id == principal.session_id,
+            AuthSession.household_id == principal.household_id,
+            AuthSession.user_id == principal.user_id,
+        )
+        .with_for_update()
+    )
+    if auth is not None and auth.revoked_at is None:
+        auth.revoked_at = now
     revoked = session.execute(
         update(RegisteredDevice)
         .where(

@@ -181,9 +181,7 @@ def _page_rows(session, principal, query, model, cursor, limit, *, keys=None, de
     )
 
 
-def create_policy(
-    session, principal, payload, key_file, *, request_id=None, people_supported=True
-):
+def create_policy(session, principal, payload, key_file, *, request_id=None, people_supported=True):
     lock_asset_scope(session, principal)
     _policy_links(session, principal, payload)
     row = InsurancePolicy(id=uuid4(), **_actors(principal))

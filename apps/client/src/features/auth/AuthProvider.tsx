@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 import type { components } from "@sallimbook/api-client";
 import {
   apiCall,
   apiClient,
+  errorMessageKo,
   isNativeAuthUnavailable,
   registerAuthHooks,
   setWebCsrfToken,
@@ -12,8 +13,10 @@ import {
 import type { ApiError } from "../../platform/api";
 import { isNativeAuth, nativeAuth } from "../../platform/nativeAuth";
 import type { NativeAppLockState } from "../../platform/nativeAuth";
+import { loadOfflineMember, saveOfflineMember } from "../../platform/offlineCache";
 import { createPasskey, getPasskey } from "../../platform/webauthn";
 import { hydrateOfflineCache, resetAllClientCaches } from "../../app/queryClient";
+import { BottomSheet } from "../../shared/BottomSheet";
 
 export type Member = components["schemas"]["MemberResponse"];
 export type SetupStatus = components["schemas"]["SetupStatusResponse"];
@@ -22,7 +25,7 @@ export type AuthState =
   | { status: "loading" }
   | { status: "locked" }
   | { status: "signed-out" }
-  | { status: "authenticated"; member: Member }
+  | { status: "authenticated"; member: Member; offline?: boolean }
   | { status: "error"; error: ApiError }
   | { status: "native-unavailable" };
 
@@ -31,6 +34,7 @@ interface AuthContextValue {
   member: Member | null;
   appLock: NativeAppLockState | null;
   reloadSession: () => Promise<void>;
+  runWithReauth: <T>(action: () => Promise<T>) => Promise<T>;
   loginWeb: (email: string, password: string) => Promise<void>;
   loginWebPasskey: (email?: string) => Promise<void>;
   setupHouseholdWeb: (input: components["schemas"]["SetupRequest"]) => Promise<void>;
@@ -51,8 +55,87 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     status: isNativeAuthUnavailable() ? "native-unavailable" : "loading",
   }));
   const [appLock, setAppLock] = useState<NativeAppLockState | null>(null);
+  const stateRef = useRef<AuthState>(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
   const mounted = useRef(true);
   const restoreFlight = useRef<Promise<void> | null>(null);
+
+  // Web password reauthentication prompt state
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthPassword, setReauthPassword] = useState("");
+  const [reauthError, setReauthError] = useState<string | null>(null);
+  const [reauthBusy, setReauthBusy] = useState(false);
+  const reauthResolver = useRef<((confirmed: boolean) => void) | null>(null);
+
+  const requestWebReauth = useCallback((): Promise<boolean> => {
+    return new Promise((resolve) => {
+      reauthResolver.current = resolve;
+      setReauthPassword("");
+      setReauthError(null);
+      setReauthOpen(true);
+    });
+  }, []);
+
+  const closeReauth = useCallback((confirmed: boolean) => {
+    setReauthOpen(false);
+    setReauthPassword("");
+    setReauthError(null);
+    const resolve = reauthResolver.current;
+    reauthResolver.current = null;
+    resolve?.(confirmed);
+  }, []);
+
+  const submitWebReauth = async (e: FormEvent) => {
+    e.preventDefault();
+    setReauthError(null);
+    setReauthBusy(true);
+    try {
+      await apiCall(() =>
+        apiClient.POST("/api/v1/auth/web/reauthenticate", {
+          body: { password: reauthPassword },
+        }),
+      );
+      closeReauth(true);
+    } catch (err) {
+      setReauthError(errorMessageKo(err));
+    } finally {
+      setReauthBusy(false);
+    }
+  };
+
+  const runWithReauth = useCallback(
+    async <T,>(action: () => Promise<T>): Promise<T> => {
+      try {
+        return await action();
+      } catch (err) {
+        const apiErr = toApiError(err);
+        if (apiErr.code !== "REAUTHENTICATION_REQUIRED") throw err;
+        if (isNativeAuth()) {
+          const res = await nativeAuth.reauthenticate();
+          if (res.status !== "authenticated") {
+            throw err;
+          }
+          return await action();
+        }
+        const confirmed = await requestWebReauth();
+        if (!confirmed) throw err;
+        return await action();
+      }
+    },
+    [requestWebReauth],
+  );
+
+  const tryOfflineFallback = useCallback(async (locked: boolean): Promise<boolean> => {
+    if (locked) return false;
+    const cached = await loadOfflineMember();
+    if (!cached || !mounted.current) return false;
+    await hydrateOfflineCache();
+    if (!mounted.current) return false;
+    setState({ status: "authenticated", member: cached as Member, offline: true });
+    return true;
+  }, []);
 
   const reloadSession = useCallback(async () => {
     if (isNativeAuthUnavailable()) {
@@ -62,23 +145,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (restoreFlight.current) return restoreFlight.current;
 
     const task = (async () => {
+      let lockedNow = false;
       try {
         if (isNativeAuth()) {
-          const [session, lockState] = await Promise.all([
-            nativeAuth.getSession(),
-            nativeAuth.getAppLock().catch(() => null),
-          ]);
+          const lockState = await nativeAuth.getAppLock().catch(() => null);
           if (!mounted.current) return;
-          if (lockState) setAppLock(lockState);
+          if (lockState) {
+            setAppLock(lockState);
+            lockedNow = lockState.locked;
+          }
+          if (lockState?.locked) {
+            if (stateRef.current.status !== "authenticated") {
+              setState({ status: "locked" });
+            }
+            return;
+          }
+          const session = await nativeAuth.getSession();
+          if (!mounted.current) return;
           if (!session.available) {
             setState({ status: "native-unavailable" });
             return;
           }
-          if (lockState?.locked) {
-            setState({ status: "locked" });
-            return;
-          }
           if (!session.authenticated) {
+            if (session.hasLocalSession && (await tryOfflineFallback(false))) {
+              return;
+            }
             setState({ status: "signed-out" });
             return;
           }
@@ -94,17 +185,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (csrf?.csrf_token) setWebCsrfToken(csrf.csrf_token);
         }
 
+        void saveOfflineMember(currentMember);
         await hydrateOfflineCache();
         if (!mounted.current) return;
-        setState({ status: "authenticated", member: currentMember });
+        setState({ status: "authenticated", member: currentMember, offline: false });
       } catch (err) {
         if (!mounted.current) return;
         const failure = toApiError(err);
         if (failure.code === "APP_LOCKED") {
-          setState({ status: "locked" });
+          if (stateRef.current.status !== "authenticated") {
+            setState({ status: "locked" });
+          }
         } else if (failure.status === 401) {
           setWebCsrfToken(null);
-          setState({ status: "signed-out" });
+          await resetAllClientCaches();
+          if (mounted.current) setState({ status: "signed-out" });
+        } else if (failure.code === "NETWORK_UNAVAILABLE" || failure.status === 0) {
+          if (await tryOfflineFallback(lockedNow)) return;
+          setState({ status: "error", error: failure });
         } else {
           setState({ status: "error", error: failure });
         }
@@ -117,22 +215,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       if (restoreFlight.current === task) restoreFlight.current = null;
     }
-  }, []);
+  }, [tryOfflineFallback]);
 
   useEffect(() => {
     mounted.current = true;
     const unregister = registerAuthHooks({
       onUnauthorized: () => {
         setWebCsrfToken(null);
+        void resetAllClientCaches();
         if (mounted.current) setState({ status: "signed-out" });
       },
       onAppLocked: () => {
-        if (mounted.current) setState({ status: "locked" });
+        // Keep AppShell mounted when already authenticated so unsaved form inputs survive App Lock.
+        if (mounted.current && stateRef.current.status !== "authenticated") {
+          setState({ status: "locked" });
+        }
       },
     });
+    const onOnline = () => {
+      if (stateRef.current.status === "authenticated" && stateRef.current.offline) {
+        void reloadSession();
+      } else if (stateRef.current.status === "error") {
+        void reloadSession();
+      }
+    };
+    window.addEventListener("online", onOnline);
     void reloadSession();
     return () => {
       mounted.current = false;
+      window.removeEventListener("online", onOnline);
       unregister();
     };
   }, [reloadSession]);
@@ -146,8 +257,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (disposed || !mounted.current) return;
         setAppLock(next);
         if (next.locked) {
-          setState({ status: "locked" });
-        } else {
+          if (stateRef.current.status !== "authenticated") {
+            setState({ status: "locked" });
+          }
+        } else if (stateRef.current.status !== "authenticated") {
           void reloadSession();
         }
       })
@@ -169,8 +282,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }),
     );
     setWebCsrfToken(res.csrf_token);
+    void saveOfflineMember(res.member);
     await hydrateOfflineCache();
-    setState({ status: "authenticated", member: res.member });
+    setState({ status: "authenticated", member: res.member, offline: false });
   }, []);
 
   const loginWebPasskey = useCallback(async (loginName?: string) => {
@@ -187,21 +301,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }),
     );
     setWebCsrfToken(res.csrf_token);
+    void saveOfflineMember(res.member);
     await hydrateOfflineCache();
-    setState({ status: "authenticated", member: res.member });
+    setState({ status: "authenticated", member: res.member, offline: false });
   }, []);
 
   const setupHouseholdWeb = useCallback(async (input: components["schemas"]["SetupRequest"]) => {
     const res = await apiCall(() => apiClient.POST("/api/v1/auth/web/setup", { body: input }));
     setWebCsrfToken(res.csrf_token);
-    setState({ status: "authenticated", member: res.member });
+    void saveOfflineMember(res.member);
+    setState({ status: "authenticated", member: res.member, offline: false });
   }, []);
 
   const connectHouseholdWeb = useCallback(
     async (input: components["schemas"]["ConnectionRequest"]) => {
       const res = await apiCall(() => apiClient.POST("/api/v1/auth/web/connect", { body: input }));
       setWebCsrfToken(res.csrf_token);
-      setState({ status: "authenticated", member: res.member });
+      void saveOfflineMember(res.member);
+      setState({ status: "authenticated", member: res.member, offline: false });
     },
     [],
   );
@@ -248,23 +365,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const registerPasskey = useCallback(async (label: string) => {
-    if (isNativeAuth()) {
-      const res = await nativeAuth.registerPasskey();
-      return res.status === "registered";
-    }
-    const controller = new AbortController();
-    const options = await apiCall(() =>
-      apiClient.POST("/api/v1/auth/passkeys/register/options", { body: { label } }),
-    );
-    const credential = await createPasskey(options, controller.signal);
-    await apiCall(() =>
-      apiClient.POST("/api/v1/auth/passkeys/register/verify", {
-        body: { challenge_id: options.challenge_id, credential },
-      }),
-    );
-    return true;
-  }, []);
+  const registerPasskey = useCallback(
+    async (label: string) => {
+      if (isNativeAuth()) {
+        const res = await nativeAuth.registerPasskey();
+        return res.status === "registered";
+      }
+      return runWithReauth(async () => {
+        const controller = new AbortController();
+        const options = await apiCall(() =>
+          apiClient.POST("/api/v1/auth/passkeys/register/options", { body: { label } }),
+        );
+        const credential = await createPasskey(options, controller.signal);
+        await apiCall(() =>
+          apiClient.POST("/api/v1/auth/passkeys/register/verify", {
+            body: { challenge_id: options.challenge_id, credential },
+          }),
+        );
+        return true;
+      });
+    },
+    [runWithReauth],
+  );
 
   const updateAppLock = useCallback(async (enabled: boolean, graceMillis?: number) => {
     if (!isNativeAuth()) return null;
@@ -287,6 +409,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         member,
         appLock,
         reloadSession,
+        runWithReauth,
         loginWeb,
         loginWebPasskey,
         setupHouseholdWeb,
@@ -301,6 +424,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
+      <BottomSheet
+        open={reauthOpen}
+        onClose={() => closeReauth(false)}
+        title="비밀번호 확인"
+        subtitle="보안을 위해 계정 비밀번호를 한 번 더 확인해 주세요."
+      >
+        <form onSubmit={(e) => void submitWebReauth(e)} className="space-y-4">
+          {reauthError && (
+            <p className="rounded-xl bg-[var(--danger-soft)] px-3 py-2 text-xs font-medium text-[var(--danger)]">
+              {reauthError}
+            </p>
+          )}
+          <div>
+            <label
+              htmlFor="reauth-pw"
+              className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]"
+            >
+              현재 비밀번호
+            </label>
+            <input
+              id="reauth-pw"
+              type="password"
+              required
+              autoComplete="current-password"
+              value={reauthPassword}
+              onChange={(e) => setReauthPassword(e.target.value)}
+              placeholder="비밀번호 입력"
+              className="sb-input"
+            />
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => closeReauth(false)}
+              className="sb-btn-secondary flex-1"
+            >
+              취소
+            </button>
+            <button type="submit" disabled={reauthBusy} className="sb-btn-primary flex-1">
+              {reauthBusy ? "확인 중..." : "확인하고 계속"}
+            </button>
+          </div>
+        </form>
+      </BottomSheet>
     </AuthContext.Provider>
   );
 }

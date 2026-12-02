@@ -40,12 +40,6 @@ POSTGRES = (
 # Repository digests and full local image IDs are immutable references. A local
 # build's image ID is not a repository digest and must never be appended to a tag.
 IMAGE = re.compile(r"(?:[a-z0-9][a-z0-9./:_-]*@)?sha256:[0-9a-f]{64}")
-INSPECTOR_SOCKET = "/run/inspector/inspector.sock"
-INSPECTOR_USER = "10002:10003"
-INSPECTOR_GROUP = "10003"
-# WP12 measurement rule: max(1024, ceil((1.25 x peak MiB + 96) / 128) x 128); peak 763.3 MiB.
-INSPECTOR_MEMORY = "1152m"
-INSPECTOR_PIDS = 32
 REQUIRED = {
     "format",
     "project",
@@ -268,6 +262,12 @@ http://:8080 {{
             "volumes": ["node_state:/var/lib/tailscale", "./node:/config:ro"],
             "networks": ["edge", "app"],
             "mem_limit": "256m",
+            "healthcheck": {
+                "test": ["CMD", "tailscale", "status", "--peers=false"],
+                "interval": "30s",
+                "timeout": "5s",
+                "retries": 3,
+            },
         },
         "public": {
             **common,
@@ -285,6 +285,19 @@ http://:8080 {{
             ],
             "depends_on": ["node"],
             "mem_limit": "64m",
+            "healthcheck": {
+                "test": [
+                    "CMD",
+                    "wget",
+                    "-q",
+                    "-O",
+                    "/dev/null",
+                    "http://127.0.0.1:8081/.well-known/assetlinks.json",
+                ],
+                "interval": "30s",
+                "timeout": "5s",
+                "retries": 3,
+            },
         },
         "web": {
             **common,
@@ -305,6 +318,20 @@ http://:8080 {{
                 "api": {"condition": "service_healthy"},
             },
             "mem_limit": "128m",
+            "healthcheck": {
+                "test": [
+                    "CMD",
+                    "wget",
+                    "-q",
+                    "-O",
+                    "/dev/null",
+                    f"--header=Host: {fqdn}",
+                    "http://127.0.0.1:8080/",
+                ],
+                "interval": "30s",
+                "timeout": "5s",
+                "retries": 3,
+            },
         },
         "api": {
             **common,
@@ -329,8 +356,8 @@ http://:8080 {{
             "tmpfs": [
                 "/tmp:rw,noexec,nosuid,nodev,size=160m,mode=0700,uid=10001,gid=10001"
             ],
-            "mem_limit": "768m",
-            "memswap_limit": "768m",
+            "mem_limit": "1024m",
+            "memswap_limit": "1024m",
             "networks": ["app", "database"],
             "command": [
                 "uvicorn",

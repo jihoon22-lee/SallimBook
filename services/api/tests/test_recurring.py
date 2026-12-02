@@ -2822,9 +2822,8 @@ class TestRecurringReadQueries:
         self, db_engine, recurring_app, actors, view
     ):
         from threading import Event
-        from time import monotonic, sleep
 
-        from sqlalchemy import event, text
+        from sqlalchemy import event
 
         from sallimbook.cashflow.recurring_schemas import SettlementCreate
 

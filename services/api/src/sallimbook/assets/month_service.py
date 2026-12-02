@@ -918,6 +918,9 @@ def batch_update_values(
     principal: Principal,
     month: str,
     payload: MonthBatchUpdate,
+    *,
+    if_match: str | None = None,
+    idempotency_key: str | None = None,
 ) -> MonthResponse:
     """Create/open the month automatically, sync scope, and save multiple balances atomically."""
     lock_asset_scope(session, principal)
@@ -925,154 +928,213 @@ def batch_update_values(
     if month_start(month) > month_start(seoul_month(utcnow())):
         raise DomainError("MONTH_IN_FUTURE", "아직 시작하지 않은 달은 기록할 수 없습니다.", 422)
 
-    record = session.scalar(
-        select(AssetMonthRecord)
-        .where(
-            AssetMonthRecord.household_id == principal.household_id,
-            AssetMonthRecord.period_month == month_start(month),
+    def _apply() -> IdempotentResult:
+        record = session.scalar(
+            select(AssetMonthRecord)
+            .where(
+                AssetMonthRecord.household_id == principal.household_id,
+                AssetMonthRecord.period_month == month_start(month),
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if record is None:
-        record = AssetMonthRecord(
-            household_id=principal.household_id, period_month=month_start(month)
-        )
-        session.add(record)
-        session.flush()
-        revision = AssetMonthRevision(
-            household_id=principal.household_id,
-            month_id=record.id,
-            revision_no=1,
-            state="draft",
-            created_by_member_id=principal.member_id,
-        )
-        session.add(revision)
-        session.flush()
-        record.current_revision_id = revision.id
-        prior_rows = _latest_any_previous_values(session, principal, month)
-        session.add_all(
-            [
-                _new_value(principal, revision, asset, prior_rows.get(asset.id))
-                for asset in _eligible_assets(session, principal, month)
-            ]
-        )
-        session.flush()
-    else:
-        revision = _revision(session, record, lock=True)
-        if revision.state == "confirmed":
-            previous = revision
+        if record is None:
+            record = AssetMonthRecord(
+                household_id=principal.household_id, period_month=month_start(month)
+            )
+            session.add(record)
+            session.flush()
             revision = AssetMonthRevision(
                 household_id=principal.household_id,
                 month_id=record.id,
-                revision_no=previous.revision_no + 1,
-                state="reopened",
-                previous_revision_id=previous.id,
-                reopened_reason="일괄 수정",
+                revision_no=1,
+                state="draft",
                 created_by_member_id=principal.member_id,
             )
             session.add(revision)
             session.flush()
-            for old in _values(session, previous):
-                session.add(
-                    AssetMonthValue(
-                        **_scope(old),
-                        household_id=principal.household_id,
-                        revision_id=revision.id,
-                        asset_id=old.asset_id,
-                        source_asset_version=old.source_asset_version,
-                        input_amount_krw=old.input_amount_krw,
-                        owned_amount_krw=old.owned_amount_krw,
-                        as_of_date=old.as_of_date,
-                        verification_state=old.verification_state,
-                        origin=old.origin,
-                        origin_revision_id=old.origin_revision_id,
-                        change_reason=old.change_reason,
-                    )
-                )
             record.current_revision_id = revision.id
+            prior_rows = _latest_any_previous_values(session, principal, month)
+            session.add_all(
+                [
+                    _new_value(principal, revision, asset, prior_rows.get(asset.id))
+                    for asset in _eligible_assets(session, principal, month)
+                ]
+            )
             session.flush()
-
-    existing = {row.asset_id: row for row in _values(session, revision)}
-    eligible = _eligible_assets(session, principal, month)
-    prior_rows = None
-    for asset in eligible:
-        if asset.id not in existing:
-            if prior_rows is None:
-                prior_rows = _latest_any_previous_values(session, principal, month)
-            added = _new_value(principal, revision, asset, prior_rows.get(asset.id))
-            session.add(added)
-            existing[asset.id] = added
         else:
-            row = existing[asset.id]
-            if _scope(row) != _scope(asset):
-                for field, content in _scope(asset).items():
-                    setattr(row, field, content)
-                row.source_asset_version = asset.version
-                if row.input_amount_krw is not None:
-                    row.owned_amount_krw = owned_valuation(
-                        row.input_amount_krw,
-                        household_share=row.household_share,
-                        basis=row.amount_basis,
+            revision = _revision(session, record, lock=True)
+            if if_match is not None:
+                require_version(revision, if_match)
+            if revision.state == "confirmed":
+                previous = revision
+                revision = AssetMonthRevision(
+                    household_id=principal.household_id,
+                    month_id=record.id,
+                    revision_no=previous.revision_no + 1,
+                    state="reopened",
+                    previous_revision_id=previous.id,
+                    reopened_reason="일괄 수정",
+                    created_by_member_id=principal.member_id,
+                )
+                session.add(revision)
+                session.flush()
+                for old in _values(session, previous):
+                    session.add(
+                        AssetMonthValue(
+                            **_scope(old),
+                            household_id=principal.household_id,
+                            revision_id=revision.id,
+                            asset_id=old.asset_id,
+                            source_asset_version=old.source_asset_version,
+                            input_amount_krw=old.input_amount_krw,
+                            owned_amount_krw=old.owned_amount_krw,
+                            as_of_date=old.as_of_date,
+                            verification_state=old.verification_state,
+                            origin=old.origin,
+                            origin_revision_id=old.origin_revision_id,
+                            change_reason=old.change_reason,
+                        )
                     )
-    session.flush()
-
-    default_date = payload.default_as_of_date or min(month_end(month), today)
-    before = revision.version
-    for item in payload.items:
-        value = existing.get(item.asset_id)
-        if value is None:
-            raise DomainError("NOT_FOUND", "이 달의 자산 항목을 찾을 수 없습니다.", 404)
-        as_of = item.as_of_date or default_date
-        if not month_start(month) <= as_of <= month_end(month) or as_of > today:
-            raise DomainError(
-                "INVALID_AS_OF_DATE", "선택 월 안의 실제 확인 날짜를 입력해 주세요.", 422
-            )
-        if item.verify_carried:
-            if value.input_amount_krw is None:
-                raise DomainError(
-                    "NO_CARRIED_VALUE", "불러온 금액이 있을 때 전월 유지를 선택할 수 있습니다.", 422
+                record.current_revision_id = revision.id
+                session.flush()
+                record_event(
+                    session,
+                    principal,
+                    entity_type="asset_month",
+                    entity_id=revision.id,
+                    action="reopen",
+                    before_version=None,
+                    after_version=revision.version,
+                    changed_fields=("state", "reopened_reason"),
                 )
-            value.verification_state = "verified"
-            value.as_of_date = as_of
-        elif "input_amount_krw" in item.model_fields_set:
-            value.input_amount_krw = (
-                None if item.input_amount_krw is None else Decimal(item.input_amount_krw)
-            )
-            value.origin, value.origin_revision_id = "manual", None
-            value.owned_amount_krw = (
-                None
-                if value.input_amount_krw is None
-                else owned_valuation(
-                    value.input_amount_krw,
-                    household_share=value.household_share,
-                    basis=value.amount_basis,
-                )
-            )
-            value.verification_state = "missing" if value.input_amount_krw is None else "verified"
-            value.as_of_date = None if value.input_amount_krw is None else as_of
 
-    revision.updated_at = utcnow()
-    session.flush()
-    all_rows = _values(session, revision)
-    totals = _totals(all_rows)
-    action = "update"
-    if payload.confirm and not totals.provisional:
-        revision.state = "confirmed"
-        revision.confirmed_at = utcnow()
-        revision.confirmed_by_member_id = principal.member_id
-        action = "confirm"
+        existing = {row.asset_id: row for row in _values(session, revision)}
+        eligible = _eligible_assets(session, principal, month)
+        eligible_ids = {asset.id for asset in eligible}
+        # Prune assets that are no longer eligible for this month.
+        for stale_asset_id in set(existing) - eligible_ids:
+            session.delete(existing.pop(stale_asset_id))
+        updated_ids = {item.asset_id for item in payload.items}
+        prior_rows = None
+        for asset in eligible:
+            if asset.id not in existing:
+                if prior_rows is None:
+                    prior_rows = _latest_any_previous_values(session, principal, month)
+                added = _new_value(principal, revision, asset, prior_rows.get(asset.id))
+                session.add(added)
+                existing[asset.id] = added
+            else:
+                row = existing[asset.id]
+                if _scope(row) != _scope(asset):
+                    different_basis = row.amount_basis != asset.amount_basis
+                    for field, content in _scope(asset).items():
+                        setattr(row, field, content)
+                    row.source_asset_version = asset.version
+                    if asset.id not in updated_ids:
+                        if different_basis:
+                            row.input_amount_krw = None
+                            row.origin, row.origin_revision_id = "manual", None
+                        row.owned_amount_krw = (
+                            None
+                            if row.input_amount_krw is None
+                            else owned_valuation(
+                                row.input_amount_krw,
+                                household_share=row.household_share,
+                                basis=row.amount_basis,
+                            )
+                        )
+                        row.verification_state = (
+                            "missing" if row.input_amount_krw is None else "carried_unconfirmed"
+                        )
+                        row.as_of_date = None
         session.flush()
 
-    record_event(
-        session,
-        principal,
-        entity_type="asset_month",
-        entity_id=revision.id,
-        action=action,
-        before_version=before,
-        after_version=revision.version,
-        changed_fields=("values", "state") if action == "confirm" else ("values",),
+        default_date = payload.default_as_of_date or min(month_end(month), today)
+        before = revision.version
+        for item in payload.items:
+            value = existing.get(item.asset_id)
+            if value is None:
+                raise DomainError("NOT_FOUND", "이 달의 자산 항목을 찾을 수 없습니다.", 404)
+            as_of = item.as_of_date or default_date
+            if not month_start(month) <= as_of <= month_end(month) or as_of > today:
+                raise DomainError(
+                    "INVALID_AS_OF_DATE", "선택 월 안의 실제 확인 날짜를 입력해 주세요.", 422
+                )
+            if item.verify_carried:
+                if value.input_amount_krw is None:
+                    raise DomainError(
+                        "NO_CARRIED_VALUE",
+                        "불러온 금액이 있을 때 전월 유지를 선택할 수 있습니다.",
+                        422,
+                    )
+                value.verification_state = "verified"
+                value.as_of_date = as_of
+            elif "input_amount_krw" in item.model_fields_set:
+                value.input_amount_krw = (
+                    None if item.input_amount_krw is None else Decimal(item.input_amount_krw)
+                )
+                value.origin, value.origin_revision_id = "manual", None
+                value.owned_amount_krw = (
+                    None
+                    if value.input_amount_krw is None
+                    else owned_valuation(
+                        value.input_amount_krw,
+                        household_share=value.household_share,
+                        basis=value.amount_basis,
+                    )
+                )
+                value.verification_state = (
+                    "missing" if value.input_amount_krw is None else "verified"
+                )
+                value.as_of_date = None if value.input_amount_krw is None else as_of
+
+        revision.updated_at = utcnow()
+        session.flush()
+        all_rows = _values(session, revision)
+        totals = _totals(all_rows)
+        action = "update"
+        if payload.confirm and not totals.provisional:
+            revision.state = "confirmed"
+            revision.confirmed_at = utcnow()
+            revision.confirmed_by_member_id = principal.member_id
+            action = "confirm"
+            session.flush()
+
+        record_event(
+            session,
+            principal,
+            entity_type="asset_month",
+            entity_id=revision.id,
+            action=action,
+            before_version=before,
+            after_version=revision.version,
+            changed_fields=("values", "state") if action == "confirm" else ("values",),
+        )
+        return IdempotentResult(revision.id, "asset_month", revision.version, 200)
+
+    if idempotency_key is not None:
+        result = run_idempotent(
+            session,
+            principal,
+            "asset_month.batch_update",
+            idempotency_key,
+            {"month": month, "if_match": if_match, **payload.model_dump(mode="json")},
+            _apply,
+        )
+    else:
+        result = _apply()
+    record = session.scalar(
+        select(AssetMonthRecord).where(
+            AssetMonthRecord.household_id == principal.household_id,
+            AssetMonthRecord.period_month == month_start(month),
+        )
+    )
+    revision = session.scalar(
+        select(AssetMonthRevision).where(
+            AssetMonthRevision.household_id == principal.household_id,
+            AssetMonthRevision.id == result.resource_id,
+        )
     )
     response = _response(session, principal, record, revision, limit=200)
     session.commit()

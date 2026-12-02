@@ -1,6 +1,10 @@
-import { useEffect, useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
+import { registerModalBackHandler } from "../platform/navigation";
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 interface BottomSheetProps {
   open: boolean;
@@ -20,18 +24,42 @@ export function BottomSheet({
   children,
 }: BottomSheetProps) {
   const titleId = useId();
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    const prevActive = document.activeElement as HTMLElement | null;
+    const unregisterBack = registerModalBackHandler(onClose);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (e.key === "Tab" && panelRef.current) {
+        const focusables = Array.from(
+          panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        ).filter((el) => el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (!first || !last) return;
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      unregisterBack();
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
+      prevActive?.focus?.();
     };
   }, [open, onClose]);
 
@@ -39,7 +67,7 @@ export function BottomSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center pt-safe sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -52,7 +80,8 @@ export function BottomSheet({
         className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
       />
       <div
-        className={`relative z-10 flex max-h-[90dvh] w-full flex-col rounded-t-3xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-sheet)] sm:rounded-3xl ${
+        ref={panelRef}
+        className={`relative z-10 flex max-h-[calc(100dvh-env(safe-area-inset-top,0px)-1rem)] w-full flex-col rounded-t-3xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-sheet)] sm:max-h-[90dvh] sm:rounded-3xl ${
           size === "lg" ? "sm:max-w-2xl" : "sm:max-w-lg"
         }`}
       >

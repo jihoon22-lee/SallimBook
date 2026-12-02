@@ -1,13 +1,20 @@
 package io.github.jihoon22lee.sallimbook.auth
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.net.Uri
+import android.os.Environment
 import android.os.SystemClock
+import android.provider.MediaStore
 import io.github.jihoon22lee.sallimbook.BuildConfig
+import io.github.jihoon22lee.sallimbook.reminders.ReminderScheduler
+import io.github.jihoon22lee.sallimbook.widget.SallimWidgetProvider
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /** This value is delivered exclusively to NativeAuthActivity, never an AuthOutcome or Intent. */
@@ -58,8 +65,41 @@ internal class NativeAuthSession private constructor(context: Context) {
     private val store by lazy { RefreshStore(app, origin.orEmpty()) }
     private val installDevices by lazy { InstallDeviceStore(app, origin.orEmpty()) }
     private val http by lazy { NativeAuthHttp(origin ?: throw AuthFailure(AuthCode.AUTH_UNAVAILABLE)) }
+    private val inFlightRequests = ConcurrentHashMap<String, ForegroundRequest>()
     @Volatile private var accessToken: String? = null
     @Volatile private var accessExpiresAt = 0L
+
+    fun cancelRequest(requestId: String): Boolean {
+        val gate = inFlightRequests.remove(requestId) ?: return false
+        gate.cancel()
+        return true
+    }
+
+    private fun invalidateIfCurrent(expired: String) {
+        synchronized(refreshLock) {
+            if (accessToken == expired) {
+                accessToken = null
+                accessExpiresAt = 0L
+            }
+        }
+    }
+
+    private fun <T> withAccessRetry(
+        gate: ForegroundRequest,
+        requiredMillis: Long = 0L,
+        isUnauthorized: (T) -> Boolean,
+        onConfirmedUnauthorized: () -> Unit = {
+            clearLocal()
+            throw AuthFailure(AuthCode.SESSION_EXPIRED)
+        },
+        execute: (String) -> T,
+    ): T = NativeAccessRetry.runWithSingleRefreshRetry(
+        obtainToken = { access(gate, requiredMillis) },
+        invalidateToken = ::invalidateIfCurrent,
+        execute = execute,
+        isUnauthorized = isUnauthorized,
+        onConfirmedUnauthorized = onConfirmedUnauthorized,
+    )
 
     private fun execute(gate: ForegroundRequest, callback: (AuthOutcome) -> Unit, action: () -> AuthOutcome) {
         executor.execute {
@@ -90,6 +130,8 @@ internal class NativeAuthSession private constructor(context: Context) {
             accessToken = null
             accessExpiresAt = 0L
             try { store.clear() } finally {
+                try { SallimWidgetProvider.clear(app) } catch (_: Exception) { }
+                try { ReminderScheduler.scheduleAll(app, emptyList()) } catch (_: Exception) { }
                 if (appLock.enabled) appLock.lock()
             }
         }
@@ -140,7 +182,7 @@ internal class NativeAuthSession private constructor(context: Context) {
 
     /**
      * Generic parallel API proxy for all `/api/v1/...` endpoints.
-     * Supports JSON bodies/responses and base64-encoded binary uploads/downloads (up to 55 MiB).
+     * Supports JSON bodies/responses and base64-encoded binary uploads/downloads (up to 64 MiB).
      */
     fun apiRequest(
         method: String?,
@@ -149,44 +191,44 @@ internal class NativeAuthSession private constructor(context: Context) {
         bodyText: String?,
         bodyBase64: String?,
         responseAsBase64: Boolean,
+        requestId: String?,
         gate: ForegroundRequest,
         callback: (AuthOutcome) -> Unit,
-    ) = execute(gate, callback) {
-        requireAvailable()
-        val cleanMethod = ApiBoundaryPolicy.validateMethod(method)
-        val cleanPath = ApiBoundaryPolicy.validatePath(path)
-        val cleanHeaders = ApiBoundaryPolicy.sanitizeRequestHeaders(headers)
-        val binaryPath = ApiBoundaryPolicy.isBinaryPath(cleanPath)
-        val bodyBytes: ByteArray? = when {
-            bodyBase64 != null -> {
-                if (!binaryPath) throw AuthFailure(AuthCode.INVALID_REQUEST)
-                val decoded = try { Base64.getDecoder().decode(bodyBase64) }
-                catch (_: Exception) { throw AuthFailure(AuthCode.INVALID_REQUEST) }
-                if (decoded.size > ApiBoundaryPolicy.MAX_BINARY_BYTES) throw AuthFailure(AuthCode.INVALID_REQUEST)
-                decoded
-            }
-            bodyText != null -> {
-                val encoded = bodyText.toByteArray(Charsets.UTF_8)
-                val limit = if (binaryPath) ApiBoundaryPolicy.MAX_BINARY_BYTES else ApiBoundaryPolicy.MAX_JSON_REQUEST_BYTES
-                if (encoded.size > limit) throw AuthFailure(AuthCode.INVALID_REQUEST)
-                encoded
-            }
-            else -> null
-        }
-        val contentType = cleanHeaders["Content-Type"] ?: if (bodyBase64 != null) "application/octet-stream" else "application/json; charset=utf-8"
-        val maxResp = if (binaryPath || responseAsBase64) ApiBoundaryPolicy.MAX_BINARY_BYTES else ApiBoundaryPolicy.MAX_JSON_RESPONSE_BYTES
-        val requiredMillis = if (binaryPath) 30_000L else 0L
-        val response = NativeAccessRetry.runWithSingleRefreshRetry(
-            obtainToken = { access(gate, requiredMillis) },
-            invalidateToken = { expired ->
-                synchronized(refreshLock) {
-                    if (accessToken == expired) {
-                        accessToken = null
-                        accessExpiresAt = 0L
-                    }
+    ) {
+        if (!requestId.isNullOrBlank()) inFlightRequests[requestId] = gate
+        execute(gate, { outcome ->
+            if (!requestId.isNullOrBlank()) inFlightRequests.remove(requestId, gate)
+            callback(outcome)
+        }) {
+            requireAvailable()
+            val cleanMethod = ApiBoundaryPolicy.validateMethod(method)
+            val cleanPath = ApiBoundaryPolicy.validatePath(path)
+            val cleanHeaders = ApiBoundaryPolicy.sanitizeRequestHeaders(headers)
+            val binaryPath = ApiBoundaryPolicy.isBinaryPath(cleanPath)
+            val bodyBytes: ByteArray? = when {
+                bodyBase64 != null -> {
+                    if (!binaryPath) throw AuthFailure(AuthCode.INVALID_REQUEST)
+                    val decoded = try { Base64.getDecoder().decode(bodyBase64) }
+                    catch (_: Exception) { throw AuthFailure(AuthCode.INVALID_REQUEST) }
+                    if (decoded.size > ApiBoundaryPolicy.MAX_BINARY_BYTES) throw AuthFailure(AuthCode.INVALID_REQUEST)
+                    decoded
                 }
-            },
-            execute = { currentToken ->
+                bodyText != null -> {
+                    val encoded = bodyText.toByteArray(Charsets.UTF_8)
+                    val limit = if (binaryPath) ApiBoundaryPolicy.MAX_BINARY_BYTES else ApiBoundaryPolicy.MAX_JSON_REQUEST_BYTES
+                    if (encoded.size > limit) throw AuthFailure(AuthCode.INVALID_REQUEST)
+                    encoded
+                }
+                else -> null
+            }
+            val contentType = cleanHeaders["Content-Type"] ?: if (bodyBase64 != null) "application/octet-stream" else "application/json; charset=utf-8"
+            val maxResp = if (binaryPath || responseAsBase64) ApiBoundaryPolicy.MAX_BINARY_BYTES else ApiBoundaryPolicy.MAX_JSON_RESPONSE_BYTES
+            val requiredMillis = if (binaryPath) 30_000L else 0L
+            val response = withAccessRetry(
+                gate = gate,
+                requiredMillis = requiredMillis,
+                isUnauthorized = { it.status == 401 },
+            ) { currentToken ->
                 http.rawSend(
                     method = cleanMethod,
                     path = cleanPath,
@@ -198,51 +240,146 @@ internal class NativeAuthSession private constructor(context: Context) {
                     maxResponseBytes = maxResp,
                     longTimeout = binaryPath,
                 )
-            },
-            isUnauthorized = { it.status == 401 },
-            onConfirmedUnauthorized = {
-                clearLocal()
-                throw AuthFailure(AuthCode.SESSION_EXPIRED)
-            },
-        )
-        val result = linkedMapOf<String, Any?>(
-            "status" to response.status,
-            "headers" to response.headers,
-        )
-        if (responseAsBase64 || (binaryPath && response.contentType != null && !response.contentType.startsWith("application/json"))) {
-            result["bodyBase64"] = Base64.getEncoder().encodeToString(response.bodyBytes)
-        } else {
-            result["bodyText"] = response.bodyBytes.toString(Charsets.UTF_8)
+            }
+            val result = linkedMapOf<String, Any?>(
+                "status" to response.status,
+                "headers" to response.headers,
+            )
+            if (responseAsBase64 || (binaryPath && response.contentType != null && !response.contentType.startsWith("application/json"))) {
+                result["bodyBase64"] = Base64.getEncoder().encodeToString(response.bodyBytes)
+            } else {
+                result["bodyText"] = response.bodyBytes.toString(Charsets.UTF_8)
+            }
+            AuthOutcome.success(result)
         }
-        AuthOutcome.success(result)
+    }
+
+    /**
+     * Streams a binary API response (PDF/image document or ZIP export) directly to
+     * `Downloads/SallimBook` via MediaStore without loading the file into WebView or JVM heap.
+     */
+    fun downloadFile(
+        method: String?,
+        path: String?,
+        bodyText: String?,
+        filename: String?,
+        mimeType: String?,
+        gate: ForegroundRequest,
+        callback: (AuthOutcome) -> Unit,
+    ) = execute(gate, callback) {
+        requireAvailable()
+        val cleanMethod = ApiBoundaryPolicy.validateMethod(method ?: "GET")
+        val cleanPath = ApiBoundaryPolicy.validatePath(path)
+        if (!ApiBoundaryPolicy.isBinaryPath(cleanPath)) throw AuthFailure(AuthCode.INVALID_REQUEST)
+        val bodyBytes = bodyText?.toByteArray(Charsets.UTF_8)
+        if (bodyBytes != null && bodyBytes.size > ApiBoundaryPolicy.MAX_JSON_REQUEST_BYTES) {
+            throw AuthFailure(AuthCode.INVALID_REQUEST)
+        }
+        val safeFilename = sanitizeFilename(filename)
+        val resolver = app.contentResolver
+        var pendingUri: Uri? = null
+        var resolvedMime = mimeType?.trim()?.takeIf { it.isNotEmpty() } ?: "application/octet-stream"
+        try {
+            val response = withAccessRetry(
+                gate = gate,
+                requiredMillis = 30_000L,
+                isUnauthorized = { it.status == 401 },
+            ) { currentToken ->
+                pendingUri?.let {
+                    try { resolver.delete(it, null, null) } catch (_: Exception) { }
+                    pendingUri = null
+                }
+                http.rawStreamDownload(
+                    method = cleanMethod,
+                    path = cleanPath,
+                    requestHeaders = emptyMap(),
+                    bodyBytes = bodyBytes,
+                    contentType = "application/json; charset=utf-8",
+                    accessToken = currentToken,
+                    gate = gate,
+                    maxResponseBytes = ApiBoundaryPolicy.MAX_BINARY_BYTES.toLong(),
+                ) { _, _, respContentType ->
+                    val effectiveMime = respContentType?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: resolvedMime
+                    resolvedMime = effectiveMime
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safeFilename)
+                        put(MediaStore.Downloads.MIME_TYPE, effectiveMime)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SallimBook")
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val inserted = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: throw AuthFailure(AuthCode.AUTH_UNAVAILABLE)
+                    pendingUri = inserted
+                    resolver.openOutputStream(inserted)
+                        ?: throw AuthFailure(AuthCode.AUTH_UNAVAILABLE)
+                }
+            }
+            val savedUri = pendingUri
+            if (response.status !in 200..299 || savedUri == null) {
+                savedUri?.let { try { resolver.delete(it, null, null) } catch (_: Exception) { } }
+                pendingUri = null
+                val code = when (response.status) {
+                    403 -> AuthCode.ACCESS_DENIED
+                    429 -> AuthCode.RATE_LIMITED
+                    else -> AuthCode.NETWORK_UNAVAILABLE
+                }
+                throw AuthFailure(code)
+            }
+            val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+            resolver.update(savedUri, done, null, null)
+            pendingUri = null
+            AuthOutcome.success(
+                mapOf(
+                    "uri" to savedUri.toString(),
+                    "filename" to safeFilename,
+                    "mimeType" to resolvedMime,
+                    "bytesWritten" to response.bytesWritten,
+                ),
+            )
+        } catch (failure: AuthFailure) {
+            pendingUri?.let { try { resolver.delete(it, null, null) } catch (_: Exception) { } }
+            throw failure
+        } catch (_: Exception) {
+            pendingUri?.let { try { resolver.delete(it, null, null) } catch (_: Exception) { } }
+            throw AuthFailure(AuthCode.NETWORK_UNAVAILABLE)
+        }
+    }
+
+    private fun sanitizeFilename(raw: String?): String {
+        val base = (raw ?: "sallimbook-file")
+            .replace(Regex("[/\\\\:*?\"<>|\\u0000-\\u001F]"), "_")
+            .trim()
+            .trimStart('.')
+            .take(120)
+        return base.ifEmpty { "sallimbook-file" }
     }
 
     fun getSession(gate: ForegroundRequest, callback: (AuthOutcome) -> Unit) = execute(gate, callback) {
-        if (!available) return@execute AuthOutcome.success(mapOf("available" to false, "authenticated" to false))
+        if (!available) return@execute AuthOutcome.success(
+            mapOf("available" to false, "authenticated" to false, "hasLocalSession" to false),
+        )
         if (accessToken == null && !store.hasRefresh()) {
-            return@execute AuthOutcome.success(mapOf("available" to true, "authenticated" to false))
+            return@execute AuthOutcome.success(
+                mapOf("available" to true, "authenticated" to false, "hasLocalSession" to false),
+            )
         }
-        val response = NativeAccessRetry.runWithSingleRefreshRetry(
-            obtainToken = { access(gate) },
-            invalidateToken = { expired ->
-                synchronized(refreshLock) {
-                    if (accessToken == expired) {
-                        accessToken = null
-                        accessExpiresAt = 0L
-                    }
-                }
-            },
-            execute = { currentToken ->
-                http.send("GET", "/api/v1/me", gate, accessToken = currentToken)
-            },
+        val response = withAccessRetry(
+            gate = gate,
             isUnauthorized = { it.status == 401 },
             onConfirmedUnauthorized = { clearLocal() },
-        )
+        ) { currentToken ->
+            http.send("GET", "/api/v1/me", gate, accessToken = currentToken)
+        }
         if (response.status == 401) {
-            AuthOutcome.success(mapOf("available" to true, "authenticated" to false))
+            AuthOutcome.success(
+                mapOf("available" to true, "authenticated" to false, "hasLocalSession" to false),
+            )
         } else if (response.status == 200) {
             AuthPolicy.metadataBody("GET", "/api/v1/me", response.status, response.body)
-            AuthOutcome.success(mapOf("available" to true, "authenticated" to true))
+            AuthOutcome.success(
+                mapOf("available" to true, "authenticated" to true, "hasLocalSession" to true),
+            )
         } else throw AuthFailure(AuthCode.ACCESS_DENIED)
     }
 
@@ -312,9 +449,14 @@ internal class NativeAuthSession private constructor(context: Context) {
             var code: NativeConnectionCode? = null
             val outcome = try {
                 authorize(gate); requireAvailable(); gate.check(); attempt.check()
-                val response = http.send("POST", NativeOnboardingPolicy.CODE_PATH, gate,
-                    accessToken = access(gate, NativeAccessLifetime.REQUIRED_MILLIS), nativeOnboarding = true)
-                if (response.status == 401) { clearLocal(); throw AuthFailure(AuthCode.SESSION_EXPIRED) }
+                val response = withAccessRetry(
+                    gate = gate,
+                    requiredMillis = NativeAccessLifetime.REQUIRED_MILLIS,
+                    isUnauthorized = { it.status == 401 },
+                ) { currentToken ->
+                    http.send("POST", NativeOnboardingPolicy.CODE_PATH, gate,
+                        accessToken = currentToken, nativeOnboarding = true)
+                }
                 code = NativeOnboardingPolicy.connectionCode(response.status, response.body)
                 gate.check(); attempt.check()
                 AuthOutcome.success(mapOf("status" to "created"))
@@ -363,12 +505,16 @@ internal class NativeAuthSession private constructor(context: Context) {
                 authorize(gate, AppRequestKind.REAUTHENTICATE)
                 requireAvailable()
                 gate.check()
-                val token = access(gate, NativeAccessLifetime.REQUIRED_MILLIS)
                 payload = JSONObject().put("password", String(password))
                 password.fill('\u0000')
-                val response = http.send("POST", "/api/v1/auth/native/reauthenticate", gate,
-                    body = payload, accessToken = token)
-                if (response.status == 401) { clearLocal(); throw AuthFailure(AuthCode.SESSION_EXPIRED) }
+                val response = withAccessRetry(
+                    gate = gate,
+                    requiredMillis = NativeAccessLifetime.REQUIRED_MILLIS,
+                    isUnauthorized = { it.status == 401 },
+                ) { currentToken ->
+                    http.send("POST", "/api/v1/auth/native/reauthenticate", gate,
+                        body = payload, accessToken = currentToken)
+                }
                 if (response.status != 200) throw AuthFailure(AuthPolicy.credentialFailure(response.status))
                 AuthPolicy.metadataBody("GET", "/api/v1/me", response.status, response.body)
                 gate.check()
@@ -397,12 +543,15 @@ internal class NativeAuthSession private constructor(context: Context) {
             var payload: JSONObject? = null
             val outcome = try {
                 authorize(gate); requireAvailable(); gate.check()
-                val token = access(gate)
                 payload = if (next == null) JSONObject().put("password", String(current))
                 else JSONObject().put("current_password", String(current)).put("new_password", String(next))
                 current.fill('\u0000'); next?.fill('\u0000')
-                val response = http.send("POST", path, gate, body = payload, accessToken = token)
-                if (response.status == 401) { clearLocal(); throw AuthFailure(AuthCode.SESSION_EXPIRED) }
+                val response = withAccessRetry(
+                    gate = gate,
+                    isUnauthorized = { it.status == 401 },
+                ) { currentToken ->
+                    http.send("POST", path, gate, body = payload, accessToken = currentToken)
+                }
                 if (response.status == 422) throw AuthFailure(AuthCode.VALIDATION_ERROR)
                 if (response.status != 200) throw AuthFailure(AuthPolicy.credentialFailure(response.status))
                 AuthPolicy.revokedDevices(response.body)
@@ -452,9 +601,13 @@ internal class NativeAuthSession private constructor(context: Context) {
             val outcome = try {
                 authorize(gate, AppRequestKind.PROTECTED)
                 requireAvailable(); gate.check()
-                val response = http.send("POST", "/api/v1/household/invitations", gate,
-                    body = JSONObject().put("intended_login", intendedLogin), accessToken = access(gate))
-                if (response.status == 401) { clearLocal(); throw AuthFailure(AuthCode.SESSION_EXPIRED) }
+                val response = withAccessRetry(
+                    gate = gate,
+                    isUnauthorized = { it.status == 401 },
+                ) { currentToken ->
+                    http.send("POST", "/api/v1/household/invitations", gate,
+                        body = JSONObject().put("intended_login", intendedLogin), accessToken = currentToken)
+                }
                 if (response.status != 201) throw AuthFailure(AuthCode.ACCESS_DENIED)
                 val created = NativeInvitationReply.read(response.body)
                 try { gate.check() } catch (failure: AuthFailure) { created.discard(); throw failure }
@@ -487,8 +640,13 @@ internal class NativeAuthSession private constructor(context: Context) {
         gate: ForegroundRequest, callback: (AuthOutcome) -> Unit,
     ) = execute(gate, callback) {
         if (!AuthPolicy.requestAllowed(method, path, ifMatch)) throw AuthFailure(AuthCode.INVALID_REQUEST)
-        val response = http.send(method, path, gate, accessToken = access(gate), ifMatch = ifMatch)
-        if (response.status == 401) clearLocal()
+        val response = withAccessRetry(
+            gate = gate,
+            isUnauthorized = { it.status == 401 },
+            onConfirmedUnauthorized = { clearLocal() },
+        ) { currentToken ->
+            http.send(method, path, gate, accessToken = currentToken, ifMatch = ifMatch)
+        }
         val safeBody = if (response.status in 200..299) {
             AuthPolicy.metadataBody(method, path, response.status, response.body)
         } else {
@@ -523,7 +681,6 @@ internal class NativeAuthSession private constructor(context: Context) {
                 requireAvailable(); gate.check()
                 val configuration = PasskeyConfiguration.read(app) ?: throw AuthFailure(AuthCode.PASSKEYS_DISABLED)
                 var target = targetId
-                val access = if (operation == PasskeyOperation.LOGIN) null else access(gate)
                 if (operation == PasskeyOperation.DEVICE_REVOKE && !PasskeyPolicy.target(target, ifMatch)) {
                     throw AuthFailure(AuthCode.INVALID_REQUEST)
                 }
@@ -533,7 +690,9 @@ internal class NativeAuthSession private constructor(context: Context) {
                     throw AuthFailure(AuthCode.INVALID_REQUEST)
                 }
                 if (operation == PasskeyOperation.INVITE) {
-                    val me = http.send("GET", "/api/v1/me", gate, accessToken = access)
+                    val me = withAccessRetry(gate = gate, isUnauthorized = { it.status == 401 }) { tok ->
+                        http.send("GET", "/api/v1/me", gate, accessToken = tok)
+                    }
                     if (me.status != 200) passkeyFailure(me)
                     val member = AuthPolicy.metadataBody("GET", "/api/v1/me", 200, me.body) as Map<*, *>
                     if (member["role"] != "owner") throw AuthFailure(AuthCode.ACCESS_DENIED)
@@ -552,7 +711,13 @@ internal class NativeAuthSession private constructor(context: Context) {
                         else -> "device.revoke"
                     }).put("target_id", target)
                 }
-                val response = http.send("POST", path, gate, body = payload, accessToken = access)
+                val response = if (operation == PasskeyOperation.LOGIN) {
+                    http.send("POST", path, gate, body = payload, accessToken = null)
+                } else {
+                    withAccessRetry(gate = gate, isUnauthorized = { it.status == 401 }) { tok ->
+                        http.send("POST", path, gate, body = payload, accessToken = tok)
+                    }
+                }
                 if (response.status != 200) passkeyFailure(response, operation == PasskeyOperation.LOGIN)
                 val keys = setOf("challenge_id", "public_key", "expires_at") +
                     if (operation == PasskeyOperation.LOGIN) setOf("device_binding") else emptySet()
@@ -622,8 +787,13 @@ internal class NativeAuthSession private constructor(context: Context) {
                 val install = if (operation != PasskeyOperation.LOGIN) null
                 else try { NativeInstallDevice.claim(installDevices) } catch (_: Exception) { null }
                 install?.let { payload.put("install", JSONObject(it)) }
-                val access = if (operation == PasskeyOperation.LOGIN) null else access(gate)
-                val response = http.send("POST", path, gate, body = payload, accessToken = access)
+                val response = if (operation == PasskeyOperation.LOGIN) {
+                    http.send("POST", path, gate, body = payload, accessToken = null)
+                } else {
+                    withAccessRetry(gate = gate, isUnauthorized = { it.status == 401 }) { tok ->
+                        http.send("POST", path, gate, body = payload, accessToken = tok)
+                    }
+                }
                 val expected = if (registration) 201 else 200
                 if (response.status != expected) passkeyFailure(response, operation == PasskeyOperation.LOGIN)
                 gate.check()
@@ -643,14 +813,18 @@ internal class NativeAuthSession private constructor(context: Context) {
                         grant = PasskeyPolicy.grant(response.body, purpose, ceremony.targetId, Instant.now()).toCharArray()
                         gate.check()
                         if (operation == PasskeyOperation.DEVICE_REVOKE) {
-                            val removed = http.send("DELETE", "/api/v1/devices/${ceremony.targetId}", gate,
-                                accessToken = access, ifMatch = ceremony.ifMatch, stepUpToken = String(grant))
+                            val removed = withAccessRetry(gate = gate, isUnauthorized = { it.status == 401 }) { tok ->
+                                http.send("DELETE", "/api/v1/devices/${ceremony.targetId}", gate,
+                                    accessToken = tok, ifMatch = ceremony.ifMatch, stepUpToken = String(grant!!))
+                            }
                             if (removed.status != 204) passkeyFailure(removed)
                             AuthOutcome.success(mapOf("status" to "revoked"))
                         } else {
-                            val created = http.send("POST", "/api/v1/household/invitations", gate,
-                                body = JSONObject().put("intended_login", ceremony.intendedLogin),
-                                accessToken = access, stepUpToken = String(grant))
+                            val created = withAccessRetry(gate = gate, isUnauthorized = { it.status == 401 }) { tok ->
+                                http.send("POST", "/api/v1/household/invitations", gate,
+                                    body = JSONObject().put("intended_login", ceremony.intendedLogin),
+                                    accessToken = tok, stepUpToken = String(grant!!))
+                            }
                             if (created.status != 201) passkeyFailure(created)
                             invitation = NativeInvitationReply.read(created.body, Instant.now())
                             AuthOutcome.success(mapOf("status" to "created"))
@@ -673,7 +847,9 @@ internal class NativeAuthSession private constructor(context: Context) {
 
     fun revokePasskey(id: String, ifMatch: String, gate: ForegroundRequest, callback: (AuthOutcome) -> Unit) = execute(gate, callback) {
         if (!PasskeyPolicy.target(id, ifMatch)) throw AuthFailure(AuthCode.INVALID_REQUEST)
-        val response = http.send("DELETE", "/api/v1/auth/passkeys/$id", gate, accessToken = access(gate), ifMatch = ifMatch)
+        val response = withAccessRetry(gate = gate, isUnauthorized = { it.status == 401 }) { tok ->
+            http.send("DELETE", "/api/v1/auth/passkeys/$id", gate, accessToken = tok, ifMatch = ifMatch)
+        }
         if (response.status != 204) passkeyFailure(response)
         AuthOutcome.success(mapOf("status" to "revoked"))
     }

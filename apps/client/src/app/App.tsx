@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from "react";
-import { Navigate, Route, Routes, useNavigate } from "react-router";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "./queryClient";
 import { AppShell } from "./AppShell";
@@ -11,7 +11,13 @@ import { LockedScreen, LoginPage, OnboardingPage } from "../features/auth/AuthPa
 import { HomePage } from "../features/dashboard/HomePage";
 import { ErrorBanner, PageSkeleton } from "../shared/Skeleton";
 import { errorMessageKo } from "../platform/api";
-import { registerAndroidBackHandler } from "../platform/navigation";
+import { observeAppResume } from "../platform/appLifecycle";
+import { isNativeAuth, nativeAuth } from "../platform/nativeAuth";
+import {
+  canGoBackWithinApp,
+  consumeModalBackHandler,
+  registerAndroidBackHandler,
+} from "../platform/navigation";
 
 // Route-level code splitting for secondary screens
 const AssetsPage = lazy(() =>
@@ -44,14 +50,20 @@ const ActivityPage = lazy(() =>
   import("../features/household/MoreAndSettingsPages").then((m) => ({ default: m.ActivityPage })),
 );
 
+function AccountsRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={`/assets${search}`} replace />;
+}
+
 function AppRoutes() {
-  const { state, reloadSession } = useAuth();
+  const { state, appLock, reloadSession } = useAuth();
   const navigate = useNavigate();
 
   useEffect(
     () =>
       registerAndroidBackHandler(() => {
-        if (window.history.length > 1) {
+        if (consumeModalBackHandler()) return true;
+        if (canGoBackWithinApp(window.history.state)) {
           void navigate(-1);
           return true;
         }
@@ -59,6 +71,36 @@ function AppRoutes() {
       }),
     [navigate],
   );
+
+  useEffect(() => {
+    if (state.status !== "authenticated") return;
+    return observeAppResume(() => {
+      if (navigator.onLine && !appLock?.locked) {
+        void queryClient.refetchQueries({ type: "active" });
+      }
+    });
+  }, [state.status, appLock?.locked]);
+
+  useEffect(() => {
+    if (!isNativeAuth() || state.status !== "authenticated") return;
+    let disposed = false;
+    let handle: { remove: () => Promise<void> } | undefined;
+    void nativeAuth
+      .onDeepLink(({ route }) => {
+        if (!disposed && route && route.startsWith("/")) {
+          void navigate(route);
+        }
+      })
+      .then((h) => {
+        if (disposed) void h.remove();
+        else handle = h;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      void handle?.remove();
+    };
+  }, [state.status, navigate]);
 
   if (state.status === "loading") {
     return (
@@ -110,8 +152,8 @@ function AppRoutes() {
             path="/assets/months/:month"
             element={<Navigate to="/assets?tab=monthly" replace />}
           />
-          <Route path="/accounts" element={<Navigate to="/assets" replace />} />
-          <Route path="/accounts/*" element={<Navigate to="/assets" replace />} />
+          <Route path="/accounts" element={<AccountsRedirect />} />
+          <Route path="/accounts/*" element={<AccountsRedirect />} />
 
           <Route path="/living" element={<MoneyFlowPage />} />
           <Route path="/living/monthly" element={<Navigate to="/living?tab=flow" replace />} />

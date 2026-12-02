@@ -20,7 +20,7 @@ from pypdf.errors import PdfReadError
 from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 
 from sallimbook.core.errors import DomainError
-from sallimbook.documents.models import MAX_DOCUMENT_BYTES
+from sallimbook.documents.models import MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES
 
 ALLOWED_MIME_TYPES = frozenset({"application/pdf", "image/jpeg", "image/png", "image/webp"})
 MAX_IMAGE_PIXELS = 40_000_000
@@ -35,7 +35,7 @@ _PIL_FORMAT = {
 _DANGEROUS_PDF_KEYS = frozenset({"/JavaScript", "/JS", "/Launch", "/EmbeddedFile"})
 
 _ERRORS = {
-    "DOCUMENT_TOO_LARGE": (413, "첨부파일은 50MB 이하로 선택해 주세요."),
+    "DOCUMENT_TOO_LARGE": (413, "첨부파일 크기를 확인해 주세요. (PDF 50MB · 이미지 15MB 이하)"),
     "DOCUMENT_UNSAFE": (422, "지원하는 PDF·JPEG·PNG·WebP 파일인지 확인해 주세요."),
     "DOCUMENT_IMAGE_UNSUPPORTED": (
         422,
@@ -84,12 +84,12 @@ def _clean_image(data: bytes, declared_mime: str) -> bytes:
                     normalized = normalized.convert("RGBA")
                 normalized.save(out, format="WEBP", quality=90)
             cleaned = out.getvalue()
-            if not cleaned or len(cleaned) > MAX_DOCUMENT_BYTES:
+            if not cleaned or len(cleaned) > MAX_IMAGE_BYTES:
                 _fail("DOCUMENT_TOO_LARGE")
             return cleaned
     except DomainError:
         raise
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+    except UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError:
         _fail("DOCUMENT_IMAGE_UNSUPPORTED")
     finally:
         Image.MAX_IMAGE_PIXELS = previous_max
@@ -163,7 +163,7 @@ def _validate_pdf(data: bytes) -> int:
         return page_count
     except DomainError:
         raise
-    except (PdfReadError, ValueError, TypeError, KeyError, IndexError, RecursionError):
+    except PdfReadError, ValueError, TypeError, KeyError, IndexError, RecursionError:
         _fail("DOCUMENT_UNSAFE")
 
 
@@ -179,7 +179,8 @@ def validate_document(
     """Validate and normalize household attachment bytes in-process."""
     if type(data) is not bytes or not data or declared_mime not in ALLOWED_MIME_TYPES:
         _fail("DOCUMENT_UNSAFE")
-    if len(data) > MAX_DOCUMENT_BYTES:
+    max_bytes = MAX_DOCUMENT_BYTES if declared_mime == "application/pdf" else MAX_IMAGE_BYTES
+    if len(data) > max_bytes:
         _fail("DOCUMENT_TOO_LARGE")
     if not _INSPECTION_SLOT.acquire(blocking=False):
         _fail("DOCUMENT_SCAN_UNAVAILABLE")

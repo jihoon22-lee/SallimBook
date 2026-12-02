@@ -23,13 +23,11 @@ TASKS = {
     "backup",
     "health",
     "restore-check",
-    "cvd-refresh",
-    "cvd-prune",
+    "document-cleanup",
     "startup",
     "recover",
 }
-# cvd-prune takes arguments (ops.cvd_retention prune), so this CLI cannot start it.
-CLI_TASKS = TASKS - {"cvd-prune"}
+CLI_TASKS = TASKS
 BACKUP_WORKER_TIMEOUT = 1800
 # Source checks, network/image checks, helper extraction, ack and failed-worker cleanup.
 BACKUP_OVERHEAD_BUDGET = 900
@@ -37,7 +35,7 @@ LIMITS = {
     "backup": BACKUP_WORKER_TIMEOUT + BACKUP_OVERHEAD_BUDGET,
     "health": 300,
     "restore-check": 7200,
-    "cvd-refresh": 3600,
+    "document-cleanup": 300,
     "startup": 600,
     "recover": 600,
 }

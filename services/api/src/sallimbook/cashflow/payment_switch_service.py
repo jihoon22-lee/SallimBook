@@ -41,7 +41,7 @@ def _scope(session, principal, payload):
     ]
 
 
-def _validate(session, principal, payload):
+def _validate(session, principal, payload, *, for_update: bool = True):
     if payload.effective_on < recurring.today():
         raise DomainError("PAST_RULE_CHANGE", "지난 날짜부터는 변경할 수 없습니다.", 409)
     recurring._validate_method(
@@ -49,6 +49,7 @@ def _validate(session, principal, payload):
         principal,
         payload.target_id if payload.target_kind == "account" else None,
         payload.target_id if payload.target_kind == "card" else None,
+        for_update=for_update,
     )
 
 
@@ -148,9 +149,11 @@ def _row(session, principal, rule, payload, method_versions, *, plan=False):
 
 
 def preview(session, principal, payload, *, cursor=None, limit=50, plan=False):
-    cash.lock_cash_household(session, principal)
+    from sallimbook.core.database import begin_readonly_snapshot
+
+    begin_readonly_snapshot(session)
     method_versions = _scope(session, principal, payload)
-    _validate(session, principal, payload)
+    _validate(session, principal, payload, for_update=False)
     rules = list(
         session.scalars(
             select(RecurringRule)

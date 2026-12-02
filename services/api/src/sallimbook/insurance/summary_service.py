@@ -136,6 +136,9 @@ def _estimate(policy, links, versions_of, today):
 
 
 def insurance_summary(session: Session, principal: Principal) -> InsuranceSummaryResponse:
+    from sallimbook.core.database import begin_readonly_snapshot
+
+    begin_readonly_snapshot(session)
     today = recurring_service.today()
     policies = list(
         session.scalars(

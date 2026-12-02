@@ -1690,6 +1690,47 @@ def node_summary(session, principal, case_id, node_id):
     )
 
 
+def _quick_visit_from_hospital_node(session, principal, hospital_node_id) -> QuickVisitResponse:
+    hospital_expense = session.scalar(
+        select(MedicalExpense.id)
+        .where(
+            MedicalExpense.household_id == principal.household_id,
+            MedicalExpense.node_id == hospital_node_id,
+        )
+        .order_by(MedicalExpense.created_at, MedicalExpense.id)
+        .limit(1)
+    )
+    pharmacy_node = session.scalar(
+        select(MedicalNode.id)
+        .where(
+            MedicalNode.household_id == principal.household_id,
+            MedicalNode.parent_id == hospital_node_id,
+            MedicalNode.kind == "pharmacy",
+        )
+        .order_by(MedicalNode.created_at, MedicalNode.id)
+        .limit(1)
+    )
+    pharmacy_expense = (
+        session.scalar(
+            select(MedicalExpense.id)
+            .where(
+                MedicalExpense.household_id == principal.household_id,
+                MedicalExpense.node_id == pharmacy_node,
+            )
+            .order_by(MedicalExpense.created_at, MedicalExpense.id)
+            .limit(1)
+        )
+        if pharmacy_node is not None
+        else None
+    )
+    return QuickVisitResponse(
+        hospital_node_id=hospital_node_id,
+        hospital_expense_id=hospital_expense,
+        pharmacy_node_id=pharmacy_node,
+        pharmacy_expense_id=pharmacy_expense,
+    )
+
+
 def quick_visit(session, principal, case_id, payload, key=None) -> QuickVisitResponse:
     """Create a hospital visit, optional pharmacy child node, and both expenses atomically."""
     cash.lock_cash_household(session, principal)
@@ -1698,93 +1739,110 @@ def quick_visit(session, principal, case_id, payload, key=None) -> QuickVisitRes
     if payload.occurred_on > today:
         raise DomainError("INVALID_MEDICAL_DATES", "실제 진료 날짜를 확인해 주세요.", 422)
 
-    note_parts = [
-        p
-        for p in (
-            f"진료과: {payload.department}" if payload.department else None,
-            f"진단코드: {payload.diagnosis_code}" if payload.diagnosis_code else None,
-            payload.note,
-        )
-        if p
-    ]
-    hospital_node = MedicalNode(
-        case_id=case_id,
-        parent_id=None,
-        kind=payload.visit_kind,
-        label=payload.hospital_name,
-        provider_name=payload.hospital_name,
-        start_on=payload.occurred_on,
-        end_on=payload.occurred_on,
-        sort_order=0,
-        note="\n".join(note_parts) if note_parts else None,
-        **_actors(principal),
-    )
-    session.add(hospital_node)
-    session.flush()
-    _audit(session, principal, hospital_node, "medical_node", "create", fields={"label", "kind"})
-
-    hospital_expense_id = None
-    if payload.hospital_amount_krw is not None and payload.hospital_amount_krw != "0":
-        hosp_expense = _new_expense(
-            session,
-            principal,
-            ExpenseCreate(
-                case_id=case_id,
-                node_id=hospital_node.id,
-                amount_krw=payload.hospital_amount_krw,
-                occurred_on=payload.occurred_on,
-                account_id=payload.hospital_account_id,
-                card_id=payload.hospital_card_id,
-                provider_name=payload.hospital_name,
-                note=payload.note,
-            ),
-        )
-        hospital_expense_id = hosp_expense.id
-
-    pharmacy_node_id = None
-    pharmacy_expense_id = None
-    has_pharmacy_amount = (
-        payload.pharmacy_amount_krw is not None and payload.pharmacy_amount_krw != "0"
-    )
-    if payload.pharmacy_name or has_pharmacy_amount:
-        pharm_title = payload.pharmacy_name or f"{payload.hospital_name} 약국"
-        pharmacy_node = MedicalNode(
+    def _create() -> IdempotentResult:
+        note_parts = [
+            p
+            for p in (
+                f"진료과: {payload.department}" if payload.department else None,
+                f"진단코드: {payload.diagnosis_code}" if payload.diagnosis_code else None,
+                payload.note,
+            )
+            if p
+        ]
+        combined_note = "\n".join(note_parts)[:2000] if note_parts else None
+        hospital_node = MedicalNode(
             case_id=case_id,
-            parent_id=hospital_node.id,
-            kind="pharmacy",
-            label=pharm_title,
-            provider_name=payload.pharmacy_name or pharm_title,
+            parent_id=None,
+            kind=payload.visit_kind,
+            label=payload.hospital_name[:120],
+            provider_name=payload.hospital_name[:120],
             start_on=payload.occurred_on,
             end_on=payload.occurred_on,
             sort_order=0,
+            note=combined_note,
             **_actors(principal),
         )
-        session.add(pharmacy_node)
+        session.add(hospital_node)
         session.flush()
-        pharmacy_node_id = pharmacy_node.id
         _audit(
-            session, principal, pharmacy_node, "medical_node", "create", fields={"label", "kind"}
+            session,
+            principal,
+            hospital_node,
+            "medical_node",
+            "create",
+            fields={"label", "kind"},
         )
-        if has_pharmacy_amount:
-            pharm_expense = _new_expense(
+
+        if payload.hospital_amount_krw is not None and payload.hospital_amount_krw != "0":
+            _new_expense(
                 session,
                 principal,
                 ExpenseCreate(
                     case_id=case_id,
-                    node_id=pharmacy_node.id,
-                    amount_krw=payload.pharmacy_amount_krw,
+                    node_id=hospital_node.id,
+                    amount_krw=payload.hospital_amount_krw,
                     occurred_on=payload.occurred_on,
-                    account_id=payload.pharmacy_account_id,
-                    card_id=payload.pharmacy_card_id,
-                    provider_name=pharm_title,
+                    account_id=payload.hospital_account_id,
+                    card_id=payload.hospital_card_id,
+                    provider_name=payload.hospital_name[:120],
+                    note=payload.note,
                 ),
             )
-            pharmacy_expense_id = pharm_expense.id
 
+        has_pharmacy_amount = (
+            payload.pharmacy_amount_krw is not None and payload.pharmacy_amount_krw != "0"
+        )
+        if payload.pharmacy_name or has_pharmacy_amount:
+            pharm_title = (payload.pharmacy_name or f"{payload.hospital_name} 약국")[:120]
+            pharmacy_node = MedicalNode(
+                case_id=case_id,
+                parent_id=hospital_node.id,
+                kind="pharmacy",
+                label=pharm_title,
+                provider_name=(payload.pharmacy_name or pharm_title)[:120],
+                start_on=payload.occurred_on,
+                end_on=payload.occurred_on,
+                sort_order=0,
+                **_actors(principal),
+            )
+            session.add(pharmacy_node)
+            session.flush()
+            _audit(
+                session,
+                principal,
+                pharmacy_node,
+                "medical_node",
+                "create",
+                fields={"label", "kind"},
+            )
+            if has_pharmacy_amount:
+                _new_expense(
+                    session,
+                    principal,
+                    ExpenseCreate(
+                        case_id=case_id,
+                        node_id=pharmacy_node.id,
+                        amount_krw=payload.pharmacy_amount_krw,
+                        occurred_on=payload.occurred_on,
+                        account_id=payload.pharmacy_account_id,
+                        card_id=payload.pharmacy_card_id,
+                        provider_name=pharm_title,
+                    ),
+                )
+
+        return IdempotentResult(hospital_node.id, "medical_node", hospital_node.version, 201)
+
+    if key is not None:
+        result = run_idempotent(
+            session,
+            principal,
+            "insurance.quick_visit",
+            key,
+            {"case_id": str(case_id), **payload.model_dump(mode="json")},
+            _create,
+        )
+    else:
+        result = _create()
+    response = _quick_visit_from_hospital_node(session, principal, result.resource_id)
     session.commit()
-    return QuickVisitResponse(
-        hospital_node_id=hospital_node.id,
-        hospital_expense_id=hospital_expense_id,
-        pharmacy_node_id=pharmacy_node_id,
-        pharmacy_expense_id=pharmacy_expense_id,
-    )
+    return response

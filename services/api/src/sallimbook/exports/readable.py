@@ -367,7 +367,8 @@ ENUM_FIELDS = {
 }
 
 REFS = {
-    "owner_member_id": "members",
+    "owner_member_id": "people",
+    "subject_member_id": "people",
     "member_id": "members",
     "created_by_member_id": "members",
     "ordered_by_member_id": "members",

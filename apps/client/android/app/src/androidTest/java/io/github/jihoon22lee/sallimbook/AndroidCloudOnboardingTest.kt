@@ -27,10 +27,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import io.github.jihoon22lee.sallimbook.auth.AppLockController
-import io.github.jihoon22lee.sallimbook.auth.FinanceOperation
 import io.github.jihoon22lee.sallimbook.auth.ForegroundRequest
 import io.github.jihoon22lee.sallimbook.auth.NativeAuthSession
-import org.json.JSONObject
 import io.github.jihoon22lee.sallimbook.auth.NativeOnboardingActivity
 import io.github.jihoon22lee.sallimbook.auth.NativeOnboardingPolicy
 import org.hamcrest.Matchers.sameInstance
@@ -469,8 +467,16 @@ class AndroidCloudOnboardingTest {
         val gate = ForegroundRequest()
         var result = "NOT_CHECKED"
         return try {
-            NativeAuthSession.get(context).finance(FinanceOperation.GET_HOMECARE_STATUS,
-                JSONObject().put("query", JSONObject().put("limit", 200)), gate) { outcome ->
+            NativeAuthSession.get(context).apiRequest(
+                method = "GET",
+                path = "/api/v1/homecare/status?limit=200",
+                headers = null,
+                bodyText = null,
+                bodyBase64 = null,
+                responseAsBase64 = false,
+                requestId = null,
+                gate = gate,
+            ) { outcome ->
                 result = when (outcome.code?.name) {
                     "NETWORK_UNAVAILABLE" -> "NETWORK"
                     "INVALID_REQUEST" -> "VALIDATION"

@@ -15,7 +15,7 @@ export function useHouseholdPeople(enabled = true) {
     queryFn: async () => {
       const res = await apiCall(() =>
         apiClient.GET("/api/v1/household/people", {
-          params: { query: { active: "all", limit: 100 } },
+          params: { query: { limit: 100 } },
         }),
       );
       return res.items;

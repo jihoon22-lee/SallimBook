@@ -779,11 +779,7 @@ def _generate_rows(session, principal, start, end, rules):
                 )
                 session.add(row)
                 _remember(session, principal, row, "create")
-            elif (
-                nominal >= today()
-                and not row.manual_override
-                and row.id not in settled_ids
-            ):
+            elif nominal >= today() and not row.manual_override and row.id not in settled_ids:
                 changed = False
                 if version is None and row.schedule_state != "superseded":
                     row.schedule_state = "superseded"

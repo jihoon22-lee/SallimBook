@@ -44,26 +44,10 @@ def run_synthetic(admin_url, temporary):
     from sallimbook.documents import service as document_service
     from sallimbook.documents.router import router as document_router
     from sallimbook.identity import service as identity
-    from sallimbook.identity.passkeys.models import StepUpPurpose
     from sallimbook.identity.schemas import LoginRequest
-    from sallimbook.vault.router import router as vault_router
     from test_accounts import create_account, make_actor, write_keyring
     from test_documents import CONTENT, pending, upload
     from test_income import headers
-    from test_vault import (
-        accept,
-        card,
-        finalize,
-        initialize,
-        prepare,
-        rotation_detail,
-        share,
-        stage,
-        start_rotation,
-        status,
-        step_up,
-        write_secret,
-    )
 
     parsed = make_url(admin_url)
     suffix = uuid4().hex[:12]
@@ -119,7 +103,6 @@ def run_synthetic(admin_url, temporary):
                 asset_router,
                 card_router,
                 document_router,
-                vault_router,
             ):
                 result.include_router(router)
             return result
@@ -131,18 +114,30 @@ def run_synthetic(admin_url, temporary):
             create_account(client, first)
             row = pending(client, first)
             assert upload(client, first, row).status_code == 200
-            initialize(client, first)
-            accept(client, partner, share(client, first, partner))
-            card_row = card(client, first)
-            assert write_secret(client, first, card_row).status_code == 200
-            pending_rotation = prepare(
-                client, first, start_rotation(client, first), [first, partner]
+            created_card = client.post(
+                "/api/v1/cards",
+                json={
+                    "owner_member_id": str(first.member_id),
+                    "issuer_name": "합성카드",
+                    "product_name": "복구검증카드",
+                    "card_type": "credit",
+                    "last_four": "4242",
+                },
+                headers=headers(first),
             )
-            assert pending_rotation["key_version"] == 2
-        with Session(source) as session:
-            step_up(
-                session, first, StepUpPurpose.VAULT_KEY_ROTATION, first.household_id
+            assert created_card.status_code == 201
+            card_row = created_card.json()
+            stored = client.put(
+                f"/api/v1/cards/{card_row['id']}/stored-details",
+                json={
+                    "pan": "4000000000004242",
+                    "expiry_month": 12,
+                    "expiry_year": 2030,
+                    "cvc": "123",
+                },
+                headers=headers(first, version=card_row["version"]),
             )
+            assert stored.status_code == 200
 
         def service(name):
             path = temporary / (name + ".conf")
@@ -325,7 +320,12 @@ def run_synthetic(admin_url, temporary):
             backup.service_environment(target_service, restore=True)[0]
         ) as conn:
             counts = recovery.check_ciphertexts(conn, restored / "objects", keyring)
-            assert counts == {"documents": 1, "account_numbers": 1, "policy_numbers": 0}
+            assert counts == {
+                "documents": 1,
+                "account_numbers": 1,
+                "policy_numbers": 0,
+                "card_stored_details": 1,
+            }
         source.dispose()
         target.dispose()  # Preparation rejects live API/pool connections.
         recovery.prepare(
@@ -334,7 +334,6 @@ def run_synthetic(admin_url, temporary):
             lambda index: f"Synthetic new restore password {index}!",
         )
         manifest = json.loads((restored / "backup-manifest.json").read_text())
-        assert manifest["vault_max_versions"] == {str(first.household_id): 2}
         evidence = temporary / "synthetic-acceptance.json"
         evidence.write_text(
             json.dumps(
@@ -348,13 +347,12 @@ def run_synthetic(admin_url, temporary):
         )
         try:
             recovery.verify(target_service, restored, keyring, evidence)
-            raise AssertionError("Old vault/pending rotation unexpectedly approved")
+            raise AssertionError("Unverified logins unexpectedly approved")
         except backup.OperationError:
             pass
         with TestClient(app(target, restored / "objects")) as client:
             assert (
-                client.get("/api/v1/vault/status", headers=first.headers).status_code
-                == 401
+                client.get("/api/v1/cards", headers=first.headers).status_code == 401
             )
             new_actors = []
             for index, actor in enumerate((first, partner), start=1):
@@ -376,24 +374,6 @@ def run_synthetic(admin_url, temporary):
                         replace(actor, token=result.token, principal=principal)
                     )
             first, partner = new_actors
-            rotation = rotation_detail(client, first, pending_rotation["id"])
-            aborted = client.post(
-                f"/api/v1/vault/rotations/{rotation['id']}/abort",
-                json={},
-                headers=headers(first, version=rotation["version"]),
-            )
-            assert aborted.status_code == 200
-            rotation = prepare(
-                client, first, start_rotation(client, first), [first, partner], seed=500
-            )
-            assert (
-                rotation["key_version"]
-                > manifest["vault_max_versions"][str(first.household_id)]
-            )
-            for target_card in rotation["cards"]:
-                rotation = stage(client, first, rotation, target_card, seed=600)
-            assert finalize(client, first, rotation).status_code == 200
-            assert status(client, first)["current_key_version"] == 3
         result = recovery.verify(target_service, restored, keyring, evidence)
         assert (
             result["status"] == "ready-for-operator-review"
@@ -412,19 +392,6 @@ def run_synthetic(admin_url, temporary):
         assert first_receipt.read_bytes() == first_receipt_bytes
         assert json.loads((restored / repeated["receipt"]).read_text()) == repeated
         assert len(list(restored.glob("recovery-check-*.json"))) == 2
-        with backup.connect(target_env) as conn:
-            conn.execute(
-                "UPDATE vault_states SET rotation_required=true,version=version+1,"
-                "updated_at=clock_timestamp()"
-            )
-        try:
-            recovery.verify(target_service, restored, keyring, evidence)
-        except backup.OperationError:
-            pass
-        else:
-            raise AssertionError("Changed database with failed rotation gate was accepted")
-        assert first_receipt.read_bytes() == first_receipt_bytes
-        assert len(list(restored.glob("recovery-check-*.json"))) == 2
         # Wrong expected digest fails before restore database mutation.
         try:
             backup.restore(
@@ -435,9 +402,8 @@ def run_synthetic(admin_url, temporary):
             assert not (temporary / "wrong").exists()
         print(
             "PASS: encrypted backup/restore, lock-before-snapshot, table counts, "
-            "pristine-target rejection, document+account AEAD, auth reset, "
-            "pending abort/new rotation gate, immutable repeated verification; "
-            "synthetic metadata vault fixtures only."
+            "pristine-target rejection, document+account+card AEAD, auth reset, "
+            "immutable repeated verification."
         )
     finally:
         for engine in engines:

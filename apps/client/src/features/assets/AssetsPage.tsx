@@ -42,10 +42,20 @@ import {
 } from "../../shared/OwnerFilterBar";
 import type { OwnerFilterValue } from "../../shared/OwnerFilterBar";
 import { BottomSheet } from "../../shared/BottomSheet";
+import { invalidateFinancial } from "../../shared/invalidations";
 import { Badge, EmptyState, ErrorBanner, PageSkeleton, SegmentedTabs } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 
 type AssetsTab = "holdings" | "monthly" | "compare";
+
+const INVESTMENT_ACCOUNT_TYPES = new Set([
+  "brokerage",
+  "cma",
+  "isa",
+  "pension_savings",
+  "irp",
+  "dc_pension",
+]);
 
 const ACCOUNT_TYPE_KO: Record<string, string> = {
   checking: "입출금",
@@ -71,6 +81,7 @@ const ASSET_CATEGORY_KO: Record<string, string> = {
 export function AssetsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get("tab") as AssetsTab | null;
+  const focusId = searchParams.get("focus");
   const tab: AssetsTab =
     rawTab && ["holdings", "monthly", "compare"].includes(rawTab) ? rawTab : "holdings";
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilterValue>("all");
@@ -110,7 +121,7 @@ export function AssetsPage() {
         currentMemberId={member?.member_id}
       />
 
-      {tab === "holdings" && <HoldingsSection ownerFilter={ownerFilter} />}
+      {tab === "holdings" && <HoldingsSection ownerFilter={ownerFilter} focusId={focusId} />}
       {tab === "monthly" && <MonthlyBatchSection month={month} ownerFilter={ownerFilter} />}
       {tab === "compare" && <LiveComparisonSection month={month} ownerFilter={ownerFilter} />}
     </div>
@@ -121,7 +132,13 @@ export function AssetsPage() {
 /* 1. Holdings & Accounts Tab                                                 */
 /* -------------------------------------------------------------------------- */
 
-function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
+function HoldingsSection({
+  ownerFilter,
+  focusId,
+}: {
+  ownerFilter: OwnerFilterValue;
+  focusId?: string | null;
+}) {
   const qc = useQueryClient();
   const { toast } = useToast();
   const { month } = useMonth();
@@ -282,8 +299,18 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
             {accounts.map((acc) => {
               const revealed = revealedNumbers[acc.id];
               const bal = balanceByAssetId.get(acc.asset_id);
+              const isFocused = Boolean(
+                focusId && (acc.id === focusId || acc.asset_id === focusId),
+              );
               return (
-                <article key={acc.id} className="sb-card p-4 space-y-2.5">
+                <article
+                  key={acc.id}
+                  className={`sb-card p-4 space-y-2.5 ${
+                    isFocused
+                      ? "ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg)]"
+                      : ""
+                  }`}
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -439,10 +466,7 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
         onClose={() => setSheetKind(null)}
         onCreated={() => {
           setSheetKind(null);
-          void qc.invalidateQueries({ queryKey: ["accounts"] });
-          void qc.invalidateQueries({ queryKey: ["assets"] });
-          void qc.invalidateQueries({ queryKey: ["asset-month"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateFinancial(qc, [["accounts"], ["assets"], ["asset-month"]]);
         }}
       />
 
@@ -453,9 +477,7 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
         onClose={() => setSheetKind(null)}
         onCreated={() => {
           setSheetKind(null);
-          void qc.invalidateQueries({ queryKey: ["assets"] });
-          void qc.invalidateQueries({ queryKey: ["asset-month"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateFinancial(qc, [["assets"], ["asset-month"]]);
         }}
       />
 
@@ -472,10 +494,7 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
               return next;
             });
           }
-          void qc.invalidateQueries({ queryKey: ["accounts"] });
-          void qc.invalidateQueries({ queryKey: ["assets"] });
-          void qc.invalidateQueries({ queryKey: ["asset-month"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateFinancial(qc, [["accounts"], ["assets"], ["asset-month"]]);
         }}
       />
 
@@ -485,9 +504,7 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
         onClose={() => setEditingAsset(null)}
         onSaved={() => {
           setEditingAsset(null);
-          void qc.invalidateQueries({ queryKey: ["assets"] });
-          void qc.invalidateQueries({ queryKey: ["asset-month"] });
-          void qc.invalidateQueries({ queryKey: ["overview"] });
+          void invalidateFinancial(qc, [["assets"], ["asset-month"]]);
         }}
       />
     </div>
@@ -514,9 +531,12 @@ function CreateAccountSheet({
   const [ownerId, setOwnerId] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
   const [initialBalance, setInitialBalance] = useState("");
+  const [contributedKrw, setContributedKrw] = useState("");
+  const [contributedAsOf, setContributedAsOf] = useState(() => todaySeoul());
   const [purpose, setPurpose] = useState("");
   const [excluded, setExcluded] = useState(false);
 
+  const isInvestment = INVESTMENT_ACCOUNT_TYPES.has(accountType);
   const selectedPerson = people?.find((p) => p.id === ownerId);
   useEffect(() => {
     if (selectedPerson) {
@@ -528,6 +548,7 @@ function CreateAccountSheet({
 
   const mutation = useMutation({
     mutationFn: async () => {
+      const cleanContrib = isInvestment ? sanitizeKrwInput(contributedKrw) : "";
       const created = await apiCall(() =>
         apiClient.POST("/api/v1/accounts", {
           body: {
@@ -535,6 +556,12 @@ function CreateAccountSheet({
             account_type: accountType,
             account_number: accountNumber.trim() || null,
             purpose: purpose.trim() || null,
+            ...(cleanContrib !== ""
+              ? {
+                  contributed_krw: cleanContrib,
+                  contributed_as_of: contributedAsOf || todaySeoul(),
+                }
+              : {}),
             asset: {
               name: name.trim(),
               kind: "asset",
@@ -555,7 +582,10 @@ function CreateAccountSheet({
         try {
           await apiCall(() =>
             apiClient.PUT("/api/v1/asset-months/{month}/batch-values", {
-              params: { path: { month } },
+              params: {
+                path: { month },
+                header: { "Idempotency-Key": newIdempotencyKey() },
+              },
               body: {
                 items: [
                   { asset_id: created.asset_id, input_amount_krw: cleanBal, verify_carried: false },
@@ -576,6 +606,7 @@ function CreateAccountSheet({
       setInstitution("");
       setAccountNumber("");
       setInitialBalance("");
+      setContributedKrw("");
       setPurpose("");
       toast(
         hadBalance && !balanceSaved
@@ -687,6 +718,42 @@ function CreateAccountSheet({
             />
           </div>
         </div>
+
+        {isInvestment && (
+          <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 p-3">
+            <div className="space-y-1">
+              <label
+                htmlFor="acc-contrib"
+                className="text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                투자 원금 (납입 총액 · 선택)
+              </label>
+              <input
+                id="acc-contrib"
+                inputMode="numeric"
+                value={formatKrwInputDisplay(contributedKrw)}
+                onChange={(e) => setContributedKrw(sanitizeKrwInput(e.target.value))}
+                placeholder="예: 10,000,000"
+                className="sb-input text-right tabular-nums"
+              />
+            </div>
+            <div className="space-y-1">
+              <label
+                htmlFor="acc-contrib-date"
+                className="text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                원금 기준일
+              </label>
+              <input
+                id="acc-contrib-date"
+                type="date"
+                value={contributedAsOf}
+                onChange={(e) => setContributedAsOf(e.target.value)}
+                className="sb-input"
+              />
+            </div>
+          </div>
+        )}
 
         <div className="space-y-1">
           <label
@@ -968,11 +1035,21 @@ function EditAccountSheet({
   const [ownerId, setOwnerId] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
   const [clearNumber, setClearNumber] = useState(false);
+  const [contributedKrw, setContributedKrw] = useState("");
+  const [contributedAsOf, setContributedAsOf] = useState("");
   const [purpose, setPurpose] = useState("");
   const [excluded, setExcluded] = useState(false);
   const [confirmAction, setConfirmAction] = useState<"delete" | "archive" | null>(null);
+  const [archiveLinkInfo, setArchiveLinkInfo] = useState<{
+    count: number;
+    usageDigest: string | null;
+    requiresConfirmation: boolean;
+  } | null>(null);
+  const latestAccountVersionRef = useRef<number | null>(null);
+  const qc = useQueryClient();
 
   const numberInputRef = useRef<HTMLInputElement>(null);
+  const isInvestment = INVESTMENT_ACCOUNT_TYPES.has(accountType);
 
   useEffect(() => {
     if (!acc) return;
@@ -982,9 +1059,13 @@ function EditAccountSheet({
     setOwnerId(acc.asset.owner_member_id ?? "");
     setAccountNumber("");
     setClearNumber(false);
+    setContributedKrw(acc.contributed_krw ?? "");
+    setContributedAsOf(acc.contributed_as_of ?? todaySeoul());
     setPurpose(acc.purpose ?? "");
     setExcluded(acc.asset.inclusion_status === "excluded");
     setConfirmAction(null);
+    setArchiveLinkInfo(null);
+    latestAccountVersionRef.current = acc.version;
     if (target?.focusNumber) {
       queueMicrotask(() => numberInputRef.current?.focus());
     }
@@ -1000,11 +1081,20 @@ function EditAccountSheet({
       const nextOwnershipKind: "individual" | "joint" = ownerId ? "individual" : "joint";
       const nextOwnerId = ownerId || null;
       const nextInclusion: "included" | "excluded" = excluded ? "excluded" : "included";
+      const cleanContrib = isInvestment ? sanitizeKrwInput(contributedKrw) : "";
+      const nextContrib = cleanContrib !== "" ? cleanContrib : null;
+      const nextContribDate = nextContrib ? contributedAsOf || todaySeoul() : null;
 
       const accountPatch: components["schemas"]["AccountPatch"] = {};
       if (trimmedInst !== acc.institution_name) accountPatch.institution_name = trimmedInst;
       if (accountType !== acc.account_type) accountPatch.account_type = accountType;
       if (trimmedPurpose !== (acc.purpose ?? null)) accountPatch.purpose = trimmedPurpose;
+      if (nextContrib !== (acc.contributed_krw ?? null)) {
+        accountPatch.contributed_krw = nextContrib;
+        accountPatch.contributed_as_of = nextContribDate;
+      } else if (nextContrib && nextContribDate !== (acc.contributed_as_of ?? null)) {
+        accountPatch.contributed_as_of = nextContribDate;
+      }
       if (clearNumber) {
         accountPatch.account_number = null;
       } else if (trimmedNum) {
@@ -1025,15 +1115,18 @@ function EditAccountSheet({
       // IMPORTANT: Patch account BEFORE asset because PATCH /api/v1/assets bumps account.version
       // server-side whenever the asset changes, whereas PATCH /api/v1/accounts leaves asset.version intact.
       if (accountChanged) {
-        await apiCall(() =>
+        const currentAccVersion = latestAccountVersionRef.current ?? acc.version;
+        const updatedAcc = await apiCall(() =>
           apiClient.PATCH("/api/v1/accounts/{account_id}", {
             params: {
               path: { account_id: acc.id },
-              header: { "If-Match": `"${acc.version}"` },
+              header: { "If-Match": `"${currentAccVersion}"` },
             },
             body: accountPatch,
           }),
         );
+        latestAccountVersionRef.current = updatedAcc.version;
+        void qc.invalidateQueries({ queryKey: ["accounts"] });
       }
 
       if (assetChanged) {
@@ -1070,7 +1163,7 @@ function EditAccountSheet({
         apiClient.DELETE("/api/v1/accounts/{account_id}", {
           params: {
             path: { account_id: acc.id },
-            header: { "If-Match": `"${acc.version}"` },
+            header: { "If-Match": `"${latestAccountVersionRef.current ?? acc.version}"` },
           },
         }),
       );
@@ -1082,24 +1175,49 @@ function EditAccountSheet({
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
 
+  const prepareArchive = async () => {
+    if (!acc) return;
+    setConfirmAction("archive");
+    try {
+      const links = await apiCall(() =>
+        apiClient.GET("/api/v1/accounts/{resource_id}/payment-links", {
+          params: { path: { resource_id: acc.id }, query: { as_of_date: todaySeoul() } },
+        }),
+      );
+      const count =
+        (links.rules?.items?.length ?? 0) +
+        (links.obligations?.items?.length ?? 0) +
+        (links.cards?.items?.filter((c) => c.active_for_closure).length ?? 0);
+      setArchiveLinkInfo({
+        count,
+        usageDigest: links.usage_digest,
+        requiresConfirmation: links.requires_confirmation,
+      });
+    } catch {
+      setArchiveLinkInfo({ count: 0, usageDigest: null, requiresConfirmation: false });
+    }
+  };
+
   const archiveMutation = useMutation({
     mutationFn: async () => {
       if (!acc) return;
       const endedOn = todaySeoul();
-      let closureAck = false;
-      let usageDigest: string | null = null;
-      try {
-        const links = await apiCall(() =>
-          apiClient.GET("/api/v1/accounts/{resource_id}/payment-links", {
-            params: { path: { resource_id: acc.id }, query: { as_of_date: endedOn } },
-          }),
-        );
-        if (links.requires_confirmation) {
-          closureAck = true;
-          usageDigest = links.usage_digest;
+      let closureAck = archiveLinkInfo?.requiresConfirmation ?? false;
+      let usageDigest = archiveLinkInfo?.usageDigest ?? null;
+      if (!archiveLinkInfo) {
+        try {
+          const links = await apiCall(() =>
+            apiClient.GET("/api/v1/accounts/{resource_id}/payment-links", {
+              params: { path: { resource_id: acc.id }, query: { as_of_date: endedOn } },
+            }),
+          );
+          if (links.requires_confirmation) {
+            closureAck = true;
+            usageDigest = links.usage_digest;
+          }
+        } catch {
+          // Proceed with default closure_ack=false if lookup fails.
         }
-      } catch {
-        // Proceed with default closure_ack=false if payment-links lookup is unavailable.
       }
       await apiCall(() =>
         apiClient.POST("/api/v1/assets/{asset_id}/archive", {
@@ -1139,11 +1257,9 @@ function EditAccountSheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label
-            htmlFor="eacc-num"
-            className="text-xs font-semibold text-[var(--text-secondary)]"
-          >
-            계좌번호 {acc.has_number ? "(새 번호 입력 시 교체 · 암호화)" : "(추가 · 서버 암호화 저장)"}
+          <label htmlFor="eacc-num" className="text-xs font-semibold text-[var(--text-secondary)]">
+            계좌번호{" "}
+            {acc.has_number ? "(새 번호 입력 시 교체 · 암호화)" : "(추가 · 서버 암호화 저장)"}
           </label>
           <input
             ref={numberInputRef}
@@ -1240,6 +1356,42 @@ function EditAccountSheet({
           <OwnerSelect id="eacc-owner" people={people} value={ownerId} onChange={setOwnerId} />
         </div>
 
+        {isInvestment && (
+          <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 p-3">
+            <div className="space-y-1">
+              <label
+                htmlFor="eacc-contrib"
+                className="text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                투자 원금 (납입 총액)
+              </label>
+              <input
+                id="eacc-contrib"
+                inputMode="numeric"
+                value={formatKrwInputDisplay(contributedKrw)}
+                onChange={(e) => setContributedKrw(sanitizeKrwInput(e.target.value))}
+                placeholder="비워두면 수익률 미계산"
+                className="sb-input text-right tabular-nums"
+              />
+            </div>
+            <div className="space-y-1">
+              <label
+                htmlFor="eacc-contrib-date"
+                className="text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                원금 기준일
+              </label>
+              <input
+                id="eacc-contrib-date"
+                type="date"
+                value={contributedAsOf}
+                onChange={(e) => setContributedAsOf(e.target.value)}
+                className="sb-input"
+              />
+            </div>
+          </div>
+        )}
+
         <div className="space-y-1">
           <label
             htmlFor="eacc-purpose"
@@ -1293,12 +1445,16 @@ function EditAccountSheet({
                 onClick={() => archiveMutation.mutate()}
                 className="sb-btn-secondary !min-h-9 !px-3 text-xs text-[var(--warning)]"
               >
-                {archiveMutation.isPending ? "처리 중..." : "사용 종료 확인"}
+                {archiveMutation.isPending
+                  ? "처리 중..."
+                  : archiveLinkInfo && archiveLinkInfo.count > 0
+                    ? `연결 ${archiveLinkInfo.count}건 확인 · 보관`
+                    : "사용 종료 확인"}
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() => setConfirmAction("archive")}
+                onClick={() => void prepareArchive()}
                 className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--text-muted)]"
               >
                 <Archive className="h-3.5 w-3.5" /> 사용 종료
@@ -1678,17 +1834,20 @@ function MonthlyBatchSection({
     return list;
   }, [monthQuery.data, assetsQuery.data, ownerFilter, prevByAssetId]);
 
-  const dirtyCount = Object.keys(draftValues).length + Object.keys(verifiedCarried).length;
+  const dirtyCount = new Set([...Object.keys(draftValues), ...Object.keys(verifiedCarried)]).size;
 
   const batchMutation = useMutation({
     mutationFn: async (confirmAfter: boolean) => {
       const items: components["schemas"]["MonthBatchValueItem"][] = [];
       const seen = new Set<string>();
+      const rowMap = new Map(rows.map((r) => [r.assetId, r]));
       for (const [assetId, raw] of Object.entries(draftValues)) {
         seen.add(assetId);
         const clean = sanitizeKrwInput(raw);
         if (clean !== "") {
           items.push({ asset_id: assetId, input_amount_krw: clean, verify_carried: false });
+        } else if (rowMap.get(assetId)?.savedAmount !== null) {
+          items.push({ asset_id: assetId, input_amount_krw: null, verify_carried: false });
         }
       }
       for (const [assetId, carry] of Object.entries(verifiedCarried)) {
@@ -1701,9 +1860,48 @@ function MonthlyBatchSection({
           }
         }
       }
+      if (items.length === 0 && confirmAfter) {
+        let revId = monthQuery.data?.revision_id;
+        let revVersion = monthQuery.data?.version;
+        if (!revId || revVersion === undefined) {
+          const created = await apiCall(() =>
+            apiClient.POST("/api/v1/asset-months/{month}/draft", {
+              params: {
+                path: { month },
+                header: { "Idempotency-Key": newIdempotencyKey() },
+              },
+              body: { copy_previous: false },
+            }),
+          );
+          revId = created.revision_id;
+          revVersion = created.version;
+        }
+        return apiCall(() =>
+          apiClient.POST("/api/v1/asset-months/{month}/confirm", {
+            params: {
+              path: { month },
+              header: {
+                "If-Match": `"${revVersion}"`,
+                "Idempotency-Key": newIdempotencyKey(),
+              },
+            },
+            body: {
+              revision_id: revId,
+              acknowledge_non_month_end_dates: true,
+              acknowledge_scope_change: true,
+            },
+          }),
+        );
+      }
       return apiCall(() =>
         apiClient.PUT("/api/v1/asset-months/{month}/batch-values", {
-          params: { path: { month } },
+          params: {
+            path: { month },
+            header: {
+              ...(monthQuery.data ? { "If-Match": `"${monthQuery.data.version}"` } : {}),
+              "Idempotency-Key": newIdempotencyKey(),
+            },
+          },
           body: {
             items,
             confirm: confirmAfter,
@@ -1714,10 +1912,7 @@ function MonthlyBatchSection({
     onSuccess: (_data, confirmAfter) => {
       setDraftValues({});
       setVerifiedCarried({});
-      void qc.invalidateQueries({ queryKey: ["asset-month", month] });
-      void qc.invalidateQueries({ queryKey: ["overview"] });
-      void qc.invalidateQueries({ queryKey: ["trends"] });
-      void qc.invalidateQueries({ queryKey: ["comparison"] });
+      void invalidateFinancial(qc, [["asset-month", month]]);
       toast(
         confirmAfter ? `${formatMonthKo(month)}을 마감 저장했어요.` : "변경사항을 일괄 저장했어요.",
       );
@@ -1740,7 +1935,7 @@ function MonthlyBatchSection({
       );
     },
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["asset-month", month] });
+      void invalidateFinancial(qc, [["asset-month", month]]);
       toast("마감을 열었어요. 이제 금액을 수정할 수 있어요.");
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
@@ -1944,29 +2139,33 @@ function LiveComparisonSection({
     setFromMonth(shiftMonth(month, -1));
   }, [month]);
 
+  const validRange = Boolean(fromMonth && toMonth && fromMonth < toMonth);
   const query = useQuery({
-    queryKey: ["comparison", fromMonth, toMonth],
+    queryKey: ["comparison", fromMonth, toMonth, ownerFilter],
+    enabled: validRange,
     queryFn: () =>
       apiCall(() =>
         apiClient.GET("/api/v1/household-comparison", {
-          params: { query: { from: fromMonth, to: toMonth } },
+          params: {
+            query: {
+              from: fromMonth,
+              to: toMonth,
+              ...(ownerFilter === "joint"
+                ? { ownership_kind: "joint" as const }
+                : ownerFilter !== "all"
+                  ? { owner_member_id: ownerFilter }
+                  : {}),
+            },
+          },
         }),
       ),
   });
 
-  if (query.isLoading) return <PageSkeleton />;
-  if (query.isError) {
-    return (
-      <ErrorBanner message={errorMessageKo(query.error)} onRetry={() => void query.refetch()} />
-    );
-  }
   const data = query.data;
-  if (!data) return null;
-
-  const items = data.items.filter((it) =>
+  const items = (data?.items ?? []).filter((it) =>
     ownerMatches(ownerFilter, it.owner_member_id, it.ownership_kind),
   );
-  const deltaBig = parseKrwBigInt(data.net_delta_krw);
+  const deltaBig = parseKrwBigInt(data?.net_delta_krw);
 
   return (
     <div className="space-y-4">
@@ -1995,81 +2194,95 @@ function LiveComparisonSection({
           </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="sb-card-subtle p-3.5">
-            <p className="text-xs text-[var(--text-muted)]">
-              {formatMonthKo(data.from_month)} {!data.from_confirmed && "(작성 중)"}
-            </p>
-            <p className="mt-1 text-lg font-extrabold text-[var(--text)] tabular-nums">
-              {formatKrw(data.from_net_assets_krw)}
-            </p>
-          </div>
-          <div className="sb-card-subtle p-3.5">
-            <p className="text-xs text-[var(--text-muted)]">
-              {formatMonthKo(data.to_month)} {!data.to_confirmed && "(작성 중)"}
-            </p>
-            <p className="mt-1 text-lg font-extrabold text-[var(--text)] tabular-nums">
-              {formatKrw(data.to_net_assets_krw)}
-            </p>
-          </div>
-          <div className="sb-card-subtle p-3.5">
-            <p className="text-xs text-[var(--text-muted)]">순자산 증감</p>
-            <p
-              className={`mt-1 text-lg font-extrabold tabular-nums ${
-                deltaBig > 0n
-                  ? "text-[var(--positive)]"
-                  : deltaBig < 0n
-                    ? "text-[var(--danger)]"
-                    : "text-[var(--text)]"
-              }`}
-            >
-              {formatKrwSigned(data.net_delta_krw)}
-              {data.change_percent ? ` (${data.change_percent}%)` : ""}
-            </p>
-          </div>
-        </div>
-      </div>
+        {!validRange && (
+          <ErrorBanner message="비교 시작 월은 기준 월보다 이전 달로 선택해 주세요." />
+        )}
+        {validRange && query.isLoading && <PageSkeleton />}
+        {validRange && query.isError && (
+          <ErrorBanner message={errorMessageKo(query.error)} onRetry={() => void query.refetch()} />
+        )}
 
-      <div className="sb-card divide-y divide-[var(--border)]/70">
-        {items.length === 0 ? (
-          <div className="p-8 text-center text-sm text-[var(--text-muted)]">
-            비교할 항목이 없어요.
-          </div>
-        ) : (
-          items.map((item) => {
-            const d = parseKrwBigInt(item.net_assets_delta_krw);
-            return (
-              <div
-                key={item.asset_id}
-                className="flex items-center justify-between gap-3 px-4 py-3 text-sm"
+        {validRange && data && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="sb-card-subtle p-3.5">
+              <p className="text-xs text-[var(--text-muted)]">
+                {formatMonthKo(data.from_month)} {!data.from_confirmed && "(작성 중)"}
+              </p>
+              <p className="mt-1 text-lg font-extrabold text-[var(--text)] tabular-nums">
+                {data.from_net_assets_krw !== null
+                  ? formatKrw(data.from_net_assets_krw)
+                  : "기록 없음"}
+              </p>
+            </div>
+            <div className="sb-card-subtle p-3.5">
+              <p className="text-xs text-[var(--text-muted)]">
+                {formatMonthKo(data.to_month)} {!data.to_confirmed && "(작성 중)"}
+              </p>
+              <p className="mt-1 text-lg font-extrabold text-[var(--text)] tabular-nums">
+                {data.to_net_assets_krw !== null ? formatKrw(data.to_net_assets_krw) : "기록 없음"}
+              </p>
+            </div>
+            <div className="sb-card-subtle p-3.5">
+              <p className="text-xs text-[var(--text-muted)]">순자산 증감</p>
+              <p
+                className={`mt-1 text-lg font-extrabold tabular-nums ${
+                  deltaBig > 0n
+                    ? "text-[var(--positive)]"
+                    : deltaBig < 0n
+                      ? "text-[var(--danger)]"
+                      : "text-[var(--text)]"
+                }`}
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate font-semibold text-[var(--text)]">{item.name}</span>
-                    <Badge tone="neutral">
-                      {personLabel(people, item.owner_member_id, item.ownership_kind)}
-                    </Badge>
-                  </div>
-                  <p className="mt-0.5 text-xs text-[var(--text-muted)] tabular-nums">
-                    {formatKrw(item.from_amount_krw)} → {formatKrw(item.to_amount_krw)}
-                  </p>
-                </div>
-                <span
-                  className={`shrink-0 font-bold tabular-nums ${
-                    d > 0n
-                      ? "text-[var(--positive)]"
-                      : d < 0n
-                        ? "text-[var(--danger)]"
-                        : "text-[var(--text-muted)]"
-                  }`}
-                >
-                  {formatKrwSigned(item.net_assets_delta_krw)}
-                </span>
-              </div>
-            );
-          })
+                {data.net_delta_krw !== null ? formatKrwSigned(data.net_delta_krw) : "—"}
+                {data.change_percent ? ` (${data.change_percent}%)` : ""}
+              </p>
+            </div>
+          </div>
         )}
       </div>
+
+      {validRange && data && (
+        <div className="sb-card divide-y divide-[var(--border)]/70">
+          {items.length === 0 ? (
+            <div className="p-8 text-center text-sm text-[var(--text-muted)]">
+              비교할 항목이 없어요.
+            </div>
+          ) : (
+            items.map((item) => {
+              const d = parseKrwBigInt(item.net_assets_delta_krw);
+              return (
+                <div
+                  key={item.asset_id}
+                  className="flex items-center justify-between gap-3 px-4 py-3 text-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate font-semibold text-[var(--text)]">{item.name}</span>
+                      <Badge tone="neutral">
+                        {personLabel(people, item.owner_member_id, item.ownership_kind)}
+                      </Badge>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[var(--text-muted)] tabular-nums">
+                      {formatKrw(item.from_amount_krw)} → {formatKrw(item.to_amount_krw)}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 font-bold tabular-nums ${
+                      d > 0n
+                        ? "text-[var(--positive)]"
+                        : d < 0n
+                          ? "text-[var(--danger)]"
+                          : "text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {formatKrwSigned(item.net_assets_delta_krw)}
+                  </span>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
 
       <div className="flex justify-end">
         <button type="button" onClick={() => void query.refetch()} className="sb-btn-ghost text-xs">

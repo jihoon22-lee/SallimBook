@@ -114,9 +114,19 @@ TARGETS = {
         "/assets/months/{month}?revision={revision}",
     ),
     "recurring_rule": ("recurring_rules", (), None, "/fixed-payments/rules/{id}"),
+    "expense_plan_check": ("expense_plan_checks", (), "period_month", "/living?tab=calendar"),
+    "expected_income": ("expected_incomes", (), "label", "/living?tab=income"),
+    "bonus_award": ("bonus_awards", (), "award_kind", "/living?tab=income"),
     "cash_record": ("cash_records", (), "period_month", None),
     "income_conversion": ("income_conversions", (), None, "/income"),
     "household_person": ("household_people", (), "display_name", "/settings/people"),
+    "document": ("documents", (), "original_name", None),
+    "document_link": (
+        "document_links",
+        (("document_id", "documents"),),
+        "original_name",
+        None,
+    ),
 }
 BUSINESS_TYPES = frozenset(TARGETS)
 

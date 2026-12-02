@@ -1,5 +1,47 @@
 # 변경 기록
 
+## 2.1.0 — 안정성·정확성·운영·Android 전반 고도화 (2026-12)
+
+v2 전면 개편 이후 실사용 피드백과 4-도메인 교차 감사를 바탕으로 백엔드 불변식, 프론트엔드 UX/CRUD, Android 네이티브 브리지, 운영·보안을 전반적으로 정비했습니다.
+
+- **백엔드 불변식·정확성**:
+  - 연간 결산(`GET /api/v1/reports/annual`)에서 보험금 실제 수령(`insurance_receipt`) 집계 누락, 카드 `started_on` 미래 연도 포함, 음수 순자산 증감 0원 클램핑 수정.
+  - 월말 일괄 잔액 저장(`PUT /api/v1/asset-months/{month}/batch-values`)에 `If-Match` 낙관적 잠금, `Idempotency-Key` 멱등성, 마감월 재개방 감사 이력(`action="reopen"`), 부적격 자산 행 정리 보강.
+  - 지출 캘린더(`GET /api/v1/expense-plans/calendar`)의 다개월 주기(`interval_count > 1`)·일 단위(`days`) 다중 회차(`occurrence_dates`)·유효기간(`[effective_from, effective_until)`) 정확도 개선 및 납부 체크 동시성(`before_version`)·활성 대상자 검증 보강.
+  - 보험 빠른 방문(`quick-visit`) 멱등성 지원 및 읽기 스냅샷(`REPEATABLE READ`) 적용, 첨부파일 서버 측 크기 제한(이미지 15 MiB / PDF 50 MiB) 및 가계 할당량(1 GiB, 전역 4 GiB) 상향, 첨부 다운로드 lock-free 조회.
+  - ZIP 전체 내보내기(`POST /api/v1/exports`)를 일반 로그인 세션에서 바로 실행할 수 있도록 개선(5분 재로그인 강제 해제)하고 읽기용 HTML에서 비로그인 가족(`household_people`) 이름 표시 보강.
+- **프론트엔드 UX · CRUD · 오프라인**:
+  - FastAPI 422 `FieldError`·네트워크·충돌 오류 한국어 메시지 통일, `BottomSheet`/`GlobalSearchModal` 포커스 트랩·접근성 보강, 목록 검색 `?focus=` 하이라이트 연결.
+  - 보험 사건 워크스페이스 전면 보완: 청구 상태 라벨(`reviewing`/`decided`/`closed`) 수정, `RecordPayoutSheet` 금액 지우기/재입력 수정, 사건·진료노드·의료비·청구·수령 전 항목 수정/삭제 및 `EditCaseSheet` `diagnosis_note` 보존.
+  - 연간 결산 상여 이중 합산 제거, 월말 마감 0건 편집 시 직접 마감 지원, 가전·소모품 수동 주기·재고 기준 `0`·주문 제출/취소 확인 보강.
+  - 설정 화면에 비밀번호 변경·연결 기기 목록/다른 기기 로그아웃·패스키 목록/해제·인앱 비밀번호 재인증 모달(`runWithReauth`)·Android 옵트인 리마인더 토글 추가.
+  - 콜드 스타트 오프라인 읽기 전용 모드(비민감 회원 스냅샷 + IndexedDB 캐시, 앱 잠금 존중, 민감 평문 제외).
+- **Android 네이티브 (v2.1.0 · `versionCode 26`)**:
+  - OkHttp 스트리밍 파일 다운로드(`Downloads/SallimBook` `MediaStore.Downloads`) 및 열기/공유 토스트 액션, 카메라 영수증 촬영(`FileProvider`).
+  - 앱 잠금 생체 인증 라이프사이클 안정화(유예 변경 시 불필요 잠금 제거, `DEVICE_CREDENTIAL` 전환 시 프롬프트 유지, 오프라인/오류 상태 구분), `RefreshStore` 일시 오류 시 토큰 보호.
+  - 옵트인 로컬 알림 리마인더(`BOOT_COMPLETED` 재등록 + 탭 딥링크 + 빈 목록 자동 취소), 민감 클립보드 60초 자동 삭제, 홈 위젯 다크 모드 및 로그아웃 시 초기화.
+- **운영 · 의존성 보안 · CI 정리**:
+  - 사문화된 v1 ClamAV/CVD 코드(`infra/documents/`, `ops/cvd_retention.py`, `ops/inspector_probe.py`) 및 `cvd-refresh.timer` 완전 제거.
+  - 매일 `04:00 Asia/Seoul` 고아 첨부파일 정리 타이머(`document-cleanup.timer`) 추가, API 컨테이너 메모리 한도 `1024m` 상향, `ops/backup.py` `MAX_OBJECT` 50 MiB 지원, `ops/recovery.py` `card_stored_details` 복호화 검증 반영, `web`/`public`/`node` Compose healthcheck 추가.
+  - `react-router` `7.18.7` 및 개발 의존성 취약점 패치(`pnpm audit` 취약점 0건).
+
+---
+
+## 2.0.3 — 세션 유지 기간 연장 (2026-12)
+
+- 웹 세션 만료를 30일 미사용 / 최대 90일 슬라이딩 연장, Android 리프레시 토큰을 90일 슬라이딩 연장으로 확대하고 일시 네트워크 오류 시 로컬 세션 보존.
+
+## 2.0.2 — 계좌번호 수정 충돌 및 실사용 수정 (2026-12)
+
+- 계좌번호 미등록 계좌에 번호 추가 및 이름 동시 수정 시 `PATCH /accounts` 선행 호출로 409 버전 충돌 해결.
+- 카드번호 4자리 그룹 마스킹 및 `X-SallimBook-People` 헤더·문서 업로드·ZIP 내보내기 실사용 버그 수정.
+
+## 2.0.1 — 계좌번호 입력·자산 지분 단순화 (2026-12)
+
+- 계좌 등록/수정 시 계좌번호 직접 입력·열람 지원, 자산 등록 UI에서 불필요한 가계 지분 항목 단순화.
+
+---
+
 ## 2.0.0 — v2 전면 개편 (2026-12)
 
 부부 실사용 피로도를 낮추고 성능·품질·디자인을 한 단계 끌어올린 전면 개편입니다. ([v2 전면 개편 ADR](docs/adr/v2-pragmatic-household-architecture.md))

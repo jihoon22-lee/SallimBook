@@ -245,6 +245,29 @@ fi
             "-v", str(proxy_fixture) + ":/etc/caddy/Caddyfile:ro",
             web_image, "-c", identity_script,
         ])
+        adapted = json.loads(
+            subprocess.run(
+                isolated + [
+                    "--read-only", "--entrypoint", "caddy",
+                    "-v", str(output / "private.Caddyfile") + ":/etc/caddy/Caddyfile:ro",
+                    web_image, "adapt", "--config", "/etc/caddy/Caddyfile",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+        )
+        limits = {}
+        for route in adapted["apps"]["http"]["servers"]["srv0"]["routes"]:
+            paths = [p for m in route.get("match", []) for p in m.get("path", [])]
+            for h in route.get("handle", []):
+                for sub in h.get("routes", []):
+                    for sh in sub.get("handle", []):
+                        if sh.get("handler") == "request_body":
+                            for p in paths:
+                                limits[p] = sh["max_size"]
+        assert limits.get("/api/v1/documents/*/content") == 55_000_000, limits
+        assert limits.get("/api/*") == 2_000_000, limits
         serve = json.loads((output / "node/serve.json").read_text())
         expected_ports = {manifest["fqdn"] + ":443"}
         if app_funnel:

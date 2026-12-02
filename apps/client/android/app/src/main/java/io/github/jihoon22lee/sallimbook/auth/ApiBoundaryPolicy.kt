@@ -13,7 +13,7 @@ import java.net.URI
 internal object ApiBoundaryPolicy {
     const val MAX_JSON_REQUEST_BYTES = 2 * 1024 * 1024
     const val MAX_JSON_RESPONSE_BYTES = 10 * 1024 * 1024
-    const val MAX_BINARY_BYTES = 55 * 1024 * 1024
+    const val MAX_BINARY_BYTES = 64 * 1024 * 1024
 
     private val ALLOWED_METHODS = setOf("GET", "POST", "PUT", "PATCH", "DELETE")
     private val ALLOWED_REQUEST_HEADERS = mapOf(

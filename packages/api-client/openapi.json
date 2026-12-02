@@ -894,14 +894,14 @@
             "type": "string"
           },
           "net_medical_krw": {
-            "maxLength": 20,
-            "pattern": "^(0|[1-9][0-9]{0,19})$",
+            "maxLength": 21,
+            "pattern": "^(0|-?[1-9][0-9]{0,19})$",
             "title": "Net Medical Krw",
             "type": "string"
           },
           "net_received_krw": {
-            "maxLength": 20,
-            "pattern": "^(0|[1-9][0-9]{0,19})$",
+            "maxLength": 21,
+            "pattern": "^(0|-?[1-9][0-9]{0,19})$",
             "title": "Net Received Krw",
             "type": "string"
           },
@@ -9794,20 +9794,34 @@
             "$ref": "#/components/schemas/ComparisonFilters"
           },
           "from_assets_krw": {
-            "maxLength": 20,
-            "pattern": "^(0|[1-9][0-9]{0,19})$",
-            "title": "From Assets Krw",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(0|[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Assets Krw"
           },
           "from_confirmed": {
             "title": "From Confirmed",
             "type": "boolean"
           },
           "from_liabilities_krw": {
-            "maxLength": 20,
-            "pattern": "^(0|[1-9][0-9]{0,19})$",
-            "title": "From Liabilities Krw",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(0|[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Liabilities Krw"
           },
           "from_month": {
             "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
@@ -9815,10 +9829,17 @@
             "type": "string"
           },
           "from_net_assets_krw": {
-            "maxLength": 21,
-            "pattern": "^(0|-?[1-9][0-9]{0,19})$",
-            "title": "From Net Assets Krw",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 21,
+                "pattern": "^(0|-?[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Net Assets Krw"
           },
           "items": {
             "items": {
@@ -9828,26 +9849,47 @@
             "type": "array"
           },
           "net_delta_krw": {
-            "maxLength": 21,
-            "pattern": "^(0|-?[1-9][0-9]{0,19})$",
-            "title": "Net Delta Krw",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 21,
+                "pattern": "^(0|-?[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Delta Krw"
           },
           "to_assets_krw": {
-            "maxLength": 20,
-            "pattern": "^(0|[1-9][0-9]{0,19})$",
-            "title": "To Assets Krw",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(0|[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Assets Krw"
           },
           "to_confirmed": {
             "title": "To Confirmed",
             "type": "boolean"
           },
           "to_liabilities_krw": {
-            "maxLength": 20,
-            "pattern": "^(0|[1-9][0-9]{0,19})$",
-            "title": "To Liabilities Krw",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(0|[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Liabilities Krw"
           },
           "to_month": {
             "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
@@ -9855,10 +9897,17 @@
             "type": "string"
           },
           "to_net_assets_krw": {
-            "maxLength": 21,
-            "pattern": "^(0|-?[1-9][0-9]{0,19})$",
-            "title": "To Net Assets Krw",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 21,
+                "pattern": "^(0|-?[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Net Assets Krw"
           }
         },
         "required": [
@@ -23587,6 +23636,38 @@
               "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
               "title": "Month",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           }
         ],

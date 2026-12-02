@@ -15,6 +15,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.io.StringReader
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,6 +27,13 @@ internal class RawHttpResponse(
     val headers: Map<String, String>,
     val bodyBytes: ByteArray,
     val contentType: String?,
+)
+
+internal class StreamDownloadResponse(
+    val status: Int,
+    val headers: Map<String, String>,
+    val contentType: String?,
+    val bytesWritten: Long,
 )
 
 /** 503 Retry-After follow-ups must not resend a rotating credential, even with retries off. */
@@ -64,7 +72,7 @@ internal fun accountHttpClient(timeoutSeconds: Long = 15): OkHttpClient = OkHttp
 internal class NativeAuthHttp(
     private val origin: String,
     private val client: OkHttpClient = accountHttpClient(15),
-    private val transferClient: OkHttpClient = accountHttpClient(60),
+    private val transferClient: OkHttpClient = accountHttpClient(180),
 ) {
     companion object { const val REFRESH_PATH = "/api/v1/auth/native/refresh" }
 
@@ -158,6 +166,91 @@ internal class NativeAuthHttp(
                     headers = ApiBoundaryPolicy.sanitizeResponseHeaders(response.headers),
                     bodyBytes = out.toByteArray(),
                     contentType = response.header("Content-Type"),
+                )
+            }
+        } catch (failure: AuthFailure) {
+            throw failure
+        } catch (_: IOException) {
+            throw AuthFailure(AuthCode.NETWORK_UNAVAILABLE)
+        } catch (_: Exception) {
+            throw AuthFailure(AuthCode.NETWORK_UNAVAILABLE)
+        } finally {
+            gate.releaseNetworkCancellation()
+        }
+    }
+
+    /** Streaming download transport writing directly to an OutputStream without buffering in RAM. */
+    fun rawStreamDownload(
+        method: String,
+        path: String,
+        requestHeaders: Map<String, String>,
+        bodyBytes: ByteArray?,
+        contentType: String?,
+        accessToken: String?,
+        gate: ForegroundRequest,
+        maxResponseBytes: Long,
+        openSink: (status: Int, headers: Map<String, String>, contentType: String?) -> OutputStream?,
+    ): StreamDownloadResponse {
+        gate.checkHttp(method, path)
+        if (AuthPolicy.apiOrigin(origin) == null) throw AuthFailure(AuthCode.AUTH_UNAVAILABLE)
+        try {
+            val body = when {
+                bodyBytes != null -> OneShotAuthBody(
+                    bodyBytes,
+                    contentType ?: "application/json; charset=utf-8",
+                ) { gate.checkHttp(method, path) }
+                method in setOf("POST", "PUT", "PATCH") -> OneShotAuthBody(
+                    byteArrayOf(),
+                    contentType ?: "application/json; charset=utf-8",
+                ) { gate.checkHttp(method, path) }
+                else -> null
+            }
+            val builder = Request.Builder()
+                .url(origin + path)
+                .method(method, body)
+                .header("X-SallimBook-Native", "1")
+            if ("Accept" !in requestHeaders) builder.header("Accept", "*/*")
+            if (accessToken != null) builder.header("Authorization", "Bearer $accessToken")
+            for ((k, v) in requestHeaders) {
+                if (k.equals("Content-Type", ignoreCase = true)) continue
+                builder.header(k, v)
+            }
+            val request = builder.build()
+            gate.checkHttp(method, path)
+            val call = transferClient.newCall(request)
+            gate.bindNetworkCancellation { call.cancel() }
+            return call.execute().use { response ->
+                val status = response.code
+                if (status in 300..399) throw AuthFailure(AuthCode.ACCESS_DENIED)
+                val headers = ApiBoundaryPolicy.sanitizeResponseHeaders(response.headers)
+                val respContentType = response.header("Content-Type")
+                var totalWritten = 0L
+                if (status in 200..299 && status != 204) {
+                    val sink = openSink(status, headers, respContentType)
+                    if (sink != null) {
+                        sink.use { out ->
+                            response.body.byteStream().use { stream ->
+                                val buffer = ByteArray(16 * 1024)
+                                while (true) {
+                                    val count = stream.read(buffer)
+                                    if (count < 0) break
+                                    totalWritten += count
+                                    if (totalWritten > maxResponseBytes) {
+                                        throw AuthFailure(AuthCode.NETWORK_UNAVAILABLE)
+                                    }
+                                    out.write(buffer, 0, count)
+                                }
+                            }
+                            out.flush()
+                        }
+                    }
+                }
+                gate.checkHttp(method, path)
+                StreamDownloadResponse(
+                    status = status,
+                    headers = headers,
+                    contentType = respContentType,
+                    bytesWritten = totalWritten,
                 )
             }
         } catch (failure: AuthFailure) {

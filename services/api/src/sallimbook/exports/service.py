@@ -1,7 +1,6 @@
 """Read one PostgreSQL snapshot, then authorize issuance in a fresh transaction."""
 
 from dataclasses import dataclass
-from datetime import timedelta
 
 from sqlalchemy import Text, cast, select, text
 from sqlalchemy.exc import DBAPIError
@@ -56,7 +55,7 @@ def _authorize(session, principal, token, budget):
             principal,
             auth,
             devices[principal.device_id],
-            recent_login=grant is None,
+            recent_login=False,
         )
         if grant is not None and (
             grant.expires_at <= now or (grant.consumed_at is not None and not consumed)
@@ -68,7 +67,8 @@ def _authorize(session, principal, token, budget):
     deadlines = [budget.issuance_deadline, auth.expires_at]
     if auth.access_expires_at is not None:
         deadlines.append(auth.access_expires_at)
-    deadlines.append(grant.expires_at if grant else auth.authenticated_at + timedelta(minutes=5))
+    if grant is not None:
+        deadlines.append(grant.expires_at)
     return grant, recheck, min(deadlines)
 
 

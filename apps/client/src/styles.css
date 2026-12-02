@@ -33,6 +33,8 @@
   --shadow-card: 0 1px 2px rgba(16, 24, 23, 0.04), 0 4px 12px rgba(16, 24, 23, 0.03);
   --shadow-sheet: 0 20px 50px rgba(16, 24, 23, 0.18);
   --nav-bg: rgba(255, 255, 255, 0.92);
+  --toast-bg: #191f28;
+  --toast-border: rgba(255, 255, 255, 0.08);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -59,6 +61,8 @@
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.22), 0 4px 16px rgba(0, 0, 0, 0.16);
     --shadow-sheet: 0 24px 60px rgba(0, 0, 0, 0.55);
     --nav-bg: rgba(24, 34, 33, 0.94);
+    --toast-bg: #202c2b;
+    --toast-border: #394d4a;
   }
 }
 
@@ -86,6 +90,8 @@
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.22), 0 4px 16px rgba(0, 0, 0, 0.16);
   --shadow-sheet: 0 24px 60px rgba(0, 0, 0, 0.55);
   --nav-bg: rgba(24, 34, 33, 0.94);
+  --toast-bg: #202c2b;
+  --toast-border: #394d4a;
 }
 
 :root[data-theme="light"] {
@@ -276,7 +282,11 @@
   border-radius: 0.75rem;
 }
 
-/* Safe area bottom padding for mobile nav */
+/* Safe area padding for Android 15/16 edge-to-edge cutouts & mobile bottom nav */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, var(--safe-area-inset-top, 0px));
+}
+
 .pb-safe {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, var(--safe-area-inset-bottom, 0px)));
 }

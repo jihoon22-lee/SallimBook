@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from sallimbook.cashflow.schemas import InputModel, Reason
-from sallimbook.documents.models import MAX_DOCUMENT_BYTES
+from sallimbook.documents.models import MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES
 from sallimbook.insurance.schemas import EntityResponse
 
 type DocumentKind = Literal[
@@ -57,6 +57,8 @@ class DocumentCreate(InputModel):
         }
         if "." not in name or name.rsplit(".", 1)[1].lower() not in extensions[self.mime_type]:
             raise ValueError("The filename extension must match the declared document type")
+        if self.mime_type != "application/pdf" and self.size_bytes > MAX_IMAGE_BYTES:
+            raise ValueError("Image attachments must be 15 MiB or smaller")
         return self
 
 

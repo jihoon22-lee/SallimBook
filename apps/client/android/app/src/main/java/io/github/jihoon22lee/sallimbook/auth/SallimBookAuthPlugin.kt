@@ -1,23 +1,31 @@
 package io.github.jihoon22lee.sallimbook.auth
 
+import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.os.SystemClock
 import androidx.activity.result.ActivityResult
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import io.github.jihoon22lee.sallimbook.MainActivity
 import io.github.jihoon22lee.sallimbook.reminders.ReminderScheduler
 import io.github.jihoon22lee.sallimbook.widget.SallimWidgetProvider
@@ -26,12 +34,22 @@ import org.json.JSONObject
 /**
  * Slim v2 Capacitor plugin:
  * - Native Keystore session auth (login, onboarding, passkeys, logout)
- * - Single generic parallel `apiRequest` HTTP proxy (up to 16 concurrent calls)
+ * - Single generic parallel `apiRequest` HTTP proxy (up to 32 concurrent calls) + streaming download
  * - Optional biometric App Lock settings (default OFF)
- * - Native helpers: sensitive clipboard, local reminder scheduling, home widget sync
+ * - Native helpers: sensitive clipboard (60s auto-clear), local reminder scheduling, home widget sync, deep links
  */
-@CapacitorPlugin(name = "SallimBookAuth")
+@CapacitorPlugin(
+    name = "SallimBookAuth",
+    permissions = [
+        Permission(alias = "notifications", strings = [Manifest.permission.POST_NOTIFICATIONS]),
+    ],
+)
 class SallimBookAuthPlugin : Plugin() {
+    companion object {
+        private const val MAX_PENDING_CALLS = 32
+        private const val CLIPBOARD_CLEAR_MILLIS = 60_000L
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private var resumed = false
     private val pending = mutableMapOf<PluginCall, ForegroundRequest>()
@@ -44,6 +62,8 @@ class SallimBookAuthPlugin : Plugin() {
     private val auth get() = NativeAuthSession.get(context)
     private val appLock get() = AppLockController.get(context)
     private var lockEventPending = true
+    private var pendingDeepLink: String? = null
+    private var clipboardClearTask: Runnable? = null
 
     private val lockChanged: () -> Unit = {
         lockEventPending = true
@@ -54,6 +74,30 @@ class SallimBookAuthPlugin : Plugin() {
     }
 
     override fun load() { appLock.addListener(lockChanged) }
+
+    internal fun onHostReady() {
+        main.post {
+            flushCancelled()
+            flushUiResult()
+            flushLockEvent()
+            flushDeepLink()
+        }
+    }
+
+    internal fun deliverDeepLink(route: String) {
+        val clean = ReminderScheduler.sanitizeRoute(route) ?: return
+        main.post {
+            pendingDeepLink = clean
+            flushDeepLink()
+        }
+    }
+
+    private fun flushDeepLink() {
+        val route = pendingDeepLink ?: return
+        if (!trustedForeground()) return
+        pendingDeepLink = null
+        notifyListeners("deepLink", JSObject().put("route", route), true)
+    }
 
     private fun flushLockEvent() {
         if (lockEventPending && trustedForeground()) {
@@ -88,7 +132,7 @@ class SallimBookAuthPlugin : Plugin() {
     private fun begin(call: PluginCall, allowLocked: Boolean = false, action: (ForegroundRequest, (AuthOutcome) -> Unit) -> Unit) {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return }
         if (appLock.locked && !allowLocked) { failure(call, AuthCode.APP_LOCKED); return }
-        if (pending.size >= 16 || uiCall != null) { failure(call, AuthCode.AUTH_UNAVAILABLE); return }
+        if (pending.size >= MAX_PENDING_CALLS || uiCall != null) { failure(call, AuthCode.AUTH_UNAVAILABLE); return }
         val gate = ForegroundRequest()
         pending[call] = gate
         if (allowLocked) lockedAllowed.add(call)
@@ -109,7 +153,7 @@ class SallimBookAuthPlugin : Plugin() {
         }
     }
 
-    // --- Generic Parallel API Proxy ---
+    // --- Generic Parallel API Proxy & Streaming Download ---
 
     @PluginMethod fun apiRequest(call: PluginCall) { main.post {
         val method = call.getString("method")
@@ -121,10 +165,85 @@ class SallimBookAuthPlugin : Plugin() {
         val bodyText = call.getString("bodyText")
         val bodyBase64 = call.getString("bodyBase64")
         val responseAsBase64 = call.getBoolean("responseAsBase64", false) == true
+        val requestId = call.getString("requestId")
         begin(call) { gate, callback ->
-            auth.apiRequest(method, path, headersMap, bodyText, bodyBase64, responseAsBase64, gate, callback)
+            auth.apiRequest(method, path, headersMap, bodyText, bodyBase64, responseAsBase64, requestId, gate, callback)
         }
     } }
+
+    @PluginMethod fun cancelApiRequest(call: PluginCall) { main.post {
+        if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
+        val requestId = call.getString("requestId")
+        if (requestId.isNullOrBlank() || requestId.length > 128) {
+            failure(call, AuthCode.INVALID_REQUEST)
+            return@post
+        }
+        val cancelledOk = auth.cancelRequest(requestId)
+        resolve(call, AuthOutcome.success(mapOf("cancelled" to cancelledOk)))
+    } }
+
+    @PluginMethod fun downloadFile(call: PluginCall) { main.post {
+        val method = call.getString("method") ?: "GET"
+        val path = call.getString("path")
+        val bodyText = call.getString("bodyText")
+        val filename = call.getString("filename")
+        val mimeType = call.getString("mimeType")
+        begin(call) { gate, callback ->
+            auth.downloadFile(method, path, bodyText, filename, mimeType, gate, callback)
+        }
+    } }
+
+    @PluginMethod fun openDownloadedFile(call: PluginCall) { main.post {
+        if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
+        if (appLock.locked) { failure(call, AuthCode.APP_LOCKED); return@post }
+        val rawUri = call.getString("uri")
+        val uri = parseSafeContentUri(rawUri)
+        if (uri == null) { failure(call, AuthCode.INVALID_REQUEST); return@post }
+        val mimeType = call.getString("mimeType")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: context.contentResolver.getType(uri)
+            ?: "*/*"
+        try {
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(viewIntent)
+            resolve(call, AuthOutcome.success(mapOf("opened" to true)))
+        } catch (_: Exception) {
+            failure(call, AuthCode.AUTH_UNAVAILABLE)
+        }
+    } }
+
+    @PluginMethod fun shareDownloadedFile(call: PluginCall) { main.post {
+        if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
+        if (appLock.locked) { failure(call, AuthCode.APP_LOCKED); return@post }
+        val rawUri = call.getString("uri")
+        val uri = parseSafeContentUri(rawUri)
+        if (uri == null) { failure(call, AuthCode.INVALID_REQUEST); return@post }
+        val mimeType = call.getString("mimeType")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: context.contentResolver.getType(uri)
+            ?: "*/*"
+        try {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(Intent.createChooser(shareIntent, "파일 공유"))
+            resolve(call, AuthOutcome.success(mapOf("shared" to true)))
+        } catch (_: Exception) {
+            failure(call, AuthCode.AUTH_UNAVAILABLE)
+        }
+    } }
+
+    private fun parseSafeContentUri(raw: String?): Uri? {
+        if (raw.isNullOrBlank() || raw.length > 512) return null
+        val uri = try { Uri.parse(raw) } catch (_: Exception) { return null }
+        if (uri.scheme != "content") return null
+        val authority = uri.authority ?: return null
+        if (authority != "media" && !authority.startsWith("com.android.providers.downloads")) return null
+        return uri
+    }
 
     // --- App Lock Settings (Opt-in, default OFF) ---
 
@@ -159,6 +278,46 @@ class SallimBookAuthPlugin : Plugin() {
             resolve(call, AuthOutcome.success(mapOf("locked" to appLock.locked)))
         }
     } }
+
+    // --- Notification Permission (Opt-in Reminders) ---
+
+    @PluginMethod fun getNotificationPermission(call: PluginCall) { main.post {
+        if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
+        if (Build.VERSION.SDK_INT < 33) {
+            resolve(call, AuthOutcome.success(mapOf("granted" to true, "canRequest" to false)))
+            return@post
+        }
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        val canRequest = !granted && (
+            ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS) ||
+                getPermissionState("notifications") != PermissionState.DENIED
+            )
+        resolve(call, AuthOutcome.success(mapOf("granted" to granted, "canRequest" to canRequest)))
+    } }
+
+    @PluginMethod fun requestNotificationPermission(call: PluginCall) { main.post {
+        if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
+        if (Build.VERSION.SDK_INT < 33) {
+            resolve(call, AuthOutcome.success(mapOf("granted" to true)))
+            return@post
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            resolve(call, AuthOutcome.success(mapOf("granted" to true)))
+            return@post
+        }
+        requestPermissionForAlias("notifications", call, "notificationPermissionCallback")
+    } }
+
+    @PermissionCallback
+    private fun notificationPermissionCallback(call: PluginCall) {
+        val granted = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        resolve(call, AuthOutcome.success(mapOf("granted" to granted)))
+    }
 
     // --- Session & Auth Activities ---
 
@@ -251,10 +410,11 @@ class SallimBookAuthPlugin : Plugin() {
         else launchUi(call, NativePasskeyActivity.INVITE)
     } }
 
-    // --- Native UX Utilities (Clipboard, Reminders, Home Widget) ---
+    // --- Native UX Utilities (Clipboard with 60s auto-clear, Reminders, Home Widget) ---
 
     @PluginMethod fun copySensitiveText(call: PluginCall) { main.post {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
+        if (appLock.locked) { failure(call, AuthCode.APP_LOCKED); return@post }
         val text = call.getString("text")
         if (text.isNullOrEmpty() || text.length > 256) { failure(call, AuthCode.INVALID_REQUEST); return@post }
         val label = call.getString("label") ?: "SallimBook"
@@ -267,11 +427,33 @@ class SallimBookAuthPlugin : Plugin() {
             }
         }
         clipboard.setPrimaryClip(clip)
+        scheduleClipboardAutoClear(clipboard, text)
         resolve(call, AuthOutcome.success(mapOf("copied" to true)))
     } }
 
+    private fun scheduleClipboardAutoClear(clipboard: ClipboardManager, copiedText: String) {
+        clipboardClearTask?.let { main.removeCallbacks(it) }
+        val task = Runnable {
+            try {
+                val current = clipboard.primaryClip
+                if (current != null && current.itemCount > 0 && current.getItemAt(0)?.text?.toString() == copiedText) {
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        clipboard.clearPrimaryClip()
+                    } else {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+                    }
+                }
+            } catch (_: Exception) {
+                // Best effort clear
+            }
+        }
+        clipboardClearTask = task
+        main.postDelayed(task, CLIPBOARD_CLEAR_MILLIS)
+    }
+
     @PluginMethod fun scheduleReminders(call: PluginCall) { main.post {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
+        if (appLock.locked) { failure(call, AuthCode.APP_LOCKED); return@post }
         val items = ReminderScheduler.parseItems(call.data.optJSONArray("items"))
         ReminderScheduler.scheduleAll(context, items)
         resolve(call, AuthOutcome.success(mapOf("scheduled" to items.size)))
@@ -279,6 +461,7 @@ class SallimBookAuthPlugin : Plugin() {
 
     @PluginMethod fun updateWidgetData(call: PluginCall) { main.post {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
+        if (appLock.locked) { failure(call, AuthCode.APP_LOCKED); return@post }
         val netWorth = call.getString("netWorth") ?: "-"
         val margin = call.getString("margin") ?: "-"
         val dueSummary = call.getString("dueSummary") ?: "오늘 챙길 일 없음"
@@ -317,7 +500,12 @@ class SallimBookAuthPlugin : Plugin() {
         val intent = Intent(context, component).putExtra(NativeAuthActivity.EXTRA_MODE, mode)
         if (targetId != null) intent.putExtra(NativePasskeyActivity.EXTRA_ID, targetId)
         if (ifMatch != null) intent.putExtra(NativePasskeyActivity.EXTRA_VERSION, ifMatch)
-        startActivityForResult(call, intent, "handleUiResult")
+        try {
+            startActivityForResult(call, intent, "handleUiResult")
+        } catch (_: Exception) {
+            uiCall = null; uiMode = null; uiOutcome = null
+            failure(call, AuthCode.AUTH_UNAVAILABLE)
+        }
     }
 
     @ActivityCallback
@@ -359,17 +547,18 @@ class SallimBookAuthPlugin : Plugin() {
 
     override fun handleOnResume() {
         super.handleOnResume()
+        resumed = true
         main.post {
-            resumed = true
             flushCancelled()
             flushUiResult()
             flushLockEvent()
+            flushDeepLink()
         }
     }
 
     override fun handleOnPause() {
+        resumed = false
         main.post {
-            resumed = false
             pending.forEach { (call, gate) ->
                 if (call !in lockedAllowed) { gate.cancel(); cancelled.add(call) }
             }
@@ -378,6 +567,8 @@ class SallimBookAuthPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        clipboardClearTask?.let { main.removeCallbacks(it) }
+        clipboardClearTask = null
         appLock.removeListener(lockChanged)
         pending.values.forEach { it.cancel() }
         pending.clear()

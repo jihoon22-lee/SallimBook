@@ -47,7 +47,7 @@ def monthly_equivalent(version):
     )
 
 
-def _validate(session, principal, payload, *, for_update=True):
+def _validate(session, principal, payload, *, for_update=True, allow_archived_subject_id=None):
     recurring._validate_method(
         session,
         principal,
@@ -57,7 +57,11 @@ def _validate(session, principal, payload, *, for_update=True):
         for_update=for_update,
     )
     if payload.subject_member_id is not None:
-        require_person(session, principal, payload.subject_member_id, active=False)
+        allow_archived = (
+            allow_archived_subject_id is not None
+            and payload.subject_member_id == allow_archived_subject_id
+        )
+        require_person(session, principal, payload.subject_member_id, active=not allow_archived)
 
 
 def _values(payload):
@@ -135,7 +139,8 @@ def change_plan(session, principal, rule_id, payload, if_match, key):
             raise DomainError("RULE_PERIOD_OVERLAP", "종료일 전의 적용일을 선택해 주세요.", 409)
         versions = recurring._versions(session, principal, row.id)
         anchor, pending = split_plan_at(session, principal, versions, start)
-        _validate(session, principal, payload)
+        current_subject = versions[-1].subject_member_id if versions else None
+        _validate(session, principal, payload, allow_archived_subject_id=current_subject)
         recurring._revoke(session, principal, pending)
         if anchor is not None and anchor.effective_until != start:
             anchor.effective_until = start
@@ -223,9 +228,7 @@ def _response(session, principal, row):
 
 def get_plan(session, principal, rule_id):
     begin_readonly_snapshot(session)
-    return _response(
-        session, principal, scoped_entity(session, RecurringRule, rule_id, principal)
-    )
+    return _response(session, principal, scoped_entity(session, RecurringRule, rule_id, principal))
 
 
 def list_plans(
@@ -423,20 +426,74 @@ def get_calendar(session, principal, month: str) -> PlanCalendarResponse:
 
     items: list[PlanCalendarItem] = []
     total_due = paid_total = 0
+    from datetime import timedelta
+
+    from sallimbook.cashflow.scheduling import occurrence_dates
+
     for rule_id, version in active_by_rule.items():
-        if version.frequency == "annual":
-            target_month = version.annual_month or (
-                version.anchor_date.month if version.anchor_date is not None else None
-            )
-            if target_month != first.month:
-                continue
-        raw_day = version.due_day or (
-            version.anchor_date.day if version.anchor_date is not None else None
+        win_start = max(first, version.effective_from)
+        win_end = (
+            min(last, version.effective_until - timedelta(days=1))
+            if version.effective_until is not None
+            else last
         )
-        if raw_day is None:
+        if win_end < win_start:
             continue
-        clamped_day = min(raw_day, last.day)
-        due_date = date(first.year, first.month, clamped_day)
+        due_date: date | None = None
+        raw_day: int | None = None
+        if version.frequency == "days":
+            if version.anchor_date is None:
+                continue
+            occ = occurrence_dates(
+                version.anchor_date,
+                win_start,
+                win_end,
+                frequency="days",
+                interval_count=version.interval_count,
+            )
+            if not occ:
+                continue
+            due_date = occ[0]
+            raw_day = due_date.day
+        elif version.anchor_date is not None:
+            occ = occurrence_dates(
+                version.anchor_date,
+                first,
+                last,
+                frequency=version.frequency,
+                interval_count=version.interval_count,
+            )
+            if not occ:
+                continue
+            raw_day = version.due_day or version.anchor_date.day
+            candidate = date(first.year, first.month, min(raw_day, last.day))
+            if not (win_start <= candidate <= win_end):
+                continue
+            due_date = candidate
+        else:
+            if version.frequency == "annual":
+                target_month = version.annual_month
+                if target_month != first.month:
+                    continue
+                if version.interval_count > 1 and (
+                    first.year < version.effective_from.year
+                    or (first.year - version.effective_from.year) % version.interval_count != 0
+                ):
+                    continue
+            elif version.interval_count > 1:
+                month_diff = (first.year - version.effective_from.year) * 12 + (
+                    first.month - version.effective_from.month
+                )
+                if month_diff < 0 or month_diff % version.interval_count != 0:
+                    continue
+            raw_day = version.due_day
+            if raw_day is None:
+                continue
+            candidate = date(first.year, first.month, min(raw_day, last.day))
+            if not (win_start <= candidate <= win_end):
+                continue
+            due_date = candidate
+
         check = checks.get(rule_id)
         checked = check is not None
         amount = int(version.expected_amount_krw) if version.expected_amount_krw is not None else 0
@@ -506,12 +563,13 @@ def set_paid_check(
             session, principal, row, "expense_plan_check", "create", {"period_month", "paid_on"}
         )
     else:
+        before = existing.version
         existing.paid_on = paid_on
         existing.checked_by_member_id = principal.member_id
         session.flush()
         row = existing
         recurring._audit(
-            session, principal, row, "expense_plan_check", "update", {"paid_on"}, before=1
+            session, principal, row, "expense_plan_check", "update", {"paid_on"}, before=before
         )
     result = PlanPaidCheckResponse(
         rule_id=rule_id,
@@ -538,6 +596,9 @@ def delete_paid_check(session, principal, rule_id, month: str) -> None:
         .with_for_update()
     )
     if existing is not None:
-        recurring._audit(session, principal, existing, "expense_plan_check", "delete", (), before=1)
+        before = existing.version
+        recurring._audit(
+            session, principal, existing, "expense_plan_check", "delete", (), before=before
+        )
         session.delete(existing)
     session.commit()

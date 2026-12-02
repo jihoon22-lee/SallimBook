@@ -3,22 +3,24 @@ import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Search, ArrowRight, X } from "lucide-react";
 import { apiCall, apiClient } from "../platform/api";
+import { registerModalBackHandler } from "../platform/navigation";
 import { Badge } from "./Skeleton";
 
 const DOMAIN_META: Record<string, { label: string; route: (id: string) => string }> = {
-  asset: { label: "자산", route: () => "/assets" },
-  account: { label: "계좌", route: () => "/assets" },
-  card: { label: "카드", route: () => "/living?tab=cards" },
-  expense_plan: { label: "지출 계획", route: () => "/living?tab=plans" },
-  insurance_policy: { label: "보험 계약", route: () => "/insurance?tab=policies" },
+  asset: { label: "자산", route: (id) => `/assets?focus=${id}` },
+  account: { label: "계좌", route: (id) => `/assets?focus=${id}` },
+  card: { label: "카드", route: (id) => `/living?tab=cards&focus=${id}` },
+  expense_plan: { label: "지출 계획", route: (id) => `/living?tab=plans&focus=${id}` },
+  insurance_policy: { label: "보험 계약", route: (id) => `/insurance?tab=policies&focus=${id}` },
   insurance_case: { label: "보험 사건", route: (id) => `/insurance/cases/${id}` },
-  appliance: { label: "가전", route: () => "/homecare?tab=appliances" },
-  consumable: { label: "소모품", route: () => "/homecare?tab=stock" },
+  appliance: { label: "가전", route: (id) => `/homecare?tab=appliances&focus=${id}` },
+  consumable: { label: "소모품", route: (id) => `/homecare?tab=stock&focus=${id}` },
 };
 
 export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
 
@@ -31,14 +33,42 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
     if (!open) return;
     setQuery("");
     setDebounced("");
+    const prevActive = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const unregisterBack = registerModalBackHandler(onClose);
     const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 30);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (e.key === "Tab" && panelRef.current) {
+        const focusables = Array.from(
+          panelRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (!first || !last) return;
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      unregisterBack();
       window.clearTimeout(focusTimer);
+      document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
+      prevActive?.focus?.();
     };
   }, [open, onClose]);
 
@@ -49,7 +79,7 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
     queryFn: () =>
       apiCall(() =>
         apiClient.GET("/api/v1/search", {
-          params: { query: { q: debounced, limit: 25 } },
+          params: { query: { q: debounced } },
         }),
       ),
   });
@@ -58,7 +88,7 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-16 backdrop-blur-[2px] sm:pt-24"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-safe backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="전체 검색"
@@ -70,7 +100,10 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
         onClick={onClose}
         className="fixed inset-0"
       />
-      <div className="relative z-10 w-full max-w-xl overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-sheet)]">
+      <div
+        ref={panelRef}
+        className="relative z-10 mt-14 w-full max-w-xl overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-sheet)] sm:mt-20"
+      >
         <div className="flex items-center gap-3 border-b border-[var(--border)] px-4 py-3.5">
           <Search className="h-5 w-5 shrink-0 text-[var(--accent)]" />
           <input

@@ -1,22 +1,25 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
-import { FileText, Upload, Download, Trash2, Image as ImageIcon } from "lucide-react";
+import { Camera, FileText, Upload, Download, Trash2, Image as ImageIcon } from "lucide-react";
 import {
   apiCall,
   apiClient,
-  downloadBinary,
+  downloadAuthenticatedFile,
   errorMessageKo,
   newIdempotencyKey,
-  triggerBlobDownload,
   uploadDocumentContent,
 } from "../platform/api";
+import { isNativeAuth, nativeAuth } from "../platform/nativeAuth";
 import { formatBytes, formatDateKo } from "./format";
 import { useToast } from "./ToastProvider";
 
 export type DocumentTargetKind = components["schemas"]["DocumentTarget"]["kind"];
 
 async function sha256Hex(file: File): Promise<string> {
+  if (typeof crypto === "undefined" || !crypto.subtle) {
+    throw new Error("보안 연결(HTTPS)에서만 파일 해시를 계산할 수 있어요.");
+  }
   const buf = await file.arrayBuffer();
   const hash = await crypto.subtle.digest("SHA-256", buf);
   return Array.from(new Uint8Array(hash))
@@ -38,7 +41,9 @@ export function DocumentSection({
   const qc = useQueryClient();
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const cameraRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const queryKey = ["documents", targetKind, targetId] as const;
 
@@ -64,7 +69,9 @@ export function DocumentSection({
         }),
       ),
     onSuccess: () => {
+      setConfirmDeleteId(null);
       void qc.invalidateQueries({ queryKey });
+      void qc.invalidateQueries({ queryKey: ["activity"] });
       toast("첨부 파일을 삭제했어요.");
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
@@ -73,7 +80,18 @@ export function DocumentSection({
   const handleFileChange = async (file: File | undefined) => {
     if (!file) return;
     const allowedTypes = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
-    const mime = file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "");
+    const lowerName = file.name.toLowerCase();
+    const mime =
+      file.type ||
+      (lowerName.endsWith(".pdf")
+        ? "application/pdf"
+        : lowerName.endsWith(".png")
+          ? "image/png"
+          : lowerName.endsWith(".webp")
+            ? "image/webp"
+            : lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")
+              ? "image/jpeg"
+              : "");
     if (!allowedTypes.includes(mime)) {
       toast({
         message: "PDF, JPG, PNG, WebP 파일만 올릴 수 있어요.",
@@ -111,19 +129,36 @@ export function DocumentSection({
       );
       await uploadDocumentContent(created.id, created.version, file);
       await qc.invalidateQueries({ queryKey });
+      void qc.invalidateQueries({ queryKey: ["activity"] });
       toast("서류를 안전하게 첨부했어요.");
     } catch (err) {
       toast({ message: errorMessageKo(err), tone: "error" });
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
+      if (cameraRef.current) cameraRef.current.value = "";
     }
   };
 
   const handleDownload = async (doc: components["schemas"]["DocumentResponse"]) => {
     try {
-      const { blob, filename } = await downloadBinary(`/api/v1/documents/${doc.id}/download`);
-      triggerBlobDownload(blob, doc.original_name || filename);
+      const saved = await downloadAuthenticatedFile(`/api/v1/documents/${doc.id}/download`, {
+        method: "GET",
+        filename: doc.original_name,
+        mimeType: doc.mime_type,
+      });
+      if (saved.native && saved.uri) {
+        const uri = saved.uri;
+        toast({
+          message: `Downloads/SallimBook/${saved.filename}에 저장했어요.`,
+          actionLabel: "열기",
+          onAction: () => {
+            void nativeAuth.openDownloadedFile(uri, saved.mimeType).catch(() => {
+              void nativeAuth.shareDownloadedFile(uri, saved.mimeType).catch(() => {});
+            });
+          },
+        });
+      }
     } catch (err) {
       toast({ message: errorMessageKo(err), tone: "error" });
     }
@@ -133,29 +168,52 @@ export function DocumentSection({
 
   return (
     <div className={compact ? "space-y-2.5" : "sb-card p-4 space-y-3"}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <FileText className="h-4 w-4 text-[var(--accent)]" />
           <h4 className="text-sm font-bold text-[var(--text)]">
             {title} {docs.length > 0 ? `(${docs.length})` : ""}
           </h4>
         </div>
-        <button
-          type="button"
-          disabled={uploading}
-          onClick={() => fileRef.current?.click()}
-          className="sb-btn-secondary !min-h-8 !px-3 !py-1 text-xs"
-        >
-          <Upload className="h-3.5 w-3.5" />
-          {uploading ? "올리는 중..." : "파일 첨부"}
-        </button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".pdf,image/jpeg,image/png,image/webp"
-          className="hidden"
-          onChange={(e) => void handleFileChange(e.target.files?.[0])}
-        />
+        <div className="flex items-center gap-1.5">
+          {isNativeAuth() && (
+            <>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => cameraRef.current?.click()}
+                className="sb-btn-secondary !min-h-8 !px-2.5 !py-1 text-xs"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                촬영
+              </button>
+              <input
+                ref={cameraRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => void handleFileChange(e.target.files?.[0])}
+              />
+            </>
+          )}
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => fileRef.current?.click()}
+            className="sb-btn-secondary !min-h-8 !px-3 !py-1 text-xs"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            {uploading ? "올리는 중..." : "파일 첨부"}
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".pdf,image/jpeg,image/png,image/webp"
+            className="hidden"
+            onChange={(e) => void handleFileChange(e.target.files?.[0])}
+          />
+        </div>
       </div>
 
       {isLoading ? (
@@ -194,15 +252,35 @@ export function DocumentSection({
                     <Download className="h-4 w-4" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  aria-label={`${doc.original_name} 삭제`}
-                  disabled={deleteMutation.isPending}
-                  onClick={() => deleteMutation.mutate(doc)}
-                  className="rounded-lg p-2 text-[var(--danger)] hover:bg-[var(--danger-soft)]"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                {confirmDeleteId === doc.id ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={deleteMutation.isPending}
+                      onClick={() => deleteMutation.mutate(doc)}
+                      className="rounded-lg bg-[var(--danger)] px-2 py-1 text-xs font-semibold text-white"
+                    >
+                      삭제
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="rounded-lg border border-[var(--border)] px-2 py-1 text-xs text-[var(--text-secondary)]"
+                    >
+                      취소
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={`${doc.original_name} 삭제`}
+                    disabled={deleteMutation.isPending}
+                    onClick={() => setConfirmDeleteId(doc.id)}
+                    className="rounded-lg p-2 text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             </li>
           ))}

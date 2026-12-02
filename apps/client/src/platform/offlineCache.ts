@@ -3,6 +3,15 @@ import { useSyncExternalStore } from "react";
 const DB_NAME = "sallimbook_readonly_cache_v2";
 const STORE_NAME = "queries";
 const META_KEY = "__meta__";
+const MEMBER_KEY = "__member__";
+
+export interface OfflineMemberSnapshot {
+  member_id: string;
+  household_id: string;
+  user_id: string;
+  display_name: string;
+  role: "owner" | "member";
+}
 
 /**
  * Whitelist of non-sensitive read-only query key prefixes eligible for offline caching.
@@ -129,16 +138,88 @@ export async function loadAllCachedQueries(): Promise<{
   });
 }
 
+export async function saveOfflineMember(member: OfflineMemberSnapshot): Promise<void> {
+  const db = await openCacheDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).put(
+        {
+          member_id: member.member_id,
+          household_id: member.household_id,
+          user_id: member.user_id,
+          display_name: member.display_name,
+          role: member.role,
+        } satisfies OfflineMemberSnapshot,
+        MEMBER_KEY,
+      );
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+export async function loadOfflineMember(): Promise<OfflineMemberSnapshot | null> {
+  const db = await openCacheDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).get(MEMBER_KEY);
+      req.onsuccess = () => {
+        const val = req.result as OfflineMemberSnapshot | undefined;
+        db.close();
+        resolve(
+          val && typeof val.member_id === "string" && typeof val.display_name === "string"
+            ? val
+            : null,
+        );
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    } catch {
+      db.close();
+      resolve(null);
+    }
+  });
+}
+
 export async function clearOfflineCache(): Promise<void> {
   const db = await openCacheDb();
   if (!db) return;
-  try {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    tx.objectStore(STORE_NAME).clear();
-    db.close();
-  } catch {
-    db.close();
-  }
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
 }
 
 function subscribeOnline(callback: () => void) {

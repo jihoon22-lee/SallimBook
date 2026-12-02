@@ -34,16 +34,16 @@
       "git_sha1": "ce260d3ff73739a414ffc2015c4570c638237d7b"
     },
     "CHANGELOG.md": {
-      "sha256": "63486d52d471d110e79e435ce13cdaa8c863732e0b9204e62a8c140a7bf92be0",
-      "git_sha1": "ae50558f69ef7a9954ec1d6e8b3f9a8f44cbaf15"
+      "sha256": "e0a486dcf1389405871508e5038dd87fddc1917026a46b616d26df355a612904",
+      "git_sha1": "22c45b9a0d2eff4ff8bcabf1853a4d2bb1574c70"
     },
     "CONTRIBUTING.md": {
       "sha256": "acc150b1986b3760e780c8fe98ee4477603d718e0ccce5b6be6950b236b6f4db",
       "git_sha1": "e9a38f5ee6fed120d1a0d0ae69eb9e6084fcc510"
     },
     "README.md": {
-      "sha256": "e34c78200031fbf555eddabbf43ff4278fa2226f789fec70e21d060b10ba2cb8",
-      "git_sha1": "f04d8a29f4a58d310aa560c889cabd79040549c0"
+      "sha256": "d9c88d1b059ba318be9038fc4b04f9dfaad339037b578a1b070d95861b133e82",
+      "git_sha1": "3752e2940afe7a500c8ca8c49bc4769d78039af1"
     },
     "SECURITY.md": {
       "sha256": "2422e17adb037d5bd8474b5ec18d2905165e218c385ba20f4297d69d46ad019d",
@@ -62,8 +62,8 @@
       "git_sha1": "92407e4dcd35f03eb62385556246ea4278ab4e03"
     },
     "docs/data-model.md": {
-      "sha256": "d326992a0f9bb8a910fba3bf4089e794527e1940b9212b08d1dfc0c8e4edef29",
-      "git_sha1": "1a96c0164b41688e4ff3608d19e202b09d71456d"
+      "sha256": "325438dafbf67ad9d72ee2f03f892fb2c7fa9daea11cce262c297fbc1081c663",
+      "git_sha1": "5adc3e827a684435b4b586b3a0c8919e1a138572"
     },
     "docs/api-contract.md": {
       "sha256": "82be2e5ced4f376c3fbf54fdf50c1f89acb81cb0003b63607d181771ae01c2d1",
@@ -74,8 +74,8 @@
       "git_sha1": "b25172047d3c93e362a3876b6e14d53aefa22ec5"
     },
     "docs/security-authentication.md": {
-      "sha256": "8175c1e894c605cf019c606aa4c8aeef9a5bb8bda7e95742e9f329cdb689e718",
-      "git_sha1": "019d19c89aac829f7cd6500af9784aa531d0200b"
+      "sha256": "3958dcab48f20fe7328755dc64234f2f23c300f6bdd30e1e4d35765da2d5fa0e",
+      "git_sha1": "0f2bbbc9a484be3a759ebf552c22230005dcfbd5"
     },
     "docs/insurance-workflows.md": {
       "sha256": "25d86a6c14562ef9c0dde133365fdc12f128d4e16c50a6bb17d5bc994c5c4aa6",
@@ -86,8 +86,8 @@
       "git_sha1": "800eb24b5ee34e2b24b33b933732166efcdbd169"
     },
     "docs/testing-and-acceptance.md": {
-      "sha256": "5d4b458e8a117df08114f8bf04f63b903daef2da91a54e86d8ea5705f11e2017",
-      "git_sha1": "4ac39330cb35e06ef98260bae7d4579083fe5d03"
+      "sha256": "94b8dd8bb2192fac240097a992a6e586cee35884aa4120f201db5731f0aca923",
+      "git_sha1": "9b7e137d0a4e8623c352fc08f58d333ad992a377"
     },
     "docs/deployment-backup-operations.md": {
       "sha256": "92340e0c07fbb8132515ea937522a84d937d2370e606fe7ce9e945b56ee23726",
@@ -118,8 +118,8 @@
       "git_sha1": "3c6ea3b67732da105930704d0bbb197a7f17a14f"
     },
     "docs/native-bridge-contract.md": {
-      "sha256": "a52568cd327cbfd62471d6d9b9ed39465fbdaacbf633fb8051c917042ff5c507",
-      "git_sha1": "5d2034c19241dc47ccafb0e3dbc7a39cbe13161d"
+      "sha256": "e27c6b755805e604d44b5458ecf89ba5915ba046858f0809447c5ec4e2fac426",
+      "git_sha1": "aa47c54e33cd91e28781ef67dd855da84a233d79"
     },
     "docs/README.md": {
       "sha256": "b9b56a088284c479fa0d14d19d5393e5d30dc1b081baa2aea6cbf04b6263408b",
@@ -209,29 +209,13 @@
       "sha256": "dd8de566a7a18cf61bfe6cfad86e7c3cd02a556d189840120ae7e278f543606a",
       "git_sha1": "92f6d43b8f73f1a998304733736b8bf131e9562d"
     },
-    "scripts/test_web_auth.py": {
-      "sha256": "9d1c7e45c7b6c02eaab421e4d1abbfb3e32aa5b3e8e9d68914ede5c9328d529c",
-      "git_sha1": "8a538f70c6195e274e6ee6fb30f516c0c82b9cd8"
-    },
     "scripts/cleanup_documents.py": {
       "sha256": "514c471e081b56d2dc7fcdbc5f00d4b352a729b2c7b1f1997594606218eb527f",
       "git_sha1": "e6d820e88ae172899065951290755305c5d6cf4a"
     },
-    "scripts/test_document_tools.py": {
-      "sha256": "4c376fce2b342b39fd3afa7eec32ed218280f4c6396813307b2b366b4684ae52",
-      "git_sha1": "3ee8330ea99693bea87ed5d29398cc5d96910274"
-    },
     "docs/operations-runbook.md": {
-      "sha256": "814bc3c8baf02c593c1279fe3727817b564581bf7121704414bb696c284e2a1e",
-      "git_sha1": "b904d675178f116601518640af52d77590f8407a"
-    },
-    "scripts/test_document_runtime.py": {
-      "sha256": "3b75da1ec5812521e4fae37adccbdba54a5dc4f3711d44e5d2b7a3cdf8571513",
-      "git_sha1": "6cbccd7d8c5cdf5f886b5431334a815240342ebd"
-    },
-    "scripts/generate_vault_vectors.py": {
-      "sha256": "986a17febbd00cbc83a91c600443c9f73b2c5b72f8f65662a5b9dd7c09f67bd7",
-      "git_sha1": "eead7ab82979f4c8c8dbe64f0005142d3c1d1276"
+      "sha256": "d06b57a85a01cdf61e63c330a7375dd52b8294191f5180e7996b7636ec06f3b6",
+      "git_sha1": "32603cc629368a0328d79af6e547800cf4317a65"
     },
     "docs/adr/client-implementation-and-tests.md": {
       "sha256": "6794f33ebc8fe035dad195b2eb4b840e39d55039b2c16f763873959f00e65c2a",

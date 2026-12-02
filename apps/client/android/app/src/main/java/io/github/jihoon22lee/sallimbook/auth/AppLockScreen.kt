@@ -256,6 +256,8 @@ internal class AppLockScreen(private val activity: MainActivity) {
             status.text = when (outcome.code) {
                 null -> "잠금을 해제했어요."
                 AuthCode.SESSION_EXPIRED -> "로그인이 만료됐어요. 다시 로그인해 주세요."
+                AuthCode.NETWORK_UNAVAILABLE -> "네트워크 연결을 확인한 뒤 다시 시도해 주세요."
+                AuthCode.RATE_LIMITED -> "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
                 else -> "비밀번호를 확인해 주세요."
             }
             render()
@@ -274,7 +276,13 @@ internal class AppLockScreen(private val activity: MainActivity) {
         if (focused) { render(); finishPrompt() } else clearInput()
     }
     fun onPause() { resumed = false; clearInput(); gate?.cancel(); gate = null; render() }
-    fun onStop() { cancelPrompt() }
+    fun onStop() {
+        // Keep an active BiometricPrompt alive during DEVICE_CREDENTIAL PIN/pattern handoff
+        // (which launches a separate system activity and triggers onStop on MainActivity).
+        if (signal == null || SystemClock.elapsedRealtime() >= deadline) {
+            cancelPrompt()
+        }
+    }
     fun onDestroy() { onPause(); cancelPrompt(); lock.removeListener(changed) }
     private fun Int.dp(): Int = (this * activity.resources.displayMetrics.density).toInt()
 }

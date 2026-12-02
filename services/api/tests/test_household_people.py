@@ -162,9 +162,7 @@ def test_family_insurance_legacy_guard_and_archived_history(app, actors, db_engi
         client.patch(BASE + "/" + person, json={"active": True}, headers=vheaders(first, 2))
         policy = client.post(
             INS + "/policies",
-            json=policy_payload(
-                insured_member_id=person, policyholder_member_id=person
-            ),
+            json=policy_payload(insured_member_id=person, policyholder_member_id=person),
             headers=first.headers,
         )
         assert policy.status_code == 201, policy.text

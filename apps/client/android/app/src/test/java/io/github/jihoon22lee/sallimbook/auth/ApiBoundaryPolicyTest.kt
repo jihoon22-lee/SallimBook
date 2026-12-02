@@ -81,10 +81,19 @@ class ApiBoundaryPolicyTest {
         assertFalse(off.isLocked())
 
         off.configure(enabled = true, graceMillis = 180_000L)
+        val genBefore = off.generation
+        off.configure(enabled = true, graceMillis = 300_000L)
+        assertEquals(genBefore, off.generation) // changing graceMillis must not kill in-flight requests
         off.resume(10_000L, deviceLocked = false)
         off.background(20_000L)
-        assertFalse(off.expire(100_000L)) // 80s < 180s
-        assertTrue(off.expire(205_000L)) // 185s >= 180s
+        assertFalse(off.expire(100_000L)) // 80s < 300s
+        assertTrue(off.expire(325_000L)) // 305s >= 300s
         assertTrue(off.isLocked())
+    }
+
+    @Test
+    fun binarySizeLimitAccommodates50MiBDocumentsAndExports() {
+        assertEquals(64 * 1024 * 1024, ApiBoundaryPolicy.MAX_BINARY_BYTES)
+        assertTrue(ApiBoundaryPolicy.isBinaryPath("/api/v1/documents/11111111-1111-1111-1111-111111111111/download"))
     }
 }

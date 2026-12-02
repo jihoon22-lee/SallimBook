@@ -25,7 +25,7 @@ CALENDARS = {
     "backup": "*-*-* 03:15:00 Asia/Seoul",
     "health": "*-*-* *:15:00 Asia/Seoul",
     "restore-check": "*-*-01 04:30:00 Asia/Seoul",
-    "cvd-refresh": "*-*-* 05:00:00 Asia/Seoul",
+    "document-cleanup": "*-*-* 04:00:00 Asia/Seoul",
 }
 
 # WRG owns this one restrictive launcher contract. Never create, remove or

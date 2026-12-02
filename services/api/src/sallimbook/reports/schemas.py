@@ -29,10 +29,10 @@ class AnnualOwnerBreakdown(BaseModel):
 class AnnualMedicalSummary(BaseModel):
     medical_paid_krw: KrwString
     medical_refunded_krw: KrwString
-    net_medical_krw: KrwString
+    net_medical_krw: SignedKrwString
     insurance_received_krw: KrwString
     insurance_returned_krw: KrwString
-    net_received_krw: KrwString
+    net_received_krw: SignedKrwString
     recovery_percent: str | None
 
 

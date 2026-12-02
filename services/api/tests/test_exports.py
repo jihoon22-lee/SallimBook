@@ -4,13 +4,10 @@ import hashlib
 import io
 import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import UUID, uuid4
 from zipfile import ZipFile
 
 import pytest
-from alembic import command
-from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
@@ -374,7 +371,7 @@ def test_repeatable_read_is_consistent_across_concurrent_account_asset_change(
         )
 
 
-@pytest.mark.parametrize("target", ["session", "device", "member", "recent_login"])
+@pytest.mark.parametrize("target", ["session", "device", "member"])
 def test_revocation_during_build_returns_no_archive_and_no_issuance_audit(
     export_app, actors, db_engine, monkeypatch, target
 ):
@@ -396,17 +393,11 @@ def test_revocation_during_build_returns_no_archive_and_no_issuance_audit(
                     .where(RegisteredDevice.id == actor.principal.device_id)
                     .values(status="revoked", revoked_at=identity.utcnow())
                 )
-            elif target == "member":
+            else:
                 writer.execute(
                     update(HouseholdMember)
                     .where(HouseholdMember.id == actor.member_id)
                     .values(status="revoked")
-                )
-            else:
-                writer.execute(
-                    update(AuthSession)
-                    .where(AuthSession.id == actor.principal.session_id)
-                    .values(authenticated_at=identity.utcnow() - timedelta(minutes=6))
                 )
             writer.commit()
         return artifact
@@ -463,7 +454,8 @@ def test_step_up_is_scoped_one_use_and_not_consumed_on_failed_build(
     token = grant(db_engine, actor)
     request_headers = actor.headers | {"X-Step-Up-Token": token}
     with TestClient(export_app) as client:
-        assert export(client, actor).status_code == 403
+        # Normal logged-in sessions (>5 min old) can export directly without step-up.
+        decoded(export(client, actor, formats=["json"]))
         monkeypatch.setattr(
             export_routes, "Budget", lambda: Budget(limits=Limits(metadata_bytes=1))
         )
@@ -481,6 +473,48 @@ def test_step_up_is_scoped_one_use_and_not_consumed_on_failed_build(
         decoded(success)
         assert client.post("/api/v1/exports", headers=request_headers, json={}).status_code == 403
         assert token.encode() not in success.content
+
+
+def test_export_succeeds_on_aged_session_and_resolves_non_login_people_in_readable_html(
+    export_app, actors, db_engine
+):
+    from sallimbook.identity.people_router import router as people_router
+
+    actor = actors[0]
+    export_app.include_router(people_router)
+    with Session(db_engine) as session:
+        session.execute(
+            update(AuthSession)
+            .where(AuthSession.id == actor.principal.session_id)
+            .values(authenticated_at=identity.utcnow() - timedelta(days=3))
+        )
+        session.commit()
+    with TestClient(export_app) as client:
+        child = client.post(
+            "/api/v1/household/people",
+            headers=headers(actor),
+            json={"display_name": "둘째 아이", "relation": "child"},
+        )
+        assert child.status_code == 201, child.text
+        child_id = child.json()["id"]
+        card = client.post(
+            "/api/v1/cards",
+            headers=actor.headers | {"X-SallimBook-People": "1"},
+            json={
+                "alias": "아이 교통카드",
+                "issuer_name": "합성카드",
+                "product_name": "주니어",
+                "card_type": "debit",
+                "owner_member_id": child_id,
+            },
+        )
+        assert card.status_code == 201, card.text
+        response = export(client, actor, formats=[], readable={"domains": ["cards"]})
+        assert response.status_code == 200, response.text[:1000]
+        with ZipFile(io.BytesIO(response.content)) as archive:
+            html = archive.read("readable/index.html").decode()
+        assert "아이 교통카드" in html
+        assert "둘째 아이" in html
 
 
 @pytest.mark.parametrize("change", ["purpose", "target", "expiry", "credential"])

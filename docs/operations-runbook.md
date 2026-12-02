@@ -17,13 +17,13 @@
 | `… -m ops.recovery prepare …` | 격리 복원 DB의 인증 폐기와 두 계정 비밀번호 재설정 | 보관함/금전/진료 기록 삭제 |
 | `… -m ops.recovery verify …` | 새 인증·키 회전·첨부 AEAD·운영 인수 증거 검사 | QUARANTINE 제거, 서비스 시작 |
 | `python3 -m ops.release …` | release 빌드·보안 검사·기존 외부키 서명·서명 확인 | 서명키 생성, 업로드, 실기기 설치 |
-| `python3 -m ops.cvd_retention prune …` | 롤백 창이 끝난 뒤 이전 운영 설정이 남긴 검증된 CVD 세대 정리(`--keep` 필수, `--dry-run` 제공) | 현재·직전·기준선 세대, 검증을 통과하지 못한 세대의 삭제 |
+| `python3 -m ops.automation run … --task document-cleanup` | 매일 04:00 KST 고아·삭제 첨부파일 정리(UID 10001 워커, `/srv/documents` rw) | 백업 삭제, 운영 컨테이너 재시작 |
 
 운영 도구는 비밀 값이나 원본 SQL/진료 내용을 출력하지 않는다. 실패 시 원본 예외를 일반 로그로 내보내지 않는다. 자세한 원인은 비공개 터미널에서 조사하고 비밀 경로·값·원문을 이슈/채팅에 복사하지 않는다.
 
 ## 2. 이미지와 공개 배포 manifest
 
-이미지는 저장소의 버전+SHA-256 digest 또는 로컬 빌드의 전체 `sha256:` 이미지 ID(64자리 hex)로 고정한다. `latest`, 변경 가능한 태그 단독, 축약 ID는 거절한다. 로컬 image ID를 저장소 digest처럼 태그 뒤에 붙이지 않는다. 로컬 ID는 해당 Docker daemon에 이미지가 있어야 사용 가능하며 preflight가 실제 플랫폼·소스·역할을 확인한다. 공식 registry에서 확인한 기본값은 Caddy 2.11.7, Tailscale 1.104.1, PostgreSQL 18.6이다. Python 3.14.7, 날짜 고정 Debian 패키지 및 ClamAV 1.4.6은 기존 문서 검사 도구의 검증 입력을 재사용한다. age 1.3.2는 공식 release SHA-256을 검사한다.
+이미지는 저장소의 버전+SHA-256 digest 또는 로컬 빌드의 전체 `sha256:` 이미지 ID(64자리 hex)로 고정한다. `latest`, 변경 가능한 태그 단독, 축약 ID는 거절한다. 로컬 image ID를 저장소 digest처럼 태그 뒤에 붙이지 않는다. 로컬 ID는 해당 Docker daemon에 이미지가 있어야 사용 가능하며 preflight가 실제 플랫폼·소스·역할을 확인한다. 공식 registry에서 확인한 기본값은 Caddy 2.11.7, Tailscale 1.104.1, PostgreSQL 18.6, Python 3.14.7이다. age 1.3.2는 공식 release SHA-256을 검사한다. v2에서는 ClamAV·Tesseract(`scanner`/`inspector`) 컨테이너를 사용하지 않으며 API 컨테이너 메모리 한도를 `1024m`으로 설정한다.
 
 새 공개 JSON manifest는 다음 필드를 모두 가져야 한다. 실제 노드와 서명 인증서가 확정된 후 값을 입력한다. 아래 값은 형식 설명이며 운영 주소·서명 인증서가 아니다.
 
@@ -46,7 +46,7 @@
 
 ```bash
 python3 -m ops.build_context /PRIVATE_BUILD_PARENT/NEW_CONTEXT --commit REVIEWED_SHA
-docker build --build-arg SALLIMBOOK_CVD_REFRESH=YYYY-MM-DD -t PRIVATE_API_TAG /PRIVATE_BUILD_PARENT/NEW_CONTEXT/api
+docker build -t PRIVATE_API_TAG /PRIVATE_BUILD_PARENT/NEW_CONTEXT/api
 docker build -t PRIVATE_WEB_TAG /PRIVATE_BUILD_PARENT/NEW_CONTEXT/web
 # 게시 대상과 접근권한 확인 후 이미지를 게시하고 registry digest를 manifest에 기록한다.
 python3 -m ops.deploy /PRIVATE_CONFIG/deployment.json /PRIVATE_CONFIG/NEW_RENDERED_DIRECTORY
@@ -58,7 +58,7 @@ uv run --project services/api python -m ops.preflight /PRIVATE_CONFIG/NEW_RENDER
 
 `write_config`는 운영자 전용 최상위 출력 디렉터리를 0700으로 유지한다. 컨테이너에 mount하는 공개 설정의 `node/`, `public/`, `public/.well-known/`, `downloads/`는 0755, 생성 설정 파일은 0644로 명시하여 `umask 077`에서도 cap-drop된 node와 UID 10001 Caddy가 읽을 수 있게 한다. 비밀번호·keyring·서명키 등 비밀 파일은 이 출력 디렉터리에 생성하지 않으며 기존 owner-only 권한을 유지한다.
 
-ClamAV DB는 공식 서명 DB만 빌드 시 내려받고 7일을 넘으면 검사에 실패한다. scanner와 API의 Compose healthcheck는 실제 Unix PING과 VERSIONCOMMANDS, 고정 엔진·INSTREAM 지원·DB freshness를 기존 업로드 검사와 같은 함수로 확인한다. API healthcheck는 DB HTTP readiness도 확인하며, scanner가 healthy가 된 뒤 API를 시작하고 API가 healthy가 된 뒤 웹을 시작한다. 실행 중 scanner 중단·stale 상태는 API container를 unhealthy로 바꾼다. 기존 `/api/v1/ready`의 DB 검사 계약은 유지하며 운영 준비 상태는 Compose health를 기준으로 확인한다. unhealthy 표시는 서비스를 자동 중지시키는 기능이 아니며 첨부 업로드는 기존 검사에서도 실패 시 거부한다. 웹 컨텍스트의 정적 파일은 디렉터리 0755, 파일 0644로 고정하고 웹 이미지 빌드는 실행 사용자(UID 10001)가 `/srv/web`을 읽지 못하면 실패한다. `umask 077`에서 만든 컨텍스트가 owner-only 파일을 이미지에 넣어 모든 화면이 404가 되는 일을 막기 위해서다. 배포 뒤에는 API health와 별도로 **사설 주소의 첫 화면(`/`)이 200인지** 확인한다. `SALLIMBOOK_CVD_REFRESH`를 실제 갱신일로 바꿔 새 이미지로 배포한다. 예약된 `cvd-refresh`는 scanner가 만료된 DB로 멈춰 응답하지 않아도 갱신 대상으로 보고 새 이미지를 만든다. 빌드에 쓰는 `git archive` 소스는 디렉터리 0755, 파일 0644(실행 파일 0755)로 고정하므로 `tar.umask` 설정과 관계없이 세대 봉인 검사(`CVD_TREE_IDENTITY`)를 통과한다. 오래된 이미지의 태그만 다시 붙여 검사 실패를 우회하지 않는다.
+v2 운영 스택은 5개 서비스(`db`, `api`, `web`, `public`, `node`) 모두 Compose healthcheck를 가진다. API healthcheck는 DB HTTP readiness(`/api/v1/ready`)를 확인하며, `db`가 healthy가 된 뒤 `api`를 시작하고 `api`가 healthy가 된 뒤 `web`을 시작한다. 웹 컨텍스트의 정적 파일은 디렉터리 0755, 파일 0644로 고정하고 웹 이미지 빌드는 실행 사용자(UID 10001)가 `/srv/web`을 읽지 못하면 실패한다. `umask 077`에서 만든 컨텍스트가 owner-only 파일을 이미지에 넣어 모든 화면이 404가 되는 일을 막기 위해서다. 배포 뒤에는 API health와 별도로 **사설 주소의 첫 화면(`/`)이 200인지** 확인한다. 첨부 문서 검증은 API 내부(Pillow 재인코딩 + `pypdf` 위험 스크립트 차단)에서 수행하며 별도 `cvd-refresh` 대신 매일 04:00 KST `document-cleanup.timer`가 고아·삭제 첨부파일을 정리한다.
 
 ### 앱 8443 Funnel 공개 선택
 
@@ -99,7 +99,7 @@ CVD 자동 갱신은 manifest 선택을 새 세대에 그대로 복사한다. �
 
    ```bash
    wrg services autostart-off compose-sallimbook-prod
-   systemctl --user disable --now PROJECT-startup.service PROJECT-health.timer PROJECT-cvd-refresh.timer PROJECT-backup.timer PROJECT-restore-check.timer
+   systemctl --user disable --now PROJECT-startup.service PROJECT-health.timer PROJECT-document-cleanup.timer PROJECT-backup.timer PROJECT-restore-check.timer
    ```
 
    첫 명령이 실패하면 중단 절차를 진행하지 않는다. `systemctl disable`만으로는 WRG의 자동 실행 선택이 바뀌지 않는다. 자세한 경계는 아래 [WRG 시작 조건](#wrg-시작-조건을-보존한-일정-재설치-r-21-45)을 따른다.
@@ -137,7 +137,7 @@ CVD 자동 갱신은 manifest 선택을 새 세대에 그대로 복사한다. �
 
    ```bash
    wrg services autostart-off compose-sallimbook-prod
-   systemctl --user disable --now PROJECT-startup.service PROJECT-health.timer PROJECT-cvd-refresh.timer PROJECT-backup.timer PROJECT-restore-check.timer
+   systemctl --user disable --now PROJECT-startup.service PROJECT-health.timer PROJECT-document-cleanup.timer PROJECT-backup.timer PROJECT-restore-check.timer
    ```
 2. `docker compose -f PREVIOUS/compose.json up -d --wait --remove-orphans`로 이전 렌더에 되돌린다. `PREVIOUS`는 **이전 state 디렉터리의 `active-deployment.json`이 가리키는 렌더**다. 파일이 없을 때만 이전 설정의 `deployment_directory`를 쓴다. 매일 `cvd-refresh`가 새 렌더를 승격하므로 처음 렌더의 ClamAV DB는 7일이 지나면 clamd가 시작을 거부해 scanner·api·web이 뜨지 않는다. 같은 프로젝트 이름이므로 inspector 컨테이너는 orphan으로 제거되고, 이전 API 이미지는 로컬 워커로 동작한다. 스키마를 올린 뒤라면 먼저 아래 절차의 DB 되돌리기를 끝낸다.
 3. 남은 볼륨을 지운다: `docker volume rm PROJECT_inspector_socket`(`PROJECT`는 manifest의 `project`). 다시 배포할 때 새 볼륨이 이미지 디렉터리의 소유권(10002:10003, 0750)을 받는다.
@@ -242,7 +242,7 @@ WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·
 
    ```bash
    wrg services autostart-off compose-sallimbook-prod
-   systemctl --user disable --now PROJECT-startup.service PROJECT-health.timer PROJECT-cvd-refresh.timer PROJECT-backup.timer PROJECT-restore-check.timer
+   systemctl --user disable --now PROJECT-startup.service PROJECT-health.timer PROJECT-document-cleanup.timer PROJECT-backup.timer PROJECT-restore-check.timer
    ```
 6. **수동 백업**: 현재 설정으로 `python -m ops.automation run CURRENT.json --sha256 CURRENT_SHA256 --task backup`. 현재(이전) 앱 이미지의 백업 worker가 DB와 암호화 첨부를 일관된 시점으로 묶고 완료 기록을 현재 state에 남긴다. 실패하면 여기서 중단한다.
 7. 이전 앱을 멈춘다: `docker compose -f CURRENT/compose.json stop web api`. `CURRENT`는 현재 state의 `active-deployment.json`이 가리키는 렌더(없으면 설정의 `deployment_directory`)다. db·scanner·node는 그대로 둔다.
@@ -277,7 +277,7 @@ WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·
    ```bash
    wrg services autostart-on compose-sallimbook-prod
    systemctl --user enable --now PROJECT-startup.service
-   systemctl --user enable --now PROJECT-health.timer PROJECT-cvd-refresh.timer PROJECT-backup.timer PROJECT-restore-check.timer
+   systemctl --user enable --now PROJECT-health.timer PROJECT-document-cleanup.timer PROJECT-backup.timer PROJECT-restore-check.timer
    wrg services status compose-sallimbook-prod
    ```
 
@@ -291,18 +291,9 @@ WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·
 
 자동화(systemd)·web/node·실제 백업 복원(`ops.test_recovery`)·실제 APK 업데이트는 이 리허설에 포함하지 않는다. 2026-10-21에 165d46b 이미지 → 이 절차를 추가한 커밋의 이미지로 통과했다(커밋과 출력은 해당 PR 기록).
 
-### 롤백 창이 끝난 뒤 — 이전 운영 설정의 CVD 세대 정리
+### 매일 고아 첨부파일 정리 (`document-cleanup.timer`)
 
-운영 설정을 새 운영 checkout·state로 전환하면 이전 설정이 만든 ClamAV DB 세대(`BUILD_DIRECTORY/<run id>/`와 `sallimbook-ops-api:cvd-…` 이미지)는 새 설정의 `cvd-refresh` 정리가 지우지 않는다. 그 세대의 영수증은 다른 운영 commit·앱 commit으로 봉인되었고 완료 기록은 이전 state 디렉터리에만 있기 때문이다. 이 세대도 6개 상한(`CVD_GENERATION_LIMIT`)에 계속 포함되므로 **롤백이 더 필요 없어진 뒤에** 정리한다. 롤백 가능한 동안에는 실행하지 않는다. 롤백 대상 세대를 지울 수 있다.
-
-1. 남길 세대의 run id를 정한다. 새 state의 `active-deployment.json`의 `source_run`(활성 세대)이 하나다. 이전 설정으로 되돌릴 가능성이 남아 있으면 이전 state의 `active-deployment.json`의 `source_run`(롤백 대상 세대)도 남긴다. 현재 배포·직전 배포·기준선 세대는 이 목록과 무관하게 항상 보호된다.
-2. 새 운영 checkout에서 먼저 `--dry-run`으로 확인하고, `would_remove_generations`가 기대와 같으면 `--dry-run`을 빼고 같은 명령을 실행한다.
-
-   ```bash
-   python -m ops.cvd_retention prune NEW.json --sha256 NEW_SHA256 --keep ACTIVE_RUN_ID --keep ROLLBACK_RUN_ID --previous-state OLD_STATE_DIRECTORY --dry-run
-   ```
-
-`--keep`은 한 번 이상 필요하고 현재 build 디렉터리에 없는 id는 `CVD_KEEP_UNKNOWN`으로 거부한다. 매일 정리와 같은 제거 절차를 쓰므로 세대마다 영수증·파일 해시·완료 journal(이전 state는 `--previous-state`로 지정)·정확한 이미지 태그와 라벨·사용 중인 컨테이너 없음·다른 저장 manifest의 참조 없음을 모두 확인하고, 통과한 세대의 정확한 태그만 `docker image rm --no-prune`으로 지운 뒤 기록된 트리를 지운다. 하나라도 통과하지 못하면 그 세대는 그대로 두고 `skipped_generations`에 나온다(운영자가 따로 판단). 복구가 필요한 중단 기록이 있으면 `RECOVERY_REQUIRED`로 시작하지 않는다. 결과는 state의 `latest-cvd-prune.json`에 남는다.
+`v2.1.0`부터 구형 `cvd-refresh.timer`·`ops.cvd_retention`을 완전히 제거하고, 매일 `04:00 Asia/Seoul`에 실행되는 `PROJECT-document-cleanup.timer`를 도입했다. `document-cleanup` 작업은 배포된 API 이미지 안에서 UID `10001:10001`, `--cap-drop ALL`, `--read-only`로 실행되며 `backup-service.conf`와 `/srv/documents`(rw)만 마운트해 `sallimbook.documents.storage.cleanup_files(..., apply=True)`로 고아·삭제 완료 첨부파일을 정리한다. 수동 실행은 `python3 -m ops.automation run NEW.json --sha256 NEW_SHA256 --task document-cleanup`이다.
 
 ## 3. 전용 네트워크와 비밀 주입
 
@@ -405,7 +396,7 @@ uv run --project services/api python -m ops.backup create \
 5. snapshot 시각·schema revision·source commit·공개 배포 manifest(이미지/RP/FQDN/서명 인증서/앱 버전)·전체 public 테이블 행 수·가계별 최대 vault key version·암호화 dump/object checksum을 manifest에 넣는다. 이 manifest와 암호화 dump/object를 다시 tar→age로 묶는다. manifest는 생성과 복원 모두 같은 2MiB 상한을 적용한다.
 6. fsync된 암호화 `.partial`을 새 UUID 이름으로 게시하고 `.complete.json`을 마지막에 기록한다. 완료 receipt 없는 파일은 복구 가능한 완료 백업으로 세지 않는다.
 
-작업 중 디스크에는 암호화 dump·기존 암호화 객체·비공개 inventory만 있다. 오류 시 새 완료 receipt를 만들지 않는다. 15분 subprocess 제한을 두고 객체별 20MiB+태그, 전체 8GiB, 객체 10,000개를 넘으면 실패한다. 일반 HTTP 문서 다운로드 한도와 별도 운영 한도다.
+작업 중 디스크에는 암호화 dump·기존 암호화 객체·비공개 inventory만 있다. 오류 시 새 완료 receipt를 만들지 않는다. 15분 subprocess 제한을 두고 객체별 50MiB+태그(16B), 전체 8GiB, 객체 10,000개를 넘으면 실패한다. 일반 HTTP 문서 다운로드 한도와 별도 운영 한도다.
 
 age는 기밀성과 암호문 변조 검사를 제공하며 백업 작성자의 서명은 제공하지 않는다. 완료 receipt의 archive SHA-256은 접근 통제가 다른 운영 기록에도 보관한다. 같은 저장소에서 함께 바뀐 archive/receipt만으로 출처를 확인했다고 주장하지 않는다.
 
@@ -458,7 +449,7 @@ uv run --project services/api python -m ops.recovery verify \
   --evidence-file /PRIVATE_ACCEPTANCE/recovery-acceptance.json
 ```
 
-검사는 이전 인증 폐기, 새 비밀번호 버전·새 기기 로그인, 완료된 새 vault 버전, 두 구성원 wrapping/recovery, pending rotation/share 부재를 대조한다. 서버 keyring으로 모든 ready 첨부의 AEAD/원본 checksum과 계좌·증권번호 복호화를 메모리에서 확인하고 평문을 출력/저장하지 않는다. 클라이언트 소유 HVK의 실제 복호화/재암호화는 별도 사용자 인수 증거이며 서버 metadata 검사로 대체하지 않는다.
+검사는 이전 인증 폐기, 새 비밀번호 버전·새 기기 로그인을 대조한다. 서버 keyring으로 모든 ready 첨부의 AEAD/원본 checksum과 계좌·증권번호·`card_stored_details`(카드 PAN·유효기간·CVC 및 `last_four` 일치) 복호화를 메모리에서 확인하고 평문을 출력/저장하지 않는다.
 
 성공해도 `QUARANTINE`은 남고 결과는 `ready-for-operator-review`다. 성공할 때마다 새 `verification_id`와 `recovery-check-UUID.json`을 기록하며 반환값의 `receipt`로 해당 파일을 확인한다. 이전 인수 기록은 덮어쓰거나 삭제하지 않고 실패한 검사는 성공 receipt를 추가하지 않는다. 원본 노드/서버가 다시 접속하지 않는지, RP ID/서명 연속성, 앱 호환성, 두 기기 동작, RPO 손실 수용을 확인한 후 운영자가 승인된 배포 단계에서 전환한다. 검사 후 DB가 변경되면 결과를 그대로 재사용하지 말고 다시 검사한다. DB downgrade나 과거 이미지 실행은 데이터 복원과 다른 작업이다.
 
@@ -510,7 +501,7 @@ PATH=/VERIFIED_AGE_AND_POSTGRES_TOOL_DIRECTORY:$PATH \
 
 `test_deployment`는 새로 빌드한 웹 이미지와 network-none 단발 컨테이너로 Compose/Caddy 설정·이미지 버전·파일 capability 제거·umask 077에서의 cap-drop root 설정 읽기·UID 10001 설정 읽기를 검사한다. 공개 JSON/404 및 사설 APK의 GET/HEAD·내용·다운로드 header·그 외 경로/POST 거부도 확인한다. API나 실제 APK 서명 검사를 대신하지 않는다. 실제 tailnet 노드를 만들지 않는다. `test_recovery`는 공통 DB 시험 lock과 `sallimbook-dev`의 `db-test`만 사용하고 새 UUID 이름의 합성 source/restore DB를 만든다. 종료 시 자신이 만든 DB만 제거하고 test 컨테이너를 중지한다. 임시 합성 age/field key는 시험 종료 후 제거하며 실제 키를 사용하지 않는다. vault rotation fixture는 서버 metadata/상태전이를 검사하는 opaque fixture이며 클라이언트 암호학 증거가 아니다.
 
-`test_runtime`은 새 `sallimbook-ops-smoke-*` Compose 프로젝트·내부 네트워크·합성 볼륨에서 migration, 제한된 DB 역할, UID10001/scanner socket/tmpfs, 실제 한국어 OCR/ClamAV 업로드와 암호화 저장·다운로드, inspector 격리(UID·네트워크·비밀·저장소·capability·socket 권한)·메모리 소진 격리·고아 프로세스 회수·inspector 중지 복구를 검사하고 그 프로젝트만 제거한다. 호스트 포트/노드를 만들지 않는다. `test_release`는 임시 합성 서명키로 연속 두 release를 만들고 서명/버전/변조 거부를 검사한 뒤 키·APK를 제거한다. 실제 서명키나 기기 설치는 사용하지 않는다. Docker 네트워크를 생성/제거하는 시험과 Chromium 전체 검사는 순차 실행하여 `ERR_NETWORK_CHANGED` 간섭을 피한다.
+`test_runtime`은 새 `sallimbook-ops-smoke-*` Compose 프로젝트·내부 네트워크·합성 볼륨에서 migration, 제한된 DB 역할, UID10001/tmpfs, 이미지(Pillow EXIF 제거 재인코딩)·PDF(`pypdf` 스크립트 차단) 업로드와 암호화 저장·다운로드를 검사하고 그 프로젝트만 제거한다. 호스트 포트/노드를 만들지 않는다. `test_release`는 임시 합성 서명키로 연속 두 release를 만들고 서명/버전/변조 거부를 검사한 뒤 키·APK를 제거한다. 실제 서명키나 기기 설치는 사용하지 않는다. Docker 네트워크를 생성/제거하는 시험과 Chromium 전체 검사는 순차 실행하여 `ERR_NETWORK_CHANGED` 간섭을 피한다.
 
 운영 완료에는 별도로 실제 허용/비허용 기기의 사설 접근, 외부 443의 JSON 이외 차단, DB 비노출, 실제 패스키, 이전 앱-새 API, 두 기기 데이터 보존 업데이트, WSL 재시작 복귀, 서명키/서버키/복구코드 별도 보관, 전체 도메인 fixture·G1~G6 인수, 실제 새 환경 복원 시각과 RPO/RTO 측정이 필요하다. 이 문서나 단위검사만으로 SB-036~040을 완료 처리하지 않는다.
 

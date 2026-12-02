@@ -150,13 +150,13 @@ class HouseholdComparisonResponse(BaseModel):
     from_month: YearMonth
     to_month: YearMonth
     filters: ComparisonFilters
-    from_assets_krw: KrwString
-    from_liabilities_krw: KrwString
-    from_net_assets_krw: SignedKrwString
-    to_assets_krw: KrwString
-    to_liabilities_krw: KrwString
-    to_net_assets_krw: SignedKrwString
-    net_delta_krw: SignedKrwString
+    from_assets_krw: KrwString | None
+    from_liabilities_krw: KrwString | None
+    from_net_assets_krw: SignedKrwString | None
+    to_assets_krw: KrwString | None
+    to_liabilities_krw: KrwString | None
+    to_net_assets_krw: SignedKrwString | None
+    net_delta_krw: SignedKrwString | None
     change_percent: ChangePercent | None
     from_confirmed: bool
     to_confirmed: bool

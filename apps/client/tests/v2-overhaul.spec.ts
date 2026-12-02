@@ -355,17 +355,27 @@ async function mockV2Api(page: Page) {
 
     if (path === `/api/v1/accounts/${ACCOUNT_MG_ID}` && method === "PATCH") {
       if (req.headers()["if-match"] !== `"${mgAccountVersion}"`) {
-        return json({ error: { code: "VERSION_CONFLICT", message: "다른 기기에서 수정했습니다." } }, 409);
+        return json(
+          { error: { code: "VERSION_CONFLICT", message: "다른 기기에서 수정했습니다." } },
+          409,
+        );
       }
       const body = req.postDataJSON() as { account_number?: string | null };
       if ("account_number" in body) mgAccountNumber = body.account_number ?? null;
       mgAccountVersion += 1;
-      return json({ id: ACCOUNT_MG_ID, version: mgAccountVersion, has_number: mgAccountNumber !== null });
+      return json({
+        id: ACCOUNT_MG_ID,
+        version: mgAccountVersion,
+        has_number: mgAccountNumber !== null,
+      });
     }
 
     if (path === `/api/v1/assets/${ASSET_MG}` && method === "PATCH") {
       if (req.headers()["if-match"] !== `"${mgAssetVersion}"`) {
-        return json({ error: { code: "VERSION_CONFLICT", message: "다른 기기에서 수정했습니다." } }, 409);
+        return json(
+          { error: { code: "VERSION_CONFLICT", message: "다른 기기에서 수정했습니다." } },
+          409,
+        );
       }
       const body = req.postDataJSON() as { name?: string };
       if (body.name) mgAccountName = body.name;
@@ -376,7 +386,11 @@ async function mockV2Api(page: Page) {
     }
 
     if (path === `/api/v1/accounts/${ACCOUNT_MG_ID}/reveal` && method === "POST") {
-      return json({ id: ACCOUNT_MG_ID, account_number: mgAccountNumber ?? "", display_for_seconds: 60 });
+      return json({
+        id: ACCOUNT_MG_ID,
+        account_number: mgAccountNumber ?? "",
+        display_for_seconds: 60,
+      });
     }
 
     if (path === `/api/v1/accounts/${ACCOUNT_ID}/reveal` && method === "POST") {
@@ -1059,5 +1073,200 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     // Card list renders 4-digit grouped masked PAN
     await page.goto("/living?tab=cards");
     await expect(page.getByText(/•••• •••• •••• 0002/)).toBeVisible();
+  });
+
+  test("v2.1.0: 422 Korean error, EditCaseSheet preserves diagnosis_note, CLAIM_STATE_KO, RecordPayout clear & retype, and zero-edit confirm", async ({
+    page,
+  }) => {
+    await mockV2Api(page);
+
+    let patchedCaseBody: Record<string, unknown> | null = null;
+    let recordedPayoutAmount: string | null = null;
+    let confirmedMonth = false;
+    const CLAIM_REVIEW_ID = "00000000-0000-4000-8000-000000000901";
+    const CLAIM_DECIDED_ID = "00000000-0000-4000-8000-000000000902";
+    const CLAIM_CLOSED_ID = "00000000-0000-4000-8000-000000000903";
+
+    await page.route("**/api/v1/insurance/cases/" + CASE_ID, async (route) => {
+      if (route.request().method() === "PATCH") {
+        patchedCaseBody = route.request().postDataJSON() as Record<string, unknown>;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            id: CASE_ID,
+            household_id: MEMBER_ME.household_id,
+            title: patchedCaseBody.title ?? "발목 염좌 통원 치료",
+            patient_member_id: PERSON_ME.id,
+            start_on: "2026-11-20",
+            end_on: null,
+            diagnosis_note: patchedCaseBody.diagnosis_note ?? null,
+            treatment_state: "ongoing",
+            financial_state: "open",
+            version: 2,
+          }),
+        });
+      }
+      return route.fallback();
+    });
+
+    await page.route("**/api/v1/insurance/claims**", async (route) => {
+      if (route.request().method() === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            items: [
+              {
+                id: CLAIM_REVIEW_ID,
+                household_id: MEMBER_ME.household_id,
+                case_id: CASE_ID,
+                policy_id: POLICY_ID,
+                claim_state: "reviewing",
+                submitted_on: "2026-11-22",
+                requested_krw: "57500",
+                decided_krw: null,
+                claim_ref: "CLM-1",
+                decision_note: null,
+                evidence_summaries: [],
+                version: 1,
+              },
+              {
+                id: CLAIM_DECIDED_ID,
+                household_id: MEMBER_ME.household_id,
+                case_id: CASE_ID,
+                policy_id: POLICY_ID,
+                claim_state: "decided",
+                submitted_on: "2026-11-23",
+                requested_krw: "40000",
+                decided_krw: "35000",
+                claim_ref: "CLM-2",
+                decision_note: null,
+                evidence_summaries: [],
+                version: 1,
+              },
+              {
+                id: CLAIM_CLOSED_ID,
+                household_id: MEMBER_ME.household_id,
+                case_id: CASE_ID,
+                policy_id: POLICY_ID,
+                claim_state: "closed",
+                submitted_on: "2026-11-24",
+                requested_krw: "20000",
+                decided_krw: "20000",
+                claim_ref: "CLM-3",
+                decision_note: null,
+                evidence_summaries: [],
+                version: 1,
+              },
+            ],
+            next_cursor: null,
+          }),
+        });
+      }
+      return route.fallback();
+    });
+
+    await page.route("**/api/v1/insurance/payouts", async (route) => {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON() as { amount_krw?: string };
+        recordedPayoutAmount = body.amount_krw ?? null;
+        return route.fulfill({
+          status: 201,
+          contentType: "application/json",
+          body: JSON.stringify({ id: "po-1", version: 1 }),
+        });
+      }
+      return route.fallback();
+    });
+
+    await page.route("**/api/v1/asset-months/*/confirm", async (route) => {
+      confirmedMonth = true;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          month: "2026-12",
+          revision_id: "rev-2026-12",
+          revision_no: 1,
+          version: 2,
+          state: "confirmed",
+          totals: {
+            assets_krw: "280000000",
+            liabilities_krw: "100000000",
+            net_assets_krw: "180000000",
+          },
+          values: [],
+          next_cursor: null,
+        }),
+      });
+    });
+
+    // 1. AnnualReportPage: bonus is included in actual income, never double-counted
+    await page.goto("/reports/annual");
+    await expect(page.getByText("96,000,000원")).toBeVisible();
+    await expect(page.getByText("상여 수령 12,000,000원 포함")).toBeVisible();
+    await expect(page.getByText("108,000,000원")).toHaveCount(0);
+
+    // 2. CaseWorkspacePage: CLAIM_STATE_KO labels + RecordPayoutSheet clear & retype + EditCaseSheet preserves diagnosis_note
+    await page.goto(`/insurance/cases/${CASE_ID}`);
+    await expect(page.getByText("심사 중")).toBeVisible();
+    await expect(page.getByText("지급 결정")).toBeVisible();
+    await expect(page.getByText("종결")).toBeVisible();
+
+    // RecordPayoutSheet: open on decided claim (prefilled 35,000), clear, type 32000, submit
+    const payoutButtons = page.getByRole("button", { name: "수령 기록" });
+    await payoutButtons.nth(1).click();
+    const payoutInput = page.getByLabel("수령 금액 (원) *");
+    await expect(payoutInput).toHaveValue("35,000");
+    await payoutInput.fill("");
+    await expect(payoutInput).toHaveValue("");
+    await payoutInput.fill("32000");
+    await page.getByRole("button", { name: "수령 완료 저장" }).click();
+    await expect(page.getByText("보험금 수령을 기록했어요.")).toBeVisible();
+    expect(recordedPayoutAmount).toBe("32000");
+
+    // EditCaseSheet: open, change only title, ensure diagnosis_note is preserved in PATCH payload
+    await page.getByRole("button", { name: "사건 수정" }).click();
+    await expect(page.getByLabel("진단·메모 (선택)")).toHaveValue("정형외과 물리치료");
+    await page.getByLabel("사건 이름 *").fill("발목 염좌 물리치료");
+    await page.getByRole("button", { name: "저장", exact: true }).click();
+    await expect(page.getByText("보험 사건을 수정했어요.")).toBeVisible();
+    expect(patchedCaseBody).toMatchObject({
+      title: "발목 염좌 물리치료",
+      diagnosis_note: "정형외과 물리치료",
+    });
+
+    // 3. FastAPI 422 FieldError list renders clean Korean message (never [object Object])
+    await page.route("**/api/v1/assets", async (route) => {
+      if (route.request().method() === "POST") {
+        return route.fulfill({
+          status: 422,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: {
+              code: "VALIDATION_ERROR",
+              message: "입력 값을 확인해 주세요.",
+              fields: [{ field: "body.name", code: "string_too_short" }],
+            },
+          }),
+        });
+      }
+      return route.fallback();
+    });
+
+    await page.goto("/assets");
+    await page.getByRole("button", { name: "부동산·대출·기타 자산 추가" }).click();
+    await page.getByLabel("이름 *").fill("테스트");
+    await page.getByRole("button", { name: "저장", exact: true }).click();
+    await expect(page.getByText("입력 내용을 확인해 주세요. (이름)")).toBeVisible();
+    await expect(page.getByText("[object Object]")).toHaveCount(0);
+
+    // 4. "이 달 마감" works with 0 edits
+    await page.getByRole("button", { name: "취소" }).click();
+    await page.getByRole("tab", { name: "월말 업데이트" }).click();
+    await page.getByRole("button", { name: "이 달 마감" }).click();
+    await expect(page.getByText(/마감 저장했어요/)).toBeVisible();
+    expect(confirmedMonth).toBe(true);
   });
 });

@@ -104,7 +104,10 @@ internal class RefreshStore(context: Context, origin: String) : RefreshTokenStor
         } catch (failure: AuthFailure) {
             clear()
             throw failure
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            if (!RefreshDecryptFailure.permanent(failure)) {
+                throw AuthFailure(AuthCode.AUTH_UNAVAILABLE)
+            }
             clear()
             throw AuthFailure(AuthCode.KEY_INVALIDATED)
         } finally {

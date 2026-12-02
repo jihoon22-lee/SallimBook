@@ -114,8 +114,17 @@ def batch_update_values(
     principal: PrincipalDependency,
     session: SessionDependency,
     response: Response,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> MonthResponse:
-    result = service.batch_update_values(session, principal, month, payload)
+    result = service.batch_update_values(
+        session,
+        principal,
+        month,
+        payload,
+        if_match=if_match,
+        idempotency_key=idempotency_key,
+    )
     response.headers["ETag"] = f'"{result.version}"'
     return result
 

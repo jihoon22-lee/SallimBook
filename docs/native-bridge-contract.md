@@ -10,23 +10,26 @@
   - 빌드 시 고정된 HTTPS origin(`sallimbookApiOrigin`)만 허용합니다.
   - 경로는 `/api/v1/`로 시작해야 하며 `..` 경로 이탈과 `/api/v1/auth/native/refresh` 직접 호출을 차단합니다.
   - 허용 헤더 화이트리스트(`Accept`, `Content-Type`, `If-Match`, `Idempotency-Key`, `X-SallimBook-People`, `X-Step-Up-Token`) 외 임의 헤더와 `Authorization`/`Cookie` 주입을 거부합니다.
-  - 바이너리 요청/응답은 문서 업로드·다운로드 및 내보내기 경로에서 최대 55 MiB까지 Base64로 전송합니다.
+  - 바이너리 요청/응답은 문서 업로드·다운로드 및 내보내기 경로에서 최대 64 MiB까지 허용하며, 대용량 파일 다운로드는 `downloadFile`이 OkHttp 스트리밍으로 `MediaStore.Downloads/SallimBook`에 직접 저장합니다.
 
 ---
 
 ## 2. 플러그인 메서드 목록
 
-### API 프록시
+### API 프록시 및 파일 다운로드
 | 메서드 | 용도 |
 |---|---|
-| `apiRequest({ method, path, headers?, bodyText?, bodyBase64?, responseAsBase64? })` | 인증 토큰 자동 첨부 + 401 자동 갱신 재시도가 포함된 범용 API 호출 |
+| `apiRequest({ method, path, headers?, bodyText?, bodyBase64?, responseAsBase64?, requestId? })` | 인증 토큰 자동 첨부 + 401 자동 갱신 재시도가 포함된 범용 API 호출 (최대 32개 대기열) |
+| `cancelApiRequest({ requestId })` | 진행 중인 `apiRequest` OkHttp 호출 취소 |
+| `downloadFile({ method, path, headers?, bodyText?, fileName, mimeType? })` | 인증 스트리밍 다운로드 후 `Downloads/SallimBook` 저장 (`uri`, `displayName`, `sizeBytes` 반환) |
+| `openDownloadedFile({ uri, mimeType })` / `shareDownloadedFile({ uri, mimeType, title? })` | 저장된 다운로드 파일 열기(`ACTION_VIEW`) 및 공유(`ACTION_SEND`) |
 
 ### 인증 · 온보딩 · 패스키
 | 메서드 | 용도 |
 |---|---|
-| `getSession()` / `getSetupStatus()` | 네이티브 세션 및 초기 가계 설정 가능 여부 조회 |
+| `getSession()` / `getSetupStatus()` | 네이티브 세션(`hasLocalSession` 포함) 및 초기 가계 설정 가능 여부 조회 |
 | `createHousehold()` / `connectHousehold()` / `createConnectionCode()` | 최초 가계 생성 및 8자리 배우자 연결 코드 흐름 |
-| `login()` / `loginWithPasskey()` / `logout()` | 비밀번호·패스키 로그인 및 로그아웃(로컬 토큰 즉시 파기) |
+| `login()` / `loginWithPasskey()` / `logout()` | 비밀번호·패스키 로그인 및 로그아웃(로컬 토큰·위젯·알림 즉시 파기) |
 | `reauthenticate()` / `changePassword()` / `revokeOtherDevices()` | 재인증, 비밀번호 변경, 다른 기기 세션 일괄 해제 |
 | `acceptInvitation()` / `createInvitation()` / `createInvitationWithPasskey()` | 초대 코드 수락 및 생성 |
 | `registerPasskey()` / `revokePasskey()` / `revokeDeviceWithPasskey()` | Android Credential Manager 패스키 관리 |
@@ -40,8 +43,10 @@
 | `addListener("appLockChanged", cb)` | 잠금 상태 변경 알림 (WebView React 상태를 파괴하지 않는 오버레이 커튼) |
 
 ### 플랫폼 편의 기능
-| 메서드 | 용도 |
+| 메서드 / 이벤트 | 용도 |
 |---|---|
-| `copySensitiveText({ text, label? })` | Android 13+ `ClipDescription.EXTRA_IS_SENSITIVE` 민감 클립보드 복사 |
-| `scheduleReminders({ items })` | `AlarmManager` 기반 소모품 교체·보험 서류 로컬 알림 예약 |
-| `updateWidgetData({ netWorth, margin, dueSummary, updatedLabel })` | 4x2 홈 화면 위젯([SallimWidgetProvider.kt](../apps/client/android/app/src/main/java/io/github/jihoon22lee/sallimbook/widget/SallimWidgetProvider.kt)) 갱신 |
+| `copySensitiveText({ text, label? })` | Android 13+ `ClipDescription.EXTRA_IS_SENSITIVE` 민감 클립보드 복사 및 60초 후 자동 비움 |
+| `getNotificationPermission()` / `requestNotificationPermission()` | Android 13+ 알림 권한(`POST_NOTIFICATIONS`) 확인 및 요청 |
+| `scheduleReminders({ items })` | `AlarmManager` 기반 소모품 교체·보험 서류 로컬 알림 예약(`BOOT_COMPLETED` 재등록, 빈 목록 시 자동 취소) |
+| `updateWidgetData({ netWorth, margin, dueSummary, updatedLabel })` | 4x2 홈 화면 위젯([SallimWidgetProvider.kt](../apps/client/android/app/src/main/java/io/github/jihoon22lee/sallimbook/widget/SallimWidgetProvider.kt)) 갱신 (다크 모드·금액 숨김 토글 지원) |
+| `addListener("deepLink", cb)` | 로컬 알림 탭 시 앱 내부 경로(`/homecare`, `/insurance` 등) 이동 전달 |

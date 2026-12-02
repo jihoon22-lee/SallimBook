@@ -337,6 +337,11 @@ class DeploymentTests(unittest.TestCase):
         compose = rendered["compose.json"]
         self.assertNotIn("scanner", compose["services"])
         self.assertNotIn("inspector", compose["services"])
+        self.assertEqual(compose["services"]["api"]["mem_limit"], "1024m")
+        self.assertEqual(compose["services"]["api"]["memswap_limit"], "1024m")
+        for svc in ("api", "db", "web", "public", "node"):
+            self.assertIn("healthcheck", compose["services"][svc])
+        self.assertEqual(backup.MAX_OBJECT, 50 * 1024 * 1024 + 16)
         self.assertIn("max_size 55MB", rendered["private.Caddyfile"])
         self.assertIn("max_size 2MB", rendered["private.Caddyfile"])
         dockerfile = (Path(__file__).resolve().parents[2] / "ops/Dockerfile.api").read_text()

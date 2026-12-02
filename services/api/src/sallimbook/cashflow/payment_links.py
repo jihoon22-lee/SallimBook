@@ -10,7 +10,6 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from sallimbook.accounts.models import FinancialAccount
-from sallimbook.assets.locking import lock_asset_scope
 from sallimbook.assets.models import Asset
 from sallimbook.cards.models import Card
 from sallimbook.cashflow.models import CashRecord
@@ -233,7 +232,9 @@ def usage(
 
 
 def get_usage(session, principal, kind, resource_id, *, as_of_date=None, **pages):
-    lock_asset_scope(session, principal)
+    from sallimbook.core.database import begin_readonly_snapshot
+
+    begin_readonly_snapshot(session)
     result = usage(
         session,
         principal,

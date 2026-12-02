@@ -1,5 +1,10 @@
 package io.github.jihoon22lee.sallimbook
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -12,17 +17,59 @@ import com.getcapacitor.CapConfig
 import io.github.jihoon22lee.sallimbook.auth.AppLockController
 import io.github.jihoon22lee.sallimbook.auth.AppLockScreen
 import io.github.jihoon22lee.sallimbook.auth.SallimBookAuthPlugin
+import io.github.jihoon22lee.sallimbook.reminders.ReminderScheduler
 
 class MainActivity : BridgeActivity() {
+    companion object {
+        const val EXTRA_DEEP_LINK_ROUTE = "sallimbook.deep_link.route"
+    }
+
     private var secureWebView: SecureBridgeWebView? = null
     private var appLockScreen: AppLockScreen? = null
+    private var userPresentReceiver: BroadcastReceiver? = null
     val secureBridgeReady: Boolean get() = secureWebView?.isBoundaryReady == true
+
+    private fun authPlugin(): SallimBookAuthPlugin? =
+        bridge?.getPlugin("SallimBookAuth")?.instance as? SallimBookAuthPlugin
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val lock = AppLockController.get(this)
         applyPrivacyFlag(lock.enabled)
         registerPlugin(SallimBookAuthPlugin::class.java)
         super.onCreate(savedInstanceState)
+        registerUserPresentReceiver()
+        dispatchDeepLinkIntent(intent)
+    }
+
+    private fun registerUserPresentReceiver() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_USER_PRESENT) {
+                    authPlugin()?.onHostReady()
+                }
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(receiver, filter)
+        }
+        userPresentReceiver = receiver
+    }
+
+    private fun dispatchDeepLinkIntent(incoming: Intent?) {
+        val route = ReminderScheduler.sanitizeRoute(incoming?.getStringExtra(EXTRA_DEEP_LINK_ROUTE))
+            ?: return
+        incoming?.removeExtra(EXTRA_DEEP_LINK_ROUTE)
+        authPlugin()?.deliverDeepLink(route)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchDeepLinkIntent(intent)
     }
 
     internal fun applyPrivacyFlag(enabled: Boolean) {
@@ -71,12 +118,26 @@ class MainActivity : BridgeActivity() {
     override fun onResume() {
         super.onResume()
         appLockScreen?.onResume()
+        authPlugin()?.onHostReady()
     }
 
     override fun onPause() { appLockScreen?.onPause(); super.onPause() }
     override fun onStop() { appLockScreen?.onStop(); super.onStop() }
-    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); appLockScreen?.onFocusChanged(hasFocus) }
-    override fun onDestroy() { appLockScreen?.onDestroy(); appLockScreen = null; super.onDestroy() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        appLockScreen?.onFocusChanged(hasFocus)
+        if (hasFocus) authPlugin()?.onHostReady()
+    }
+
+    override fun onDestroy() {
+        userPresentReceiver?.let {
+            try { unregisterReceiver(it) } catch (_: Exception) { }
+        }
+        userPresentReceiver = null
+        appLockScreen?.onDestroy()
+        appLockScreen = null
+        super.onDestroy()
+    }
 
     private fun showUnsupportedWebView() {
         bridge?.onDestroy()

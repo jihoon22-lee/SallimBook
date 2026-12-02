@@ -381,21 +381,70 @@ def upload_content(session, principal, document_id, content, if_match, key, sett
 
 
 def download_content(session, principal, document_id, settings):
-    recheck = _lock(session, principal)
-    row = scoped_entity(session, Document, document_id, principal, for_update=True)
+    # Phase 1: read metadata without holding household/session write locks across disk I/O.
+    begin_readonly_snapshot(session)
+    row = scoped_entity(session, Document, document_id, principal)
     _usable(row)
     _linked(session, principal, row)
     if row.state != "ready":
         raise DomainError("DOCUMENT_NOT_READY", "첨부파일 업로드를 완료해 주세요.", 409)
-    recheck()
-    content = PrivateStore(settings.document_storage_directory).read(
-        row, load_keys(settings.field_encryption_key_file)
+    snapshot_meta = (
+        row.version,
+        row.checksum_sha256,
+        row.size_bytes,
+        row.storage_key,
+        row.encryption_key_version,
+        row.nonce,
+        row.mime_type,
+        row.original_name,
     )
+    # Build a detached lightweight reference for PrivateStore.read outside any DB transaction.
+    from types import SimpleNamespace
+
+    read_ref = SimpleNamespace(
+        id=row.id,
+        household_id=row.household_id,
+        storage_key=row.storage_key,
+        encryption_key_version=row.encryption_key_version,
+        nonce=row.nonce,
+        mime_type=row.mime_type,
+        size_bytes=row.size_bytes,
+        checksum_sha256=row.checksum_sha256,
+    )
+    session.rollback()
+
+    # Phase 2: decrypt from disk with zero DB locks held.
+    content = PrivateStore(settings.document_storage_directory).read(
+        read_ref, load_keys(settings.field_encryption_key_file)
+    )
+
+    # Phase 3: acquire session/document barrier, verify state & expiry, and commit reveal audit.
+    recheck = _lock(session, principal)
+    current = scoped_entity(session, Document, document_id, principal, for_update=True)
+    _usable(current)
+    _linked(session, principal, current)
+    if (
+        current.state != "ready"
+        or (
+            current.version,
+            current.checksum_sha256,
+            current.size_bytes,
+            current.storage_key,
+            current.encryption_key_version,
+            current.nonce,
+            current.mime_type,
+            current.original_name,
+        )
+        != snapshot_meta
+    ):
+        raise DomainError(
+            "DOCUMENT_NOT_READY", "첨부파일 상태가 변경됐습니다. 다시 시도해 주세요.", 409
+        )
     recheck()
-    _audit(session, principal, row, "reveal")
+    _audit(session, principal, current, "reveal")
     session.flush()
     recheck()
-    result = (content, row.mime_type, row.original_name)
+    result = (content, current.mime_type, current.original_name)
     session.commit()
     return result
 

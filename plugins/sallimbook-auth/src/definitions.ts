@@ -39,6 +39,7 @@ export type NativeAuthResult<T> = { ok: true; value: T } | { ok: false; code: Na
 export interface NativeSessionState {
   available: boolean;
   authenticated: boolean;
+  hasLocalSession?: boolean;
 }
 
 export interface NativeAppLockState {
@@ -54,6 +55,7 @@ export interface NativeApiRequestOptions {
   bodyText?: string;
   bodyBase64?: string;
   responseAsBase64?: boolean;
+  requestId?: string;
 }
 
 export interface NativeApiResponse {
@@ -63,11 +65,27 @@ export interface NativeApiResponse {
   bodyBase64?: string;
 }
 
+export interface NativeDownloadOptions {
+  method: "GET" | "POST";
+  path: string;
+  bodyText?: string;
+  filename: string;
+  mimeType?: string;
+}
+
+export interface NativeDownloadResult {
+  uri: string;
+  filename: string;
+  sizeBytes: number;
+  mimeType: string;
+}
+
 export interface NativeReminderItem {
   id: string;
   title: string;
   body: string;
   triggerAtMillis: number;
+  route?: string;
 }
 
 export interface NativeWidgetPayload {
@@ -79,6 +97,18 @@ export interface NativeWidgetPayload {
 
 export interface SallimBookAuth {
   apiRequest(options: NativeApiRequestOptions): Promise<NativeAuthResult<NativeApiResponse>>;
+  cancelApiRequest(options: {
+    requestId: string;
+  }): Promise<NativeAuthResult<{ cancelled: boolean }>>;
+  downloadFile(options: NativeDownloadOptions): Promise<NativeAuthResult<NativeDownloadResult>>;
+  openDownloadedFile(options: {
+    uri: string;
+    mimeType?: string;
+  }): Promise<NativeAuthResult<{ opened: boolean }>>;
+  shareDownloadedFile(options: {
+    uri: string;
+    mimeType?: string;
+  }): Promise<NativeAuthResult<{ shared: boolean }>>;
 
   getSession(): Promise<NativeAuthResult<NativeSessionState>>;
   getSetupStatus(): Promise<NativeAuthResult<components["schemas"]["SetupStatusResponse"]>>;
@@ -111,6 +141,9 @@ export interface SallimBookAuth {
   }): Promise<NativeAuthResult<NativeAppLockState>>;
   lockApp(): Promise<NativeAuthResult<{ locked: boolean }>>;
 
+  getNotificationPermission(): Promise<NativeAuthResult<{ granted: boolean; canRequest: boolean }>>;
+  requestNotificationPermission(): Promise<NativeAuthResult<{ granted: boolean }>>;
+
   copySensitiveText(options: {
     text: string;
     label?: string;
@@ -123,5 +156,9 @@ export interface SallimBookAuth {
   addListener(
     eventName: "appLockChanged",
     listenerFunc: (state: NativeAppLockState) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener(
+    eventName: "deepLink",
+    listenerFunc: (event: { route: string }) => void,
   ): Promise<{ remove: () => Promise<void> }>;
 }

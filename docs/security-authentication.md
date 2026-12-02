@@ -15,11 +15,11 @@
 
 - **대상 필드**: 카드번호(PAN)·유효기간·CVC, 계좌번호, 보험증권번호.
 - **암호화 방식**: 서버에서 **AES-256-GCM + AAD (`household_id`, `entity_id`, `field`)**로 암호화하여 PostgreSQL에 저장합니다. (종단간 암호화 E2EE가 아닙니다.)
-- **열람·수정 UX**: 로그인된 부부 세션에서 전용 reveal/수정 API(`POST /api/v1/cards/{id}/stored-details/reveal`, `POST /api/v1/accounts/{id}/reveal`, `POST /api/v1/insurance/policies/{id}/reveal`)로 별도 보관함 암호나 5분 재로그인 없이 즉시 열람·복사·수정합니다.
+- **열람·수정·내보내기 UX**: 로그인된 부부 세션에서 전용 reveal/수정 API(`POST /api/v1/cards/{id}/stored-details/reveal`, `POST /api/v1/accounts/{id}/reveal`, `POST /api/v1/insurance/policies/{id}/reveal`)와 전체 자료 ZIP 내보내기(`POST /api/v1/exports`)를 별도 보관함 암호나 5분 재로그인 없이 즉시 사용할 수 있습니다. 비밀번호 변경·다른 기기 해제·패스키 삭제 같은 계정 보안 변경만 인앱 비밀번호 재인증 모달(`runWithReauth`)로 확인합니다.
 - **비노출 경계**:
   - 일반 목록 API는 마스킹된 값(`masked_number`, `last_four`, `has_stored_details`)만 반환합니다.
   - 서버 요청/응답/예외 로그, 감사 로그, 사용자 내보내기(JSON/CSV/ZIP), IndexedDB 오프라인 캐시에는 민감 평문을 절대 포함하지 않습니다.
-  - Android에서 민감 번호 복사 시 `ClipDescription.EXTRA_IS_SENSITIVE` 플래그를 적용합니다.
+  - Android에서 민감 번호 복사 시 `ClipDescription.EXTRA_IS_SENSITIVE` 플래그를 적용하고 60초 후 클립보드를 자동 비웁니다. 열람한 민감 번호는 시트를 닫을 때까지 화면에 유지됩니다.
 
 ---
 
@@ -35,15 +35,15 @@
 
 ClamAV·Tesseract 별도 컨테이너 없이 API 프로세스 내부([validation.py](../services/api/src/sallimbook/documents/validation.py))에서 안전하게 검증합니다.
 
-- **이미지 (JPEG/PNG/WebP, 최대 15 MiB)**: Pillow로 디코딩 검증 후 EXIF/GPS/메타데이터를 제거해 재인코딩합니다.
+- **이미지 (JPEG/PNG/WebP, 최대 15 MiB)**: 서버에서 15 MiB 상한을 강제하고 Pillow로 디코딩 검증 후 EXIF/GPS/메타데이터를 제거해 재인코딩합니다. Android 앱은 `FileProvider` 임시 파일을 통해 카메라 영수증 촬영을 지원합니다.
 - **PDF (최대 50 MiB, 페이지 수 제한 없음)**: `pypdf`로 파싱하여 `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile` 및 JS 기반 `/OpenAction`이 포함된 문서만 차단합니다.
-- **저장 및 접근**: 모든 문서는 비공개 저장소에 암호화 저장되며 가계 권한(`household_id`) 검증을 통과한 다운로드 요청으로만 스트리밍합니다.
+- **저장·할당량·정리**: 모든 문서는 비공개 저장소에 암호화 저장(가계 할당량 1 GiB, 전역 4 GiB)되며 가계 권한(`household_id`) 검증을 통과한 lock-free 다운로드 요청으로만 스트리밍합니다. 고아·삭제 파일은 매일 04:00 KST `document-cleanup` 예약 작업이 정리합니다.
 
 ---
 
 ## 5. 오프라인 읽기 전용 캐시 경계
 
-- [offlineCache.ts](../apps/client/src/platform/offlineCache.ts)는 비민감 읽기 전용 쿼리 키(`overview`, `trends`, `people`, `assets`, `accounts`, `cards`, `expense-plans`, `expense-calendar`, `income`, `insurance`, `homecare`, `annual-report`, `activity`)만 IndexedDB에 저장합니다.
-- `/reveal`, `/stored-details`, `cvc`, `secret` 키는 화이트리스트 및 차단 필터로 이중 배제하며, 로그아웃 시 캐시를 즉시 삭제합니다.
+- [offlineCache.ts](../apps/client/src/platform/offlineCache.ts)는 비민감 읽기 전용 쿼리 키(`overview`, `trends`, `people`, `assets`, `accounts`, `cards`, `expense-plans`, `expense-calendar`, `income`, `insurance`, `homecare`, `annual-report`, `activity`)와 비민감 회원 스냅샷(`member_id`, `display_name`, `role`)만 IndexedDB에 저장하여 네트워크 단절 중 콜드 스타트 열람을 지원합니다.
+- Android 앱 잠금이 켜진 상태에서는 잠금 해제 전까지 오프라인 캐시 화면을 노출하지 않으며, `/reveal`, `/stored-details`, `cvc`, `secret` 키는 화이트리스트 및 차단 필터로 이중 배제합니다. 로그아웃 시 캐시·위젯·로컬 알림을 즉시 초기화합니다.
 
 관련 문서: [위협 모델 리뷰](testing/threat-model-review.md), [v2 아키텍처 ADR](adr/v2-pragmatic-household-architecture.md)

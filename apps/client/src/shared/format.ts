@@ -160,3 +160,65 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+export const ENTITY_LABEL_KO: Record<string, string> = {
+  asset: "자산",
+  financial_account: "계좌",
+  asset_month: "월별 자산",
+  card: "카드",
+  recurring_rule: "지출 계획",
+  expense_plan_check: "납부 체크",
+  obligation: "예정 지출",
+  fixed_settlement: "납부 정산",
+  cash_record: "수입·지출",
+  expected_income: "예상 수입",
+  bonus_award: "상여금",
+  income_conversion: "수입 반영",
+  insurance_policy: "보험 계약",
+  insurance_coverage: "보험 담보",
+  policy_premium_link: "보험료 연결",
+  insurance_case: "보험 사건",
+  medical_node: "진료 기록",
+  medical_expense: "의료비",
+  medical_refund: "의료비 환급",
+  insurance_claim: "보험 청구",
+  insurance_payout: "보험금 수령",
+  insurance_return: "보험금 반환",
+  payout_allocation: "지급 배분",
+  appliance: "가전",
+  consumable: "소모품",
+  appliance_consumable: "소모품 연결",
+  stock_movement: "재고 변동",
+  consumable_replacement: "소모품 교체",
+  consumable_order: "소모품 주문",
+  household_person: "가족 구성원",
+  document: "첨부 문서",
+  document_link: "문서 연결",
+};
+
+export const ACTION_LABEL_KO: Record<string, string> = {
+  create: "등록",
+  update: "수정",
+  delete: "삭제",
+  archive: "보관",
+  confirm: "마감",
+  reopen: "재개방",
+  sync_scope: "범위 동기화",
+  correct: "정정",
+  void: "취소",
+  revoke: "해제",
+  receive: "입고",
+  cancel: "취소",
+  submit: "주문",
+  replace: "교체",
+};
+
+export function formatActivityLabel(
+  entityType: string,
+  action: string,
+  targetName?: string | null,
+): string {
+  const entityKo = targetName || ENTITY_LABEL_KO[entityType] || entityType;
+  const actionKo = ACTION_LABEL_KO[action] || action;
+  return `${entityKo} ${actionKo}`;
+}
