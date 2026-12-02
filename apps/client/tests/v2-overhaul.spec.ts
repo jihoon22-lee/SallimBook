@@ -42,7 +42,9 @@ const PERSON_PARENT = {
 
 const ASSET_CHECKING = "00000000-0000-4000-8000-000000000201";
 const ASSET_LOAN = "00000000-0000-4000-8000-000000000202";
+const ASSET_MG = "00000000-0000-4000-8000-000000000203";
 const ACCOUNT_ID = "00000000-0000-4000-8000-000000000301";
+const ACCOUNT_MG_ID = "00000000-0000-4000-8000-000000000302";
 const CARD_ID = "00000000-0000-4000-8000-000000000401";
 const PLAN_ID = "00000000-0000-4000-8000-000000000501";
 const POLICY_ID = "00000000-0000-4000-8000-000000000601";
@@ -55,9 +57,17 @@ async function mockV2Api(page: Page) {
   let batchSavedCount = 0;
   let quickVisitCreated = false;
   let replacementCancelled = false;
+  let mgAccountVersion = 1;
+  let mgAssetVersion = 1;
+  let mgAccountNumber: string | null = null;
+  let mgAccountName = "새마을금고 비상금";
+  let sawPeopleHeader = false;
 
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request();
+    if (req.headers()["x-sallimbook-people"] === "1") {
+      sawPeopleHeader = true;
+    }
     const url = new URL(req.url());
     const path = url.pathname;
     const method = req.method();
@@ -298,9 +308,75 @@ async function mockV2Api(page: Page) {
               updated_by_member_id: MEMBER_ME.member_id,
             },
           },
+          {
+            id: ACCOUNT_MG_ID,
+            household_id: MEMBER_ME.household_id,
+            asset_id: ASSET_MG,
+            institution_name: "새마을금고",
+            account_type: "savings",
+            masked_number: mgAccountNumber ? "**** 6789" : null,
+            has_number: mgAccountNumber !== null,
+            purpose: null,
+            opened_on: "2024-01-01",
+            closed_on: null,
+            status: "active",
+            version: mgAccountVersion,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+            created_by_member_id: MEMBER_ME.member_id,
+            updated_by_member_id: MEMBER_ME.member_id,
+            asset: {
+              id: ASSET_MG,
+              household_id: MEMBER_ME.household_id,
+              name: mgAccountName,
+              kind: "asset",
+              category: "financial",
+              ownership_kind: "joint",
+              owner_member_id: null,
+              household_share: "1",
+              amount_basis: "owned",
+              inclusion_status: "included",
+              started_on: "2024-01-01",
+              ended_on: null,
+              status: "active",
+              archived_at: null,
+              note: null,
+              version: mgAssetVersion,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+              created_by_member_id: MEMBER_ME.member_id,
+              updated_by_member_id: MEMBER_ME.member_id,
+            },
+          },
         ],
         next_cursor: null,
       });
+    }
+
+    if (path === `/api/v1/accounts/${ACCOUNT_MG_ID}` && method === "PATCH") {
+      if (req.headers()["if-match"] !== `"${mgAccountVersion}"`) {
+        return json({ error: { code: "VERSION_CONFLICT", message: "다른 기기에서 수정했습니다." } }, 409);
+      }
+      const body = req.postDataJSON() as { account_number?: string | null };
+      if ("account_number" in body) mgAccountNumber = body.account_number ?? null;
+      mgAccountVersion += 1;
+      return json({ id: ACCOUNT_MG_ID, version: mgAccountVersion, has_number: mgAccountNumber !== null });
+    }
+
+    if (path === `/api/v1/assets/${ASSET_MG}` && method === "PATCH") {
+      if (req.headers()["if-match"] !== `"${mgAssetVersion}"`) {
+        return json({ error: { code: "VERSION_CONFLICT", message: "다른 기기에서 수정했습니다." } }, 409);
+      }
+      const body = req.postDataJSON() as { name?: string };
+      if (body.name) mgAccountName = body.name;
+      mgAssetVersion += 1;
+      // Mirrors real backend: PATCH /assets bumps linked account.version!
+      mgAccountVersion += 1;
+      return json({ id: ASSET_MG, name: mgAccountName, version: mgAssetVersion });
+    }
+
+    if (path === `/api/v1/accounts/${ACCOUNT_MG_ID}/reveal` && method === "POST") {
+      return json({ id: ACCOUNT_MG_ID, account_number: mgAccountNumber ?? "", display_for_seconds: 60 });
     }
 
     if (path === `/api/v1/accounts/${ACCOUNT_ID}/reveal` && method === "POST") {
@@ -824,6 +900,8 @@ async function mockV2Api(page: Page) {
     isCalendarChecked: () => calendarChecked,
     isQuickVisitCreated: () => quickVisitCreated,
     isReplacementCancelled: () => replacementCancelled,
+    getMgAccountNumber: () => mgAccountNumber,
+    sawPeopleHeader: () => sawPeopleHeader,
   };
 }
 
@@ -958,5 +1036,28 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     await context.setOffline(true);
     await expect(page.getByText(/오프라인 읽기 전용 모드예요/)).toBeVisible();
     await context.setOffline(false);
+  });
+
+  test("v2.0.2: add account number & rename without 409 conflict, 4-digit card mask & people header", async ({
+    page,
+  }) => {
+    const state = await mockV2Api(page);
+    await page.goto("/assets");
+
+    // Existing account without number shows "+ 번호 추가"
+    await expect(page.getByText("새마을금고 비상금")).toBeVisible();
+    await page.getByRole("button", { name: /계좌번호 미등록/ }).click();
+
+    await page.getByRole("textbox", { name: /계좌번호/ }).fill("9002-1234-56789");
+    await page.getByLabel("계좌 이름 *").fill("새마을금고 저축통장");
+    await page.getByRole("button", { name: "저장", exact: true }).click();
+
+    await expect(page.getByText("계좌 정보를 저장했어요.")).toBeVisible();
+    expect(state.getMgAccountNumber()).toBe("9002-1234-56789");
+    expect(state.sawPeopleHeader()).toBe(true);
+
+    // Card list renders 4-digit grouped masked PAN
+    await page.goto("/living?tab=cards");
+    await expect(page.getByText(/•••• •••• •••• 0002/)).toBeVisible();
   });
 });

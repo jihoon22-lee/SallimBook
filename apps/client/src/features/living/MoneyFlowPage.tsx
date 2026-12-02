@@ -22,6 +22,7 @@ import { nativeAuth } from "../../platform/nativeAuth";
 import { useAuth } from "../auth/AuthProvider";
 import { useMonth } from "../../shared/MonthContext";
 import {
+  addDaysIso,
   addKrw,
   formatCardPan,
   formatDateKo,
@@ -67,17 +68,15 @@ const CARD_TYPE_KO: Record<string, string> = {
 
 export function MoneyFlowPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = (searchParams.get("tab") as FlowTab) || "plans";
-  const [tab, setTab] = useState<FlowTab>(
-    ["plans", "calendar", "income", "cards", "flow"].includes(initialTab) ? initialTab : "plans",
-  );
+  const rawTab = searchParams.get("tab") as FlowTab | null;
+  const tab: FlowTab =
+    rawTab && ["plans", "calendar", "income", "cards", "flow"].includes(rawTab) ? rawTab : "plans";
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilterValue>("all");
   const { member } = useAuth();
   const { month } = useMonth();
   const { data: people } = useHouseholdPeople();
 
   const handleTabChange = (next: FlowTab) => {
-    setTab(next);
     setSearchParams(next === "plans" ? {} : { tab: next }, { replace: true });
   };
 
@@ -504,6 +503,11 @@ function EditExpensePlanSheet({
       if (!plan || !latest) throw new Error("missing plan");
       const cleanAmt = sanitizeKrwInput(amount);
       const parsedDay = Number(dueDay);
+      const today = todaySeoul();
+      const effectiveFrom =
+        latest.tracking_mode === "scheduled" && latest.effective_from >= today
+          ? addDaysIso(latest.effective_from, 1)
+          : today;
       return apiCall(() =>
         apiClient.PATCH("/api/v1/expense-plans/{plan_id}", {
           params: {
@@ -521,12 +525,18 @@ function EditExpensePlanSheet({
             economic_type: economicType,
             frequency,
             interval_count: latest.interval_count ?? 1,
-            plan_kind: latest.plan_kind,
+            plan_kind: frequency === "monthly" ? latest.plan_kind : "recurring",
             budget_treatment: latest.budget_treatment,
             tracking_mode: latest.tracking_mode,
+            anchor_date: latest.anchor_date ?? null,
+            annual_month: frequency === "annual" ? (latest.annual_month ?? null) : null,
+            account_id: latest.account_id ?? null,
+            card_id: latest.card_id ?? null,
+            loan_asset_id: latest.loan_asset_id ?? null,
+            note: latest.note ?? null,
             due_day: parsedDay >= 1 && parsedDay <= 31 ? parsedDay : null,
             subject_member_id: subjectId || null,
-            effective_from: todaySeoul(),
+            effective_from: effectiveFrom,
             reason: "지출 계획 수정",
           },
         }),
@@ -2041,8 +2051,8 @@ function CardsTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
       <CardDetailSheet
         card={activeCard}
         onClose={() => setActiveCardId(null)}
-        onUpdated={() => {
-          void qc.invalidateQueries({ queryKey: ["cards"] });
+        onUpdated={async () => {
+          await qc.invalidateQueries({ queryKey: ["cards"] });
           void qc.invalidateQueries({ queryKey: ["overview"] });
         }}
         onRemoved={() => {
@@ -2309,7 +2319,7 @@ function CardDetailSheet({
 }: {
   card: components["schemas"]["CardResponse"] | null;
   onClose: () => void;
-  onUpdated: () => void;
+  onUpdated: () => Promise<void> | void;
   onRemoved: () => void;
 }) {
   const { toast } = useToast();
@@ -2399,7 +2409,7 @@ function CardDetailSheet({
     onSuccess: async () => {
       setMode("view");
       toast("카드 상세 정보를 안전하게 저장했어요.");
-      onUpdated();
+      await onUpdated();
       if (card) {
         try {
           const fresh = await apiCall(() =>
@@ -2438,10 +2448,10 @@ function CardDetailSheet({
         }),
       );
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       setMode("view");
       toast("카드 기본 정보를 수정했어요.");
-      onUpdated();
+      await onUpdated();
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
@@ -2468,15 +2478,35 @@ function CardDetailSheet({
   });
 
   const archiveMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       if (!card) throw new Error("no card");
+      const endedOn = todaySeoul();
+      let closureAck = false;
+      let usageDigest: string | null = null;
+      try {
+        const links = await apiCall(() =>
+          apiClient.GET("/api/v1/cards/{resource_id}/payment-links", {
+            params: { path: { resource_id: card.id }, query: { as_of_date: endedOn } },
+          }),
+        );
+        if (links.requires_confirmation) {
+          closureAck = true;
+          usageDigest = links.usage_digest;
+        }
+      } catch {
+        // Proceed with default closure_ack=false if payment-links lookup is unavailable.
+      }
       return apiCall(() =>
         apiClient.POST("/api/v1/cards/{card_id}/archive", {
           params: {
             path: { card_id: card.id },
             header: { "If-Match": `"${card.version}"` },
           },
-          body: { ended_on: todaySeoul(), closure_ack: false },
+          body: {
+            ended_on: endedOn,
+            closure_ack: closureAck,
+            ...(usageDigest ? { usage_digest: usageDigest } : {}),
+          },
         }),
       );
     },
@@ -2604,7 +2634,7 @@ function CardDetailSheet({
                 htmlFor="cd-pan"
                 className="text-xs font-semibold text-[var(--text-secondary)]"
               >
-                카드번호 (4자리 자동 구분 · 12~19자리 숫자) *
+                카드번호 (4자리 자동 구분 · 13~19자리 숫자) *
               </label>
               <input
                 id="cd-pan"
@@ -2659,11 +2689,10 @@ function CardDetailSheet({
                   htmlFor="cd-cvc"
                   className="text-xs font-semibold text-[var(--text-secondary)]"
                 >
-                  CVC *
+                  CVC (선택)
                 </label>
                 <input
                   id="cd-cvc"
-                  required
                   inputMode="numeric"
                   maxLength={4}
                   value={cvc}

@@ -33,13 +33,11 @@ type HomecareTab = "due" | "stock" | "orders" | "appliances";
 
 export function HomecarePage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = (searchParams.get("tab") as HomecareTab) || "due";
-  const [tab, setTab] = useState<HomecareTab>(
-    ["due", "stock", "orders", "appliances"].includes(initialTab) ? initialTab : "due",
-  );
+  const rawTab = searchParams.get("tab") as HomecareTab | null;
+  const tab: HomecareTab =
+    rawTab && ["due", "stock", "orders", "appliances"].includes(rawTab) ? rawTab : "due";
 
   const handleTab = (next: HomecareTab) => {
-    setTab(next);
     setSearchParams(next === "due" ? {} : { tab: next }, { replace: true });
   };
 

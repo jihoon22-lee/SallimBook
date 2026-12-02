@@ -110,6 +110,16 @@ export function todaySeoul(date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+export function addDaysIso(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return todaySeoul();
+  const next = new Date(Date.UTC(y, m - 1, d + days));
+  const ny = String(next.getUTCFullYear()).padStart(4, "0");
+  const nm = String(next.getUTCMonth() + 1).padStart(2, "0");
+  const nd = String(next.getUTCDate()).padStart(2, "0");
+  return `${ny}-${nm}-${nd}`;
+}
+
 export function shiftMonth(month: string, delta: number): string {
   const [y, m] = month.split("-").map(Number);
   if (!y || !m) return currentMonthSeoul();

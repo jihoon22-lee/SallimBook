@@ -166,7 +166,20 @@ export function SettingsPage() {
     try {
       const { blob, filename } = await downloadBinary("/api/v1/exports", {
         method: "POST",
-        body: { formats: ["json", "csv"], readable: true },
+        body: {
+          formats: ["json", "csv"],
+          readable: {
+            domains: [
+              "assets",
+              "accounts",
+              "cards",
+              "income",
+              "fixed",
+              "insurance",
+              "homecare",
+            ],
+          },
+        },
       });
       triggerBlobDownload(blob, filename || "sallimbook-export.zip");
       toast("가계 자료를 내려받았어요.");

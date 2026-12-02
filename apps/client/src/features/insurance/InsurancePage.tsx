@@ -45,16 +45,14 @@ const FINANCIAL_KO: Record<string, string> = {
 
 export function InsurancePage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = (searchParams.get("tab") as InsTab) || "cases";
-  const [tab, setTab] = useState<InsTab>(
-    ["cases", "policies", "payouts"].includes(initialTab) ? initialTab : "cases",
-  );
+  const rawTab = searchParams.get("tab") as InsTab | null;
+  const tab: InsTab =
+    rawTab && ["cases", "policies", "payouts"].includes(rawTab) ? rawTab : "cases";
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilterValue>("all");
   const { member } = useAuth();
   const { data: people } = useHouseholdPeople();
 
   const handleTab = (next: InsTab) => {
-    setTab(next);
     setSearchParams(next === "cases" ? {} : { tab: next }, { replace: true });
   };
 

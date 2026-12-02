@@ -70,17 +70,15 @@ const ASSET_CATEGORY_KO: Record<string, string> = {
 
 export function AssetsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = (searchParams.get("tab") as AssetsTab) || "holdings";
-  const [tab, setTab] = useState<AssetsTab>(
-    ["holdings", "monthly", "compare"].includes(initialTab) ? initialTab : "holdings",
-  );
+  const rawTab = searchParams.get("tab") as AssetsTab | null;
+  const tab: AssetsTab =
+    rawTab && ["holdings", "monthly", "compare"].includes(rawTab) ? rawTab : "holdings";
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilterValue>("all");
   const { member } = useAuth();
   const { month } = useMonth();
   const { data: people } = useHouseholdPeople();
 
   const handleTabChange = (next: AssetsTab) => {
-    setTab(next);
     setSearchParams(next === "holdings" ? {} : { tab: next }, { replace: true });
   };
 
@@ -157,6 +155,27 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
         }),
       ),
   });
+
+  const overviewQuery = useQuery({
+    queryKey: ["overview", month],
+    queryFn: () =>
+      apiCall(() =>
+        apiClient.GET("/api/v1/household-overview", {
+          params: { query: { month } },
+        }),
+      ),
+  });
+
+  const balanceByAssetId = useMemo(() => {
+    const map = new Map<string, { amount: string | null; basisMonth: string | null }>();
+    for (const item of overviewQuery.data?.holdings.items ?? []) {
+      map.set(item.asset_id, {
+        amount: item.owned_amount_krw,
+        basisMonth: item.basis_month,
+      });
+    }
+    return map;
+  }, [overviewQuery.data]);
 
   const revealAccount = async (accountId: string) => {
     if (revealedNumbers[accountId]) {
@@ -262,6 +281,7 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
           <div className="grid gap-3 sm:grid-cols-2">
             {accounts.map((acc) => {
               const revealed = revealedNumbers[acc.id];
+              const bal = balanceByAssetId.get(acc.asset_id);
               return (
                 <article key={acc.id} className="sb-card p-4 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
@@ -284,6 +304,16 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
                         {acc.institution_name}
                         {acc.purpose ? ` · ${acc.purpose}` : ""}
                       </p>
+                      {bal && bal.amount !== null && (
+                        <p className="mt-1 text-sm font-extrabold text-[var(--text)] tabular-nums">
+                          {formatKrw(bal.amount)}
+                          {bal.basisMonth && bal.basisMonth !== month ? (
+                            <span className="ml-1.5 text-[11px] font-normal text-[var(--text-muted)]">
+                              ({bal.basisMonth} 기준)
+                            </span>
+                          ) : null}
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -351,37 +381,53 @@ function HoldingsSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
           </div>
         ) : (
           <div className="sb-card divide-y divide-[var(--border)]/70">
-            {standaloneAssets.map((asset) => (
-              <div key={asset.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge tone={asset.kind === "liability" ? "danger" : "neutral"}>
-                      {asset.kind === "liability"
-                        ? "부채"
-                        : (ASSET_CATEGORY_KO[asset.category] ?? asset.category)}
-                    </Badge>
-                    <Badge tone="neutral">
-                      {personLabel(people, asset.owner_member_id, asset.ownership_kind)}
-                    </Badge>
-                    {asset.inclusion_status === "excluded" && (
-                      <Badge tone="warning">별도 관리</Badge>
+            {standaloneAssets.map((asset) => {
+              const bal = balanceByAssetId.get(asset.id);
+              return (
+                <div key={asset.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone={asset.kind === "liability" ? "danger" : "neutral"}>
+                        {asset.kind === "liability"
+                          ? "부채"
+                          : (ASSET_CATEGORY_KO[asset.category] ?? asset.category)}
+                      </Badge>
+                      <Badge tone="neutral">
+                        {personLabel(people, asset.owner_member_id, asset.ownership_kind)}
+                      </Badge>
+                      {asset.inclusion_status === "excluded" && (
+                        <Badge tone="warning">별도 관리</Badge>
+                      )}
+                    </div>
+                    <p className="mt-1 truncate text-sm font-bold text-[var(--text)]">
+                      {asset.name}
+                    </p>
+                    {asset.note && (
+                      <p className="truncate text-xs text-[var(--text-muted)]">{asset.note}</p>
                     )}
                   </div>
-                  <p className="mt-1 truncate text-sm font-bold text-[var(--text)]">{asset.name}</p>
-                  {asset.note && (
-                    <p className="truncate text-xs text-[var(--text-muted)]">{asset.note}</p>
-                  )}
+                  <div className="flex shrink-0 items-center gap-2">
+                    {bal && bal.amount !== null && (
+                      <span
+                        className={`text-sm font-extrabold tabular-nums ${
+                          asset.kind === "liability" ? "text-[var(--danger)]" : "text-[var(--text)]"
+                        }`}
+                      >
+                        {formatKrw(bal.amount)}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setEditingAsset(asset)}
+                      aria-label={`${asset.name} 수정`}
+                      className="shrink-0 rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setEditingAsset(asset)}
-                  aria-label={`${asset.name} 수정`}
-                  className="shrink-0 rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
-                >
-                  <Pencil className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
@@ -946,46 +992,72 @@ function EditAccountSheet({
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      if (!acc) return;
-      const assetPatch: components["schemas"]["AssetPatch"] = {
-        name: name.trim(),
-        ownership_kind: ownerId ? "individual" : "joint",
-        owner_member_id: ownerId || null,
-        inclusion_status: excluded ? "excluded" : "included",
-        closure_ack: false,
-      };
-      await apiCall(() =>
-        apiClient.PATCH("/api/v1/assets/{asset_id}", {
-          params: {
-            path: { asset_id: acc.asset.id },
-            header: { "If-Match": `"${acc.asset.version}"` },
-          },
-          body: assetPatch,
-        }),
-      );
+      if (!acc) return false;
+      const trimmedInst = institution.trim();
+      const trimmedPurpose = purpose.trim() || null;
+      const trimmedNum = accountNumber.trim();
+      const trimmedName = name.trim();
+      const nextOwnershipKind: "individual" | "joint" = ownerId ? "individual" : "joint";
+      const nextOwnerId = ownerId || null;
+      const nextInclusion: "included" | "excluded" = excluded ? "excluded" : "included";
 
-      const accountPatch: components["schemas"]["AccountPatch"] = {
-        institution_name: institution.trim(),
-        account_type: accountType,
-        purpose: purpose.trim() || null,
-      };
+      const accountPatch: components["schemas"]["AccountPatch"] = {};
+      if (trimmedInst !== acc.institution_name) accountPatch.institution_name = trimmedInst;
+      if (accountType !== acc.account_type) accountPatch.account_type = accountType;
+      if (trimmedPurpose !== (acc.purpose ?? null)) accountPatch.purpose = trimmedPurpose;
       if (clearNumber) {
         accountPatch.account_number = null;
-      } else if (accountNumber.trim()) {
-        accountPatch.account_number = accountNumber.trim();
+      } else if (trimmedNum) {
+        accountPatch.account_number = trimmedNum;
       }
-      await apiCall(() =>
-        apiClient.PATCH("/api/v1/accounts/{account_id}", {
-          params: {
-            path: { account_id: acc.id },
-            header: { "If-Match": `"${acc.version}"` },
-          },
-          body: accountPatch,
-        }),
-      );
+
+      const assetChanged =
+        trimmedName !== acc.asset.name ||
+        nextOwnershipKind !== acc.asset.ownership_kind ||
+        nextOwnerId !== (acc.asset.owner_member_id ?? null) ||
+        nextInclusion !== acc.asset.inclusion_status;
+
+      const accountChanged = Object.keys(accountPatch).length > 0;
+      if (!accountChanged && !assetChanged) {
+        return false;
+      }
+
+      // IMPORTANT: Patch account BEFORE asset because PATCH /api/v1/assets bumps account.version
+      // server-side whenever the asset changes, whereas PATCH /api/v1/accounts leaves asset.version intact.
+      if (accountChanged) {
+        await apiCall(() =>
+          apiClient.PATCH("/api/v1/accounts/{account_id}", {
+            params: {
+              path: { account_id: acc.id },
+              header: { "If-Match": `"${acc.version}"` },
+            },
+            body: accountPatch,
+          }),
+        );
+      }
+
+      if (assetChanged) {
+        const assetPatch: components["schemas"]["AssetPatch"] = {
+          name: trimmedName,
+          ownership_kind: nextOwnershipKind,
+          owner_member_id: nextOwnerId,
+          inclusion_status: nextInclusion,
+          closure_ack: false,
+        };
+        await apiCall(() =>
+          apiClient.PATCH("/api/v1/assets/{asset_id}", {
+            params: {
+              path: { asset_id: acc.asset.id },
+              header: { "If-Match": `"${acc.asset.version}"` },
+            },
+            body: assetPatch,
+          }),
+        );
+      }
+      return true;
     },
-    onSuccess: () => {
-      toast("계좌 정보를 저장했어요.");
+    onSuccess: (changed) => {
+      toast(changed ? "계좌 정보를 저장했어요." : "변경된 내용이 없어요.");
       onSaved(acc?.id);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
@@ -1013,13 +1085,33 @@ function EditAccountSheet({
   const archiveMutation = useMutation({
     mutationFn: async () => {
       if (!acc) return;
+      const endedOn = todaySeoul();
+      let closureAck = false;
+      let usageDigest: string | null = null;
+      try {
+        const links = await apiCall(() =>
+          apiClient.GET("/api/v1/accounts/{resource_id}/payment-links", {
+            params: { path: { resource_id: acc.id }, query: { as_of_date: endedOn } },
+          }),
+        );
+        if (links.requires_confirmation) {
+          closureAck = true;
+          usageDigest = links.usage_digest;
+        }
+      } catch {
+        // Proceed with default closure_ack=false if payment-links lookup is unavailable.
+      }
       await apiCall(() =>
         apiClient.POST("/api/v1/assets/{asset_id}/archive", {
           params: {
             path: { asset_id: acc.asset.id },
             header: { "If-Match": `"${acc.asset.version}"` },
           },
-          body: { ended_on: todaySeoul(), closure_ack: false },
+          body: {
+            ended_on: endedOn,
+            closure_ack: closureAck,
+            ...(usageDigest ? { usage_digest: usageDigest } : {}),
+          },
         }),
       );
     },

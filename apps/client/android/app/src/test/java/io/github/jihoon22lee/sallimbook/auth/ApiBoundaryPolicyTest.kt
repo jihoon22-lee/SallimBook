@@ -49,9 +49,18 @@ class ApiBoundaryPolicyTest {
                 "If-Match" to "\"3\"",
                 "Idempotency-Key" to "key-123",
                 "Content-Type" to "application/json",
+                "X-SallimBook-People" to "1",
             ),
         )
-        assertEquals(mapOf("If-Match" to "\"3\"", "Idempotency-Key" to "key-123", "Content-Type" to "application/json"), sanitized)
+        assertEquals(
+            mapOf(
+                "If-Match" to "\"3\"",
+                "Idempotency-Key" to "key-123",
+                "Content-Type" to "application/json",
+                "X-SallimBook-People" to "1",
+            ),
+            sanitized,
+        )
 
         val respHeaders = Headers.headersOf(
             "ETag", "\"4\"",

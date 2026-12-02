@@ -184,6 +184,9 @@ async function extractRequestPayload(
 export const unifiedFetch: typeof fetch = async (input, init) => {
   if (isNativeAuth()) {
     const payload = await extractRequestPayload(input, init);
+    if (!payload.headers["X-SallimBook-People"] && !payload.headers["x-sallimbook-people"]) {
+      payload.headers["X-SallimBook-People"] = "1";
+    }
     const wantsBinary = isBinaryDownloadPath(payload.path);
     try {
       const nativeRes = await nativeAuth.apiRequest({
@@ -239,6 +242,9 @@ export const unifiedFetch: typeof fetch = async (input, init) => {
     const headers = new Headers(req?.headers);
     if (init?.headers) {
       new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+    }
+    if (path.startsWith("/api/v1/") && !headers.has("X-SallimBook-People")) {
+      headers.set("X-SallimBook-People", "1");
     }
     if (isMutation && !skipCsrf && csrfToken && !headers.has("X-CSRF-Token")) {
       headers.set("X-CSRF-Token", csrfToken);
@@ -343,13 +349,16 @@ export function newIdempotencyKey(): string {
 /** Upload raw bytes to PUT /api/v1/documents/{id}/content through the unified fetch layer. */
 export async function uploadDocumentContent(
   documentId: string,
+  version: number,
   file: File,
-): Promise<components["schemas"]["DocumentResponse"]> {
+): Promise<components["schemas"]["DocumentMutationReference"]> {
   const buf = await file.arrayBuffer();
   const res = await unifiedFetch(`/api/v1/documents/${documentId}/content`, {
     method: "PUT",
     headers: {
-      "Content-Type": file.type || "application/octet-stream",
+      "Content-Type": "application/octet-stream",
+      "If-Match": `"${version}"`,
+      "Idempotency-Key": newIdempotencyKey(),
       "X-SallimBook-People": "1",
     },
     body: buf,
@@ -366,7 +375,7 @@ export async function uploadDocumentContent(
     }
     throw new ApiError(res.status, code, message);
   }
-  return (await res.json()) as components["schemas"]["DocumentResponse"];
+  return (await res.json()) as components["schemas"]["DocumentMutationReference"];
 }
 
 /** Download binary content (documents or exports) and trigger a browser download or return Blob. */
@@ -466,6 +475,9 @@ export function errorMessageKo(error: unknown): string {
     case "REQUEST_CANCELLED":
       return "작업이 취소되었어요.";
     default:
+      if (err.message && err.message !== err.code && /[가-힣]/.test(err.message)) {
+        return err.message;
+      }
       return "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.";
   }
 }

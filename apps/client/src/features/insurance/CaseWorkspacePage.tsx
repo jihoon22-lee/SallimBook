@@ -245,7 +245,7 @@ export function CaseWorkspacePage() {
           <div className="space-y-2.5">
             {nodes.map((node) => {
               const nodeExpenses = expenses.filter((e) => e.node_id === node.id);
-              const isPharmacy = node.kind === "prescription";
+              const isPharmacy = node.kind === "prescription" || node.kind === "pharmacy";
               return (
                 <div
                   key={node.id}
@@ -418,8 +418,10 @@ function QuickVisitSheet({
     mutationFn: () =>
       apiCall(() =>
         apiClient.POST("/api/v1/insurance/cases/{case_id}/quick-visit", {
-          params: { path: { case_id: caseId } },
-          headers: { "Idempotency-Key": newIdempotencyKey() },
+          params: {
+            path: { case_id: caseId },
+            header: { "Idempotency-Key": newIdempotencyKey() },
+          },
           body: {
             occurred_on: occurredOn,
             visit_kind: "outpatient",

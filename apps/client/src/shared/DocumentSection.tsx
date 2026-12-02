@@ -109,7 +109,7 @@ export function DocumentSection({
           },
         }),
       );
-      await uploadDocumentContent(created.id, file);
+      await uploadDocumentContent(created.id, created.version, file);
       await qc.invalidateQueries({ queryKey });
       toast("서류를 안전하게 첨부했어요.");
     } catch (err) {

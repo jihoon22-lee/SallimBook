@@ -22,6 +22,7 @@ internal object ApiBoundaryPolicy {
         "if-match" to "If-Match",
         "idempotency-key" to "Idempotency-Key",
         "x-step-up-token" to "X-Step-Up-Token",
+        "x-sallimbook-people" to "X-SallimBook-People",
     )
     private val ALLOWED_RESPONSE_HEADERS = setOf(
         "etag",
