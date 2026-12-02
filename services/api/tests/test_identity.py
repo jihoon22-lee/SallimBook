@@ -1117,22 +1117,42 @@ class TestIdentityDatabase:
             }
             assert {row.token_hash for row in rows} == expected_hashes
 
-    @pytest.mark.parametrize("hours, idle_minutes", [(0, 31), (13, 0)])
+    @pytest.mark.parametrize("expired_days, idle_days", [(0, 31), (91, 0)])
     def test_web_idle_and_absolute_expiration(
-        self, identity_app, db_engine, account, hours, idle_minutes
+        self, identity_app, db_engine, account, expired_days, idle_days
     ):
         with TestClient(identity_app, base_url="https://testserver") as client:
             web_login(client, account)
             with Session(db_engine) as session:
                 auth = session.scalar(select(AuthSession))
-                if hours:
-                    auth.expires_at = service.utcnow() - timedelta(hours=hours)
+                if expired_days:
+                    auth.expires_at = service.utcnow() - timedelta(days=expired_days)
                 else:
-                    auth.last_seen_at = service.utcnow() - timedelta(minutes=idle_minutes)
+                    auth.last_seen_at = service.utcnow() - timedelta(days=idle_days)
                 session.commit()
             assert client.get("/api/v1/me").status_code == 401
 
-    def test_native_access_expiry_and_absolute_refresh_expiry(
+    def test_web_active_session_slides_expiry_and_refreshes_cookie(
+        self, identity_app, db_engine, account
+    ):
+        with TestClient(identity_app, base_url="https://testserver") as client:
+            web_login(client, account)
+            with Session(db_engine) as session:
+                auth = session.scalar(select(AuthSession))
+                # 29 days idle is still within WEB_IDLE (30 days) and slides forward on activity.
+                auth.last_seen_at = service.utcnow() - timedelta(days=29)
+                auth.expires_at = service.utcnow() + timedelta(days=5)
+                session.commit()
+            assert client.get("/api/v1/me").status_code == 200
+            with Session(db_engine) as session:
+                auth = session.scalar(select(AuthSession))
+                assert auth.expires_at > service.utcnow() + timedelta(days=89)
+            csrf_res = client.get("/api/v1/auth/web/csrf")
+            assert csrf_res.status_code == 200
+            set_cookie = csrf_res.headers.get("set-cookie", "")
+            assert f"Max-Age={int(service.WEB_ABSOLUTE.total_seconds())}" in set_cookie
+
+    def test_native_access_expiry_and_sliding_refresh_expiry(
         self, identity_app, account, monkeypatch
     ):
         now = service.utcnow()
@@ -1146,13 +1166,24 @@ class TestIdentityDatabase:
                 json={"refresh_token": original["refresh_token"]},
             )
             assert refreshed.status_code == 200
-            assert refreshed.json()["refresh_expires_at"] == original["refresh_expires_at"]
-            monkeypatch.setattr(service, "utcnow", lambda: now + timedelta(days=31))
+            # Active refresh slides the 90-day native session forward.
+            assert refreshed.json()["refresh_expires_at"] > original["refresh_expires_at"]
+            # Even after 80 days from the previous refresh, refreshing still works and slides again.
+            monkeypatch.setattr(service, "utcnow", lambda: now + timedelta(days=80))
+            refreshed2 = client.post(
+                "/api/v1/auth/native/refresh",
+                headers=NATIVE,
+                json={"refresh_token": refreshed.json()["refresh_token"]},
+            )
+            assert refreshed2.status_code == 200
+            assert refreshed2.json()["refresh_expires_at"] > refreshed.json()["refresh_expires_at"]
+            # Going idle past 90 days since the last refresh expires the session.
+            monkeypatch.setattr(service, "utcnow", lambda: now + timedelta(days=171))
             assert (
                 client.post(
                     "/api/v1/auth/native/refresh",
                     headers=NATIVE,
-                    json={"refresh_token": refreshed.json()["refresh_token"]},
+                    json={"refresh_token": refreshed2.json()["refresh_token"]},
                 ).status_code
                 == 401
             )
@@ -1602,7 +1633,7 @@ class TestIdentityDatabase:
             ):
                 row.last_seen_at = then
                 row.authenticated_at = then
-                row.expires_at = min(row.expires_at, then + timedelta(hours=12))
+                row.expires_at = min(row.expires_at, then + service.WEB_ABSOLUTE)
             session.commit()
 
     def _devices(self, client, tokens):
@@ -1620,8 +1651,8 @@ class TestIdentityDatabase:
             devices = self._devices(client, tokens)
             assert devices["합성 Android"]["login_state"] == "active"
             assert devices["합성 PC"]["login_state"] == "active"
-            # A web session ends after the idle limit even before its absolute expiry.
-            self._age_device(db_engine, UUID(devices["합성 PC"]["id"]), timedelta(hours=1))
+            # A web session ends after the idle limit (30 days) even before its absolute expiry.
+            self._age_device(db_engine, UUID(devices["합성 PC"]["id"]), timedelta(days=31))
             assert self._devices(client, tokens)["합성 PC"]["login_state"] == "expired"
             pc = self._devices(client, tokens)["합성 PC"]
             assert (

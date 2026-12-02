@@ -85,4 +85,60 @@ class NativeRefreshRotationTest {
     @Test fun tokensNeverAppearInDiagnostics() {
         assertEquals("NativeTokens(redacted)", NativeTokens.parse(rotated).toString())
     }
+
+    @Test fun retryRotatesOnceAfterInitial401AndSucceedsWithoutWipingSession() {
+        var current = "stale-token"
+        var cleared = false
+        val seenTokens = mutableListOf<String>()
+        val status = NativeAccessRetry.runWithSingleRefreshRetry(
+            obtainToken = { current },
+            invalidateToken = { if (current == it) current = "fresh-token" },
+            execute = { token -> seenTokens += token; if (token == "stale-token") 401 else 200 },
+            isUnauthorized = { it == 401 },
+            onConfirmedUnauthorized = { cleared = true },
+        )
+        assertEquals(200, status)
+        assertEquals(listOf("stale-token", "fresh-token"), seenTokens)
+        assertFalse(cleared)
+    }
+
+    @Test fun transientRefreshFailureAfter401PreservesSessionInsteadOfWiping() {
+        for (transient in listOf(
+            AuthCode.NETWORK_UNAVAILABLE,
+            AuthCode.RATE_LIMITED,
+            AuthCode.AUTH_CANCELLED,
+            AuthCode.APP_LOCKED,
+        )) {
+            var obtainCalls = 0
+            var cleared = false
+            val thrown = code {
+                NativeAccessRetry.runWithSingleRefreshRetry<Int>(
+                    obtainToken = {
+                        obtainCalls += 1
+                        if (obtainCalls == 1) "stale-token" else throw AuthFailure(transient)
+                    },
+                    invalidateToken = {},
+                    execute = { 401 },
+                    isUnauthorized = { it == 401 },
+                    onConfirmedUnauthorized = { cleared = true },
+                )
+            }
+            assertEquals(transient, thrown)
+            assertFalse("transient $transient must never wipe persisted refresh token", cleared)
+        }
+    }
+
+    @Test fun confirmed401AfterRefreshClearsSessionOnce() {
+        var current = "stale-token"
+        var clears = 0
+        val status = NativeAccessRetry.runWithSingleRefreshRetry(
+            obtainToken = { current },
+            invalidateToken = { if (current == it) current = "fresh-token" },
+            execute = { 401 },
+            isUnauthorized = { it == 401 },
+            onConfirmedUnauthorized = { clears += 1 },
+        )
+        assertEquals(401, status)
+        assertEquals(1, clears)
+    }
 }

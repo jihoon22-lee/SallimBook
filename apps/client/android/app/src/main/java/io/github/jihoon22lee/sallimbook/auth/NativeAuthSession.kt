@@ -82,7 +82,7 @@ internal class NativeAuthSession private constructor(context: Context) {
 
     private fun install(tokens: NativeTokens) {
         accessToken = tokens.access
-        accessExpiresAt = SystemClock.elapsedRealtime() + maxOf(1, tokens.expiresIn - 5) * 1000L
+        accessExpiresAt = SystemClock.elapsedRealtime() + maxOf(1, tokens.expiresIn - 30) * 1000L
     }
 
     private fun dropSession() {
@@ -175,47 +175,36 @@ internal class NativeAuthSession private constructor(context: Context) {
         }
         val contentType = cleanHeaders["Content-Type"] ?: if (bodyBase64 != null) "application/octet-stream" else "application/json; charset=utf-8"
         val maxResp = if (binaryPath || responseAsBase64) ApiBoundaryPolicy.MAX_BINARY_BYTES else ApiBoundaryPolicy.MAX_JSON_RESPONSE_BYTES
-        val token = access(gate, if (binaryPath) 30_000L else 0L)
-        var response = http.rawSend(
-            method = cleanMethod,
-            path = cleanPath,
-            requestHeaders = cleanHeaders,
-            bodyBytes = bodyBytes,
-            contentType = contentType,
-            accessToken = token,
-            gate = gate,
-            maxResponseBytes = maxResp,
-            longTimeout = binaryPath,
-        )
-        if (response.status == 401) {
-            // If access token expired right in flight, try one refresh before clearing local session.
-            val refreshed = try {
+        val requiredMillis = if (binaryPath) 30_000L else 0L
+        val response = NativeAccessRetry.runWithSingleRefreshRetry(
+            obtainToken = { access(gate, requiredMillis) },
+            invalidateToken = { expired ->
                 synchronized(refreshLock) {
-                    if (accessToken == token) {
+                    if (accessToken == expired) {
                         accessToken = null
                         accessExpiresAt = 0L
                     }
                 }
-                access(gate)
-            } catch (_: AuthFailure) {
+            },
+            execute = { currentToken ->
+                http.rawSend(
+                    method = cleanMethod,
+                    path = cleanPath,
+                    requestHeaders = cleanHeaders,
+                    bodyBytes = bodyBytes,
+                    contentType = contentType,
+                    accessToken = currentToken,
+                    gate = gate,
+                    maxResponseBytes = maxResp,
+                    longTimeout = binaryPath,
+                )
+            },
+            isUnauthorized = { it.status == 401 },
+            onConfirmedUnauthorized = {
                 clearLocal()
                 throw AuthFailure(AuthCode.SESSION_EXPIRED)
-            }
-            response = http.rawSend(
-                method = cleanMethod,
-                path = cleanPath,
-                requestHeaders = cleanHeaders,
-                bodyBytes = bodyBytes,
-                contentType = contentType,
-                accessToken = refreshed,
-                gate = gate,
-                maxResponseBytes = maxResp,
-                longTimeout = binaryPath,
-            )
-            if (response.status == 401) {
-                clearLocal()
-            }
-        }
+            },
+        )
         val result = linkedMapOf<String, Any?>(
             "status" to response.status,
             "headers" to response.headers,
@@ -233,10 +222,23 @@ internal class NativeAuthSession private constructor(context: Context) {
         if (accessToken == null && !store.hasRefresh()) {
             return@execute AuthOutcome.success(mapOf("available" to true, "authenticated" to false))
         }
-        val token = access(gate)
-        val response = http.send("GET", "/api/v1/me", gate, accessToken = token)
+        val response = NativeAccessRetry.runWithSingleRefreshRetry(
+            obtainToken = { access(gate) },
+            invalidateToken = { expired ->
+                synchronized(refreshLock) {
+                    if (accessToken == expired) {
+                        accessToken = null
+                        accessExpiresAt = 0L
+                    }
+                }
+            },
+            execute = { currentToken ->
+                http.send("GET", "/api/v1/me", gate, accessToken = currentToken)
+            },
+            isUnauthorized = { it.status == 401 },
+            onConfirmedUnauthorized = { clearLocal() },
+        )
         if (response.status == 401) {
-            clearLocal()
             AuthOutcome.success(mapOf("available" to true, "authenticated" to false))
         } else if (response.status == 200) {
             AuthPolicy.metadataBody("GET", "/api/v1/me", response.status, response.body)

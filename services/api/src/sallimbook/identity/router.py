@@ -185,8 +185,25 @@ def login_web(
 
 
 @router.get("/auth/web/csrf", response_model=CsrfResponse, operation_id="renewWebCsrf")
-def renew_web_csrf(principal: PrincipalDependency, session: SessionDependency) -> CsrfResponse:
-    return CsrfResponse(csrf_token=service.renew_csrf(session, principal))
+def renew_web_csrf(
+    request: Request,
+    response: Response,
+    principal: PrincipalDependency,
+    session: SessionDependency,
+) -> CsrfResponse:
+    csrf_token = service.renew_csrf(session, principal)
+    cookie = request.cookies.get(SESSION_COOKIE)
+    if cookie:
+        response.set_cookie(
+            SESSION_COOKIE,
+            cookie,
+            max_age=int(service.WEB_ABSOLUTE.total_seconds()),
+            httponly=True,
+            secure=True,
+            samesite="strict",
+            path="/",
+        )
+    return CsrfResponse(csrf_token=csrf_token)
 
 
 @router.post(

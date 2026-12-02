@@ -482,7 +482,7 @@ def test_download_rechecks_expiry_after_decryption(document_app, actors, monkeyp
         def slow_read(*args, **kwargs):
             result = original(*args, **kwargs)
             monkeypatch.setattr(
-                service.identity, "utcnow", lambda: datetime.now(UTC) + timedelta(days=30)
+                service.identity, "utcnow", lambda: datetime.now(UTC) + timedelta(days=91)
             )
             return result
 

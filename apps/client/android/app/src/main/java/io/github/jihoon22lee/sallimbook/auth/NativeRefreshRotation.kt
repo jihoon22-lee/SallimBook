@@ -87,3 +87,30 @@ internal class NativeRefreshRotation(
         }
     }
 }
+
+/**
+ * Retries a single 401 API response after rotating the in-memory access token once.
+ * Transient refresh failures (NETWORK_UNAVAILABLE, RATE_LIMITED, AUTH_CANCELLED, APP_LOCKED)
+ * are propagated intact without wiping the persisted refresh token; only a confirmed 401 after
+ * rotation invokes [onConfirmedUnauthorized].
+ */
+internal object NativeAccessRetry {
+    fun <T> runWithSingleRefreshRetry(
+        obtainToken: () -> String,
+        invalidateToken: (String) -> Unit,
+        execute: (String) -> T,
+        isUnauthorized: (T) -> Boolean,
+        onConfirmedUnauthorized: () -> Unit,
+    ): T {
+        val initialToken = obtainToken()
+        val first = execute(initialToken)
+        if (!isUnauthorized(first)) return first
+        invalidateToken(initialToken)
+        val refreshedToken = obtainToken()
+        val second = execute(refreshedToken)
+        if (isUnauthorized(second)) {
+            onConfirmedUnauthorized()
+        }
+        return second
+    }
+}

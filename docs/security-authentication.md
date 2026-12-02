@@ -3,8 +3,8 @@
 ## 1. 계정 및 세션 모델
 
 - **부부 2계정 · 공동 가계 1개**: 두 계정(`owner`, `partner`)은 배우자·자녀·부모님 명의를 포함한 가계 전체 기록에 동등한 읽기/쓰기 권한을 가집니다.
-- **웹 인증**: `HttpOnly` + `Secure` + `SameSite` 세션 쿠키와 `X-CSRF-Token` 이중 검증을 사용합니다. ([api.ts](../apps/client/src/platform/api.ts)가 변경 요청에 CSRF 토큰을 자동 주입하고 1회 재시도합니다.)
-- **Android 네이티브 인증**: Android Keystore에 refresh token을 암호화 보관하며, 일반 웹 상태에 토큰을 노출하지 않습니다.
+- **웹 인증**: `HttpOnly` + `Secure` + `SameSite` 세션 쿠키와 `X-CSRF-Token` 이중 검증을 사용합니다. ([api.ts](../apps/client/src/platform/api.ts)가 변경 요청에 CSRF 토큰을 자동 주입하고 1회 재시도합니다.) **30일 미사용 시 만료 · 최대 90일 유지** 정책이며, 활동 시 세션 만료 시각과 쿠키 `Max-Age`가 자동으로 연장됩니다.
+- **Android 네이티브 인증**: Android Keystore에 refresh token을 암호화 보관하며, 일반 웹 상태에 토큰을 노출하지 않습니다. 리프레시 토큰은 **90일 유지(사용 시 자동 연장)**되며, 일시적 네트워크 끊김이나 백그라운드 전환 시 로컬 세션을 지우지 않고 유지합니다.
 - **패스키 (WebAuthn)**: PC 브라우저와 Android Credential Manager 모두 지원하며 비밀번호와 병행 사용합니다.
 
 ---

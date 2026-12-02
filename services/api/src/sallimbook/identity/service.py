@@ -51,10 +51,10 @@ from sallimbook.identity.schemas import (
     SetupRequest,
 )
 
-WEB_IDLE = timedelta(minutes=30)
-WEB_ABSOLUTE = timedelta(hours=12)
+WEB_IDLE = timedelta(days=30)
+WEB_ABSOLUTE = timedelta(days=90)
 ACCESS_LIFETIME = timedelta(minutes=10)
-REFRESH_LIFETIME = timedelta(days=30)
+REFRESH_LIFETIME = timedelta(days=90)
 # A device that nobody has used for this long is left out of the device list. Its row stays,
 # since sessions, passkeys and audit history refer to it; it can no longer sign in anyway.
 DEVICE_LIST_IDLE = timedelta(days=90)
@@ -327,13 +327,16 @@ def authenticate(
         # lock-free REPEATABLE READ READ ONLY snapshot without holding auth_sessions locks.
         session.rollback()
     if needs_touch:
-        # Touch last_seen_at in a tiny separate transaction without advancing EntityMixin.version
-        # or serializing concurrent requests for the same session.
+        # Touch last_seen_at (and slide web expires_at) in a tiny separate transaction
+        # without advancing EntityMixin.version or serializing concurrent requests.
+        values: dict[str, object] = {"last_seen_at": now}
+        if transport == "web":
+            values["expires_at"] = now + WEB_ABSOLUTE
         with session.get_bind().begin() as conn:
             conn.execute(
                 update(AuthSession)
                 .where(AuthSession.id == auth_id, AuthSession.last_seen_at < now)
-                .values(last_seen_at=now)
+                .values(**values)
             )
     return principal
 
@@ -1246,6 +1249,8 @@ def rotate_refresh(session: Session, token: str, source: str) -> NativeTokenResp
     previous.consumed_at = now
     access = secrets.token_urlsafe(32)
     refresh = secrets.token_urlsafe(32)
+    # Slide native session expiry forward on active refresh (90-day rolling window).
+    auth.expires_at = now + REFRESH_LIFETIME
     auth.session_hash = token_hash("session", access)
     auth.access_expires_at = min(now + ACCESS_LIFETIME, auth.expires_at)
     auth.last_seen_at = now
