@@ -432,7 +432,6 @@ def get_calendar(session, principal, month: str) -> PlanCalendarResponse:
     for rule_id, rule_versions in versions_by_rule.items():
         check = checks.get(rule_id)
         checked = check is not None
-        seen_dates: set[date] = set()
         for version in rule_versions:
             win_start = max(first, version.effective_from)
             win_end = (
@@ -442,7 +441,8 @@ def get_calendar(session, principal, month: str) -> PlanCalendarResponse:
             )
             if win_end < win_start:
                 continue
-            due_entries: list[tuple[date, int]] = []
+            due_date: date | None = None
+            raw_day: int | None = None
             if version.frequency == "days":
                 if version.anchor_date is None:
                     continue
@@ -453,7 +453,10 @@ def get_calendar(session, principal, month: str) -> PlanCalendarResponse:
                     frequency="days",
                     interval_count=version.interval_count,
                 )
-                due_entries = [(day, day.day) for day in occ]
+                if not occ:
+                    continue
+                due_date = occ[0]
+                raw_day = due_date.day
             elif version.anchor_date is not None:
                 occ = occurrence_dates(
                     version.anchor_date,
@@ -467,7 +470,7 @@ def get_calendar(session, principal, month: str) -> PlanCalendarResponse:
                 raw_day = version.due_day or version.anchor_date.day
                 candidate = date(first.year, first.month, min(raw_day, last.day))
                 if win_start <= candidate <= win_end:
-                    due_entries = [(candidate, raw_day)]
+                    due_date = candidate
             else:
                 if version.frequency == "annual":
                     if version.annual_month != first.month:
@@ -488,41 +491,40 @@ def get_calendar(session, principal, month: str) -> PlanCalendarResponse:
                     continue
                 candidate = date(first.year, first.month, min(raw_day, last.day))
                 if win_start <= candidate <= win_end:
-                    due_entries = [(candidate, raw_day)]
+                    due_date = candidate
 
+            if due_date is None or raw_day is None:
+                continue
             amount = (
                 int(version.expected_amount_krw) if version.expected_amount_krw is not None else 0
             )
-            for due_date, raw_day in due_entries:
-                if due_date in seen_dates:
-                    continue
-                seen_dates.add(due_date)
-                if version.budget_treatment == "included":
-                    total_due += amount
-                    if checked:
-                        paid_total += amount
-                items.append(
-                    PlanCalendarItem(
-                        rule_id=rule_id,
-                        version_id=version.id,
-                        title=version.title,
-                        category=version.category,
-                        economic_type=version.economic_type,
-                        plan_kind=version.plan_kind,
-                        budget_treatment=version.budget_treatment,
-                        subject_member_id=version.subject_member_id,
-                        account_id=version.account_id,
-                        card_id=version.card_id,
-                        expected_amount_krw=recurring._money(version.expected_amount_krw),
-                        due_date=due_date,
-                        due_day=raw_day,
-                        checked=checked,
-                        paid_on=check.paid_on if check is not None else None,
-                        checked_by_member_id=(
-                            check.checked_by_member_id if check is not None else None
-                        ),
-                    )
+            if version.budget_treatment == "included":
+                total_due += amount
+                if checked:
+                    paid_total += amount
+            items.append(
+                PlanCalendarItem(
+                    rule_id=rule_id,
+                    version_id=version.id,
+                    title=version.title,
+                    category=version.category,
+                    economic_type=version.economic_type,
+                    plan_kind=version.plan_kind,
+                    budget_treatment=version.budget_treatment,
+                    subject_member_id=version.subject_member_id,
+                    account_id=version.account_id,
+                    card_id=version.card_id,
+                    expected_amount_krw=recurring._money(version.expected_amount_krw),
+                    due_date=due_date,
+                    due_day=raw_day,
+                    checked=checked,
+                    paid_on=check.paid_on if check is not None else None,
+                    checked_by_member_id=(
+                        check.checked_by_member_id if check is not None else None
+                    ),
                 )
+            )
+            break
     items.sort(key=lambda item: (item.due_date, item.title, str(item.rule_id)))
     return PlanCalendarResponse(
         month=month,
