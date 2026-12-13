@@ -177,6 +177,7 @@ class SallimBookAuthPlugin : Plugin() {
 
     @PluginMethod fun cancelApiRequest(call: PluginCall) { main.post {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
+        if (appLock.locked) { failure(call, AuthCode.APP_LOCKED); return@post }
         val requestId = call.getString("requestId")
         if (requestId.isNullOrBlank() || requestId.length > 128) {
             failure(call, AuthCode.INVALID_REQUEST)
@@ -189,11 +190,15 @@ class SallimBookAuthPlugin : Plugin() {
     @PluginMethod fun downloadFile(call: PluginCall) { main.post {
         val method = call.getString("method") ?: "GET"
         val path = call.getString("path")
+        val headersObj = call.getObject("headers")
+        val headersMap = headersObj?.let { obj ->
+            obj.keys().asSequence().associateWith { obj.opt(it) }
+        }
         val bodyText = call.getString("bodyText")
         val filename = call.getString("filename")
         val mimeType = call.getString("mimeType")
         begin(call) { gate, callback ->
-            auth.downloadFile(method, path, bodyText, filename, mimeType, gate, callback)
+            auth.downloadFile(method, path, headersMap, bodyText, filename, mimeType, gate, callback)
         }
     } }
 
@@ -502,8 +507,8 @@ class SallimBookAuthPlugin : Plugin() {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
         if (appLock.locked) { failure(call, AuthCode.APP_LOCKED); return@post }
         val items = ReminderScheduler.parseItems(call.data.optJSONArray("items"))
-        ReminderScheduler.scheduleAll(context, items)
-        resolve(call, AuthOutcome.success(mapOf("scheduled" to items.size)))
+        val scheduledCount = ReminderScheduler.scheduleAll(context, items)
+        resolve(call, AuthOutcome.success(mapOf("scheduled" to scheduledCount)))
     } }
 
     @PluginMethod fun updateWidgetData(call: PluginCall) { main.post {

@@ -54,8 +54,17 @@ internal class RefreshStore(context: Context, origin: String) : RefreshTokenStor
         }
     }
 
-    fun hasRefresh(): Boolean = file.baseFile.exists() || File(file.baseFile.path + ".bak").exists() ||
-        File(file.baseFile.path + ".new").exists()
+    fun hasRefresh(): Boolean {
+        val committed = file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()
+        if (!committed) {
+            val orphanNew = File(file.baseFile.path + ".new")
+            if (orphanNew.exists()) {
+                try { orphanNew.delete() } catch (_: Exception) { }
+            }
+            return false
+        }
+        return true
+    }
 
     private fun key(create: Boolean, version: Byte = RefreshEnvelope.CURRENT): SecretKey {
         val name = if (version == RefreshEnvelope.LEGACY) legacyAlias else alias
@@ -139,6 +148,9 @@ internal class RefreshStore(context: Context, origin: String) : RefreshTokenStor
             val refresh = plaintext.toString(Charsets.UTF_8)
             if (!Regex("[A-Za-z0-9_-]{32,128}").matches(refresh)) throw AuthFailure(AuthCode.KEY_INVALIDATED)
             return refresh
+        } catch (_: java.io.FileNotFoundException) {
+            clear()
+            return null
         } catch (failure: Exception) {
             if (!RefreshDecryptFailure.permanent(failure)) throw AuthFailure(AuthCode.AUTH_UNAVAILABLE)
             clear()

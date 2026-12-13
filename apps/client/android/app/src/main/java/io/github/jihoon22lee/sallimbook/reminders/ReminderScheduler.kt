@@ -44,10 +44,10 @@ internal object ReminderScheduler {
         manager.createNotificationChannel(channel)
     }
 
-    fun scheduleAll(context: Context, items: List<ReminderItem>) {
+    fun scheduleAll(context: Context, items: List<ReminderItem>): Int {
         val app = context.applicationContext
         ensureChannel(app)
-        val alarm = app.getSystemService(AlarmManager::class.java) ?: return
+        val alarm = app.getSystemService(AlarmManager::class.java) ?: return 0
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
         // Cancel previously scheduled reminders that are no longer pending.
@@ -96,6 +96,7 @@ internal object ReminderScheduler {
             .putStringSet(KEY_IDS, kept)
             .putString(KEY_PAYLOADS, persisted.toString())
             .apply()
+        return kept.size
     }
 
     fun restorePersisted(context: Context) {
@@ -175,6 +176,7 @@ class ReminderReceiver : BroadcastReceiver() {
             .setSmallIcon(R.drawable.sallimbook_book)
             .setContentTitle(title)
             .setContentText(body)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()

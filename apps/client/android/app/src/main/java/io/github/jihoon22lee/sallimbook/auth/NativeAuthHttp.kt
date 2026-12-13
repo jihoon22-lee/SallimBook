@@ -72,7 +72,11 @@ internal fun accountHttpClient(timeoutSeconds: Long = 15): OkHttpClient = OkHttp
 internal class NativeAuthHttp(
     private val origin: String,
     private val client: OkHttpClient = accountHttpClient(15),
-    private val transferClient: OkHttpClient = accountHttpClient(180),
+    private val transferClient: OkHttpClient = client.newBuilder()
+        .callTimeout(180, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(180, TimeUnit.SECONDS)
+        .build(),
 ) {
     companion object { const val REFRESH_PATH = "/api/v1/auth/native/refresh" }
 
@@ -117,6 +121,9 @@ internal class NativeAuthHttp(
         gate.checkHttp(method, path)
         if (AuthPolicy.apiOrigin(origin) == null) throw AuthFailure(AuthCode.AUTH_UNAVAILABLE)
         val http = if (longTimeout) transferClient else client
+        if (bodyBytes != null && method in setOf("GET", "HEAD")) {
+            throw AuthFailure(AuthCode.INVALID_REQUEST)
+        }
         try {
             val body = when {
                 bodyBytes != null -> OneShotAuthBody(

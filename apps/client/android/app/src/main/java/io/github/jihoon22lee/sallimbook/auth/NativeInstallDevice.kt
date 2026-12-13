@@ -69,8 +69,17 @@ internal class InstallDeviceStore(context: Context, origin: String) : InstallCla
         if ((app.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) != 0) throw AuthFailure(AuthCode.AUTH_UNAVAILABLE)
     }
 
-    private fun stored(): Boolean = file.baseFile.exists() || File(file.baseFile.path + ".bak").exists() ||
-        File(file.baseFile.path + ".new").exists()
+    private fun stored(): Boolean {
+        val committed = file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()
+        if (!committed) {
+            val orphanNew = File(file.baseFile.path + ".new")
+            if (orphanNew.exists()) {
+                try { orphanNew.delete() } catch (_: Exception) { }
+            }
+            return false
+        }
+        return true
+    }
 
     private fun key(create: Boolean): SecretKey {
         val existing = keyStore.getKey(alias, null)
@@ -111,6 +120,9 @@ internal class InstallDeviceStore(context: Context, origin: String) : InstallCla
             if (parts.size != 2 || !Regex("[0-9a-f-]{36}").matches(parts[0]) ||
                 !Regex("[A-Za-z0-9_-]{32,128}").matches(parts[1])) throw AuthFailure(AuthCode.KEY_INVALIDATED)
             return InstallClaim(parts[0], parts[1])
+        } catch (_: java.io.FileNotFoundException) {
+            clear()
+            return null
         } catch (failure: Exception) {
             // As for the refresh token: only a broken envelope or key drops the claim.
             if (!RefreshDecryptFailure.permanent(failure)) throw AuthFailure(AuthCode.AUTH_UNAVAILABLE)

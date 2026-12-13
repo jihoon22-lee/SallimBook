@@ -53,7 +53,6 @@ internal class NativeAuthSession private constructor(context: Context) {
     }
     private val refreshLock = Any()
     private val appLock by lazy { AppLockController.get(app) }
-    fun hasLocalSession(): Boolean = accessToken != null || available && store.hasRefresh()
 
     private fun authorize(gate: ForegroundRequest, kind: AppRequestKind = AppRequestKind.PROTECTED) {
         if (kind in setOf(AppRequestKind.LOGIN, AppRequestKind.INVITATION) && appLock.locked && hasLocalSession()) {
@@ -62,12 +61,15 @@ internal class NativeAuthSession private constructor(context: Context) {
         appLock.bind(gate, kind)
     }
 
+    private data class AccessTokenState(val token: String, val expiresAt: Long)
+
     private val store by lazy { RefreshStore(app, origin.orEmpty()) }
     private val installDevices by lazy { InstallDeviceStore(app, origin.orEmpty()) }
     private val http by lazy { NativeAuthHttp(origin ?: throw AuthFailure(AuthCode.AUTH_UNAVAILABLE)) }
     private val inFlightRequests = ConcurrentHashMap<String, ForegroundRequest>()
-    @Volatile private var accessToken: String? = null
-    @Volatile private var accessExpiresAt = 0L
+    @Volatile private var accessState: AccessTokenState? = null
+
+    fun hasLocalSession(): Boolean = accessState != null || available && store.hasRefresh()
 
     fun cancelRequest(requestId: String): Boolean {
         val gate = inFlightRequests.remove(requestId) ?: return false
@@ -77,9 +79,8 @@ internal class NativeAuthSession private constructor(context: Context) {
 
     private fun invalidateIfCurrent(expired: String) {
         synchronized(refreshLock) {
-            if (accessToken == expired) {
-                accessToken = null
-                accessExpiresAt = 0L
+            if (accessState?.token == expired) {
+                accessState = null
             }
         }
     }
@@ -121,20 +122,21 @@ internal class NativeAuthSession private constructor(context: Context) {
     }
 
     private fun install(tokens: NativeTokens) {
-        accessToken = tokens.access
-        accessExpiresAt = SystemClock.elapsedRealtime() + maxOf(1, tokens.expiresIn - 30) * 1000L
+        accessState = AccessTokenState(
+            token = tokens.access,
+            expiresAt = SystemClock.elapsedRealtime() + maxOf(1, tokens.expiresIn - 30) * 1000L,
+        )
     }
 
     private fun dropSession() {
         synchronized(refreshLock) {
-            accessToken = null
-            accessExpiresAt = 0L
-            try { store.clear() } finally {
-                try { SallimWidgetProvider.clear(app) } catch (_: Exception) { }
-                try { ReminderScheduler.scheduleAll(app, emptyList()) } catch (_: Exception) { }
-                if (appLock.enabled) appLock.lock()
-            }
+            accessState = null
+            store.clear()
         }
+        // Run external side effects outside refreshLock to prevent AB-BA deadlocks with gate locks.
+        try { SallimWidgetProvider.clear(app) } catch (_: Exception) { }
+        try { ReminderScheduler.scheduleAll(app, emptyList()) } catch (_: Exception) { }
+        if (appLock.enabled) appLock.lock()
     }
 
     private fun clearLocal() = dropSession()
@@ -157,26 +159,26 @@ internal class NativeAuthSession private constructor(context: Context) {
         NativeRefreshRotation(store, http::refresh, ::install, ::clearLocal, ::dropSession)
     }
 
-    /** Fast lock-free read when accessToken is valid; serializes ONLY refresh rotation. */
+    /** Fast lock-free read when accessState is valid; serializes ONLY refresh rotation. */
     private fun access(gate: ForegroundRequest, requiredMillis: Long = 0): String {
         requireAvailable()
         gate.check()
-        val current = accessToken
-        if (current != null && NativeAccessLifetime.usable(SystemClock.elapsedRealtime(), accessExpiresAt, requiredMillis)) {
-            return current
+        val current = accessState
+        if (current != null && NativeAccessLifetime.usable(SystemClock.elapsedRealtime(), current.expiresAt, requiredMillis)) {
+            return current.token
         }
         synchronized(refreshLock) {
-            val recheck = accessToken
-            if (recheck != null && NativeAccessLifetime.usable(SystemClock.elapsedRealtime(), accessExpiresAt, requiredMillis)) {
-                return recheck
+            val recheck = accessState
+            if (recheck != null && NativeAccessLifetime.usable(SystemClock.elapsedRealtime(), recheck.expiresAt, requiredMillis)) {
+                return recheck.token
             }
-            accessToken = null
-            accessExpiresAt = 0L
+            accessState = null
             rotation.rotate(gate)
-            if (!NativeAccessLifetime.usable(SystemClock.elapsedRealtime(), accessExpiresAt, requiredMillis)) {
+            val refreshed = accessState
+            if (refreshed == null || !NativeAccessLifetime.usable(SystemClock.elapsedRealtime(), refreshed.expiresAt, requiredMillis)) {
                 throw AuthFailure(AuthCode.AUTH_UNAVAILABLE)
             }
-            return accessToken ?: throw AuthFailure(AuthCode.SESSION_EXPIRED)
+            return refreshed.token
         }
     }
 
@@ -195,7 +197,16 @@ internal class NativeAuthSession private constructor(context: Context) {
         gate: ForegroundRequest,
         callback: (AuthOutcome) -> Unit,
     ) {
-        if (!requestId.isNullOrBlank()) inFlightRequests[requestId] = gate
+        if (requestId != null && requestId.length > 128) {
+            callback(AuthOutcome.failure(AuthCode.INVALID_REQUEST))
+            return
+        }
+        if (!requestId.isNullOrBlank()) {
+            if (inFlightRequests.putIfAbsent(requestId, gate) != null) {
+                callback(AuthOutcome.failure(AuthCode.INVALID_REQUEST))
+                return
+            }
+        }
         execute(gate, { outcome ->
             if (!requestId.isNullOrBlank()) inFlightRequests.remove(requestId, gate)
             callback(outcome)
@@ -261,6 +272,7 @@ internal class NativeAuthSession private constructor(context: Context) {
     fun downloadFile(
         method: String?,
         path: String?,
+        headers: Map<String, Any?>?,
         bodyText: String?,
         filename: String?,
         mimeType: String?,
@@ -270,6 +282,7 @@ internal class NativeAuthSession private constructor(context: Context) {
         requireAvailable()
         val cleanMethod = ApiBoundaryPolicy.validateMethod(method ?: "GET")
         val cleanPath = ApiBoundaryPolicy.validatePath(path)
+        val cleanHeaders = ApiBoundaryPolicy.sanitizeRequestHeaders(headers)
         if (!ApiBoundaryPolicy.isBinaryPath(cleanPath)) throw AuthFailure(AuthCode.INVALID_REQUEST)
         val bodyBytes = bodyText?.toByteArray(Charsets.UTF_8)
         if (bodyBytes != null && bodyBytes.size > ApiBoundaryPolicy.MAX_JSON_REQUEST_BYTES) {
@@ -292,9 +305,9 @@ internal class NativeAuthSession private constructor(context: Context) {
                 http.rawStreamDownload(
                     method = cleanMethod,
                     path = cleanPath,
-                    requestHeaders = emptyMap(),
+                    requestHeaders = cleanHeaders,
                     bodyBytes = bodyBytes,
-                    contentType = "application/json; charset=utf-8",
+                    contentType = cleanHeaders["Content-Type"] ?: "application/json; charset=utf-8",
                     accessToken = currentToken,
                     gate = gate,
                     maxResponseBytes = ApiBoundaryPolicy.MAX_BINARY_BYTES.toLong(),
@@ -328,13 +341,20 @@ internal class NativeAuthSession private constructor(context: Context) {
             }
             val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
             resolver.update(savedUri, done, null, null)
+            val actualFilename = try {
+                resolver.query(savedUri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }?.takeIf { it.isNotBlank() } ?: safeFilename
+            } catch (_: Exception) {
+                safeFilename
+            }
             pendingUri = null
             AuthOutcome.success(
                 mapOf(
                     "uri" to savedUri.toString(),
-                    "filename" to safeFilename,
+                    "filename" to actualFilename,
                     "mimeType" to resolvedMime,
-                    "bytesWritten" to response.bytesWritten,
+                    "sizeBytes" to response.bytesWritten,
                 ),
             )
         } catch (failure: AuthFailure) {
@@ -359,7 +379,7 @@ internal class NativeAuthSession private constructor(context: Context) {
         if (!available) return@execute AuthOutcome.success(
             mapOf("available" to false, "authenticated" to false, "hasLocalSession" to false),
         )
-        if (accessToken == null && !store.hasRefresh()) {
+        if (accessState == null && !store.hasRefresh()) {
             return@execute AuthOutcome.success(
                 mapOf("available" to true, "authenticated" to false, "hasLocalSession" to false),
             )
