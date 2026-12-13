@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
 import {
   clearOfflineCache,
   isCacheableQueryKey,
@@ -25,6 +25,15 @@ function setLastSyncedAt(ts: number | null) {
 }
 
 export const queryClient = new QueryClient({
+  mutationCache: new MutationCache({
+    onError(error) {
+      const err = toApiError(error);
+      if (err.status === 409) {
+        // Immediately refresh active queries on optimistic-locking conflicts so edits recover without waiting for staleTime.
+        void queryClient.invalidateQueries({ type: "active" });
+      }
+    },
+  }),
   defaultOptions: {
     queries: {
       staleTime: 30_000,

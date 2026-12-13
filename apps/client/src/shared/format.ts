@@ -39,9 +39,13 @@ export function formatKrwCompact(value: string | number | bigint | null | undefi
   const sign = n < 0n ? "-" : "";
   const abs = n < 0n ? -n : n;
   if (abs >= 100_000_000n) {
-    const eok = Number(abs / 1_000_000n) / 100;
-    const formatted = Number.isInteger(eok) ? eok.toString() : eok.toFixed(2).replace(/\.?0+$/, "");
-    return `${sign}${formatted}억`;
+    const scaled = abs / 1_000_000n;
+    const whole = scaled / 100n;
+    const frac = Number(scaled % 100n);
+    const wholeGrouped = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    if (frac === 0) return `${sign}${wholeGrouped}억`;
+    const fracStr = String(frac).padStart(2, "0").replace(/0+$/, "");
+    return `${sign}${wholeGrouped}.${fracStr}억`;
   }
   if (abs >= 10_000n) {
     const man = abs / 10_000n;
@@ -137,6 +141,21 @@ export function formatMonthKo(month: string): string {
 
 export function formatDateKo(dateStr: string | null | undefined): string {
   if (!dateStr) return "—";
+  if (dateStr.includes("T")) {
+    const parsed = new Date(dateStr);
+    if (!Number.isNaN(parsed.getTime())) {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Seoul",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).formatToParts(parsed);
+      const y = parts.find((p) => p.type === "year")?.value;
+      const m = parts.find((p) => p.type === "month")?.value;
+      const d = parts.find((p) => p.type === "day")?.value;
+      if (y && m && d) return `${y}.${m}.${d}`;
+    }
+  }
   const clean = dateStr.slice(0, 10);
   const [y, m, d] = clean.split("-");
   if (!y || !m || !d) return dateStr;

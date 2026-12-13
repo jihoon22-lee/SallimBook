@@ -766,6 +766,17 @@ function OrdersTab() {
   });
 
   if (planQuery.isLoading || ordersQuery.isLoading) return <PageSkeleton />;
+  if (planQuery.isError || ordersQuery.isError) {
+    return (
+      <ErrorBanner
+        message={errorMessageKo(planQuery.error ?? ordersQuery.error)}
+        onRetry={() => {
+          void planQuery.refetch();
+          void ordersQuery.refetch();
+        }}
+      />
+    );
+  }
 
   const shortages = (planQuery.data?.items ?? []).filter((p) => p.shortage_quantity > 0);
   const openOrders = (ordersQuery.data?.items ?? []).filter(

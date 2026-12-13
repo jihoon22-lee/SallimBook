@@ -33,6 +33,7 @@ import {
   newIdempotencyKey,
 } from "../../platform/api";
 import { isNativeAuth, nativeAuth } from "../../platform/nativeAuth";
+import { isRemindersOptedIn, setRemindersOptedIn } from "../../platform/navigation";
 import { useAuth } from "../auth/AuthProvider";
 import { useTheme } from "../../shared/ThemeProvider";
 import type { ThemeMode } from "../../shared/ThemeProvider";
@@ -43,7 +44,6 @@ import { BottomSheet } from "../../shared/BottomSheet";
 import { Badge, ErrorBanner, PageSkeleton } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 
-const REMINDERS_OPT_IN_KEY = "sallimbook_reminders_enabled";
 const APP_VERSION_LABEL = "v2.1.0";
 
 export function MorePage() {
@@ -129,13 +129,7 @@ export function SettingsPage() {
   const [exporting, setExporting] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [revokeOthersOpen, setRevokeOthersOpen] = useState(false);
-  const [remindersEnabled, setRemindersEnabled] = useState(() => {
-    try {
-      return localStorage.getItem(REMINDERS_OPT_IN_KEY) === "true";
-    } catch {
-      return false;
-    }
-  });
+  const [remindersEnabled, setRemindersEnabled] = useState(() => isRemindersOptedIn());
 
   const devicesQuery = useQuery({
     queryKey: ["security", "devices"],
@@ -182,11 +176,7 @@ export function SettingsPage() {
 
   const handleToggleReminders = async (enabled: boolean) => {
     if (!enabled) {
-      try {
-        localStorage.setItem(REMINDERS_OPT_IN_KEY, "false");
-      } catch {
-        // ignore storage restrictions
-      }
+      setRemindersOptedIn(false);
       setRemindersEnabled(false);
       await nativeAuth.scheduleReminders([]).catch(() => {});
       toast("매일 오전 9시 알림을 껐어요.");
@@ -206,11 +196,7 @@ export function SettingsPage() {
         });
         return;
       }
-      try {
-        localStorage.setItem(REMINDERS_OPT_IN_KEY, "true");
-      } catch {
-        // ignore
-      }
+      setRemindersOptedIn(true);
       setRemindersEnabled(true);
       void qc.invalidateQueries({ queryKey: ["overview"] });
       toast("매일 오전 9시 챙길 일 알림을 켰어요.");
@@ -328,9 +314,11 @@ export function SettingsPage() {
   const handleChangePassword = async () => {
     if (isNativeAuth()) {
       try {
-        await nativeAuth.changePassword();
-        toast("비밀번호를 변경했어요.");
-        void qc.invalidateQueries({ queryKey: ["security", "devices"] });
+        const res = await nativeAuth.changePassword();
+        if (res.status === "changed") {
+          toast("비밀번호를 변경했어요.");
+          void qc.invalidateQueries({ queryKey: ["security", "devices"] });
+        }
       } catch (err) {
         toast({ message: errorMessageKo(err), tone: "error" });
       }
@@ -342,9 +330,11 @@ export function SettingsPage() {
   const handleRevokeOtherDevices = async () => {
     if (isNativeAuth()) {
       try {
-        await nativeAuth.revokeOtherDevices();
-        toast("다른 기기의 로그인을 모두 해제했어요.");
-        void qc.invalidateQueries({ queryKey: ["security", "devices"] });
+        const res = await nativeAuth.revokeOtherDevices();
+        if (res.status === "revoked") {
+          toast("다른 기기의 로그인을 모두 해제했어요.");
+          void qc.invalidateQueries({ queryKey: ["security", "devices"] });
+        }
       } catch (err) {
         toast({ message: errorMessageKo(err), tone: "error" });
       }

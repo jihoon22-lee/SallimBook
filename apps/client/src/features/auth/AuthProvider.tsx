@@ -68,14 +68,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [reauthError, setReauthError] = useState<string | null>(null);
   const [reauthBusy, setReauthBusy] = useState(false);
   const reauthResolver = useRef<((confirmed: boolean) => void) | null>(null);
+  const reauthFlight = useRef<Promise<boolean> | null>(null);
 
   const requestWebReauth = useCallback((): Promise<boolean> => {
-    return new Promise((resolve) => {
+    if (reauthFlight.current) return reauthFlight.current;
+    const promise = new Promise<boolean>((resolve) => {
       reauthResolver.current = resolve;
       setReauthPassword("");
       setReauthError(null);
       setReauthOpen(true);
     });
+    reauthFlight.current = promise;
+    return promise;
   }, []);
 
   const closeReauth = useCallback((confirmed: boolean) => {
@@ -84,6 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setReauthError(null);
     const resolve = reauthResolver.current;
     reauthResolver.current = null;
+    reauthFlight.current = null;
     resolve?.(confirmed);
   }, []);
 

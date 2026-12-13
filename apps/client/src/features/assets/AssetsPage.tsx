@@ -586,13 +586,15 @@ function CreateAccountSheet({
       setAccountNumber("");
     }
   }, [open]);
+  const selectedPersonId = selectedPerson?.id ?? "";
+  const selectedPersonRelation = selectedPerson?.relation ?? null;
   useEffect(() => {
-    if (selectedPerson) {
-      setExcluded(selectedPerson.relation === "parent");
+    if (selectedPersonId) {
+      setExcluded(selectedPersonRelation === "parent");
     } else {
       setExcluded(false);
     }
-  }, [selectedPerson]);
+  }, [selectedPersonId, selectedPersonRelation]);
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -1905,17 +1907,27 @@ function MonthlyBatchSection({
 
   const dirtyCount = new Set([...Object.keys(draftValues), ...Object.keys(verifiedCarried)]).size;
 
+  const allRowsMap = useMemo(() => {
+    const monthVals = new Map((monthQuery.data?.values ?? []).map((v) => [v.asset_id, v]));
+    const map = new Map<string, { savedAmount: string | null }>();
+    for (const a of assetsQuery.data?.items ?? []) {
+      const mv = monthVals.get(a.id);
+      map.set(a.id, { savedAmount: mv?.input_amount_krw ?? null });
+    }
+    return map;
+  }, [monthQuery.data, assetsQuery.data]);
+
   const batchMutation = useMutation({
     mutationFn: async (confirmAfter: boolean) => {
       const items: components["schemas"]["MonthBatchValueItem"][] = [];
       const seen = new Set<string>();
-      const rowMap = new Map(rows.map((r) => [r.assetId, r]));
       for (const [assetId, raw] of Object.entries(draftValues)) {
         seen.add(assetId);
         const clean = sanitizeKrwInput(raw);
+        const saved = allRowsMap.get(assetId)?.savedAmount ?? null;
         if (clean !== "") {
           items.push({ asset_id: assetId, input_amount_krw: clean, verify_carried: false });
-        } else if (rowMap.get(assetId)?.savedAmount !== null) {
+        } else if (saved !== null) {
           items.push({ asset_id: assetId, input_amount_krw: null, verify_carried: false });
         }
       }

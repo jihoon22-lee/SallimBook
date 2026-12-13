@@ -562,6 +562,8 @@ function EditExpensePlanSheet({
     useState<components["schemas"]["PlanChange"]["economic_type"]>("expense");
   const [frequency, setFrequency] =
     useState<components["schemas"]["PlanChange"]["frequency"]>("monthly");
+  const [intervalCount, setIntervalCount] = useState("1");
+  const [annualMonth, setAnnualMonth] = useState("1");
   const [dueDay, setDueDay] = useState("");
   const [subjectId, setSubjectId] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -573,6 +575,8 @@ function EditExpensePlanSheet({
     setAmount(latest.expected_amount_krw ?? "");
     setEconomicType(latest.economic_type);
     setFrequency(latest.frequency);
+    setIntervalCount(String(latest.interval_count ?? 1));
+    setAnnualMonth(String(latest.annual_month ?? Number(todaySeoul().slice(5, 7))));
     setDueDay(latest.due_day ? String(latest.due_day) : "");
     setSubjectId(latest.subject_member_id ?? "");
     setConfirmDelete(false);
@@ -583,6 +587,8 @@ function EditExpensePlanSheet({
       if (!plan || !latest) throw new Error("missing plan");
       const cleanAmt = sanitizeKrwInput(amount);
       const parsedDay = Number(dueDay);
+      const parsedInterval = Math.max(1, Number(intervalCount) || 1);
+      const parsedAnnualMonth = Math.min(12, Math.max(1, Number(annualMonth) || 1));
       const today = todaySeoul();
       const effectiveFrom =
         latest.tracking_mode === "scheduled" && latest.effective_from >= today
@@ -604,17 +610,17 @@ function EditExpensePlanSheet({
             expected_amount_krw: cleanAmt || null,
             economic_type: economicType,
             frequency,
-            interval_count: latest.interval_count ?? 1,
+            interval_count: parsedInterval,
             plan_kind: frequency === "monthly" ? latest.plan_kind : "recurring",
             budget_treatment: latest.budget_treatment,
             tracking_mode: latest.tracking_mode,
-            anchor_date: latest.anchor_date ?? null,
-            annual_month: frequency === "annual" ? (latest.annual_month ?? null) : null,
+            anchor_date: frequency === "days" ? (latest.anchor_date ?? effectiveFrom) : null,
+            annual_month: frequency === "annual" ? parsedAnnualMonth : null,
             account_id: latest.account_id ?? null,
             card_id: latest.card_id ?? null,
             loan_asset_id: economicType === "loan" ? (latest.loan_asset_id ?? null) : null,
             note: latest.note ?? null,
-            due_day: parsedDay >= 1 && parsedDay <= 31 ? parsedDay : null,
+            due_day: frequency !== "days" && parsedDay >= 1 && parsedDay <= 31 ? parsedDay : null,
             subject_member_id: subjectId || null,
             effective_from: effectiveFrom,
             reason: "지출 계획 수정",
@@ -744,21 +750,64 @@ function EditExpensePlanSheet({
               <option value="days">일 주기</option>
             </select>
           </div>
+          {frequency === "days" ? (
+            <div className="space-y-1">
+              <label
+                htmlFor="eep-int"
+                className="text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                간격 (일)
+              </label>
+              <input
+                id="eep-int"
+                type="number"
+                min={1}
+                max={365}
+                value={intervalCount}
+                onChange={(e) => setIntervalCount(e.target.value)}
+                className="sb-input text-center tabular-nums"
+              />
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <label
+                htmlFor="eep-day"
+                className="text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                납부일
+              </label>
+              <input
+                id="eep-day"
+                type="number"
+                min={1}
+                max={31}
+                value={dueDay}
+                onChange={(e) => setDueDay(e.target.value)}
+                className="sb-input text-center tabular-nums"
+              />
+            </div>
+          )}
+        </div>
+
+        {frequency === "annual" && (
           <div className="space-y-1">
-            <label htmlFor="eep-day" className="text-xs font-semibold text-[var(--text-secondary)]">
-              납부일
+            <label
+              htmlFor="eep-annual-month"
+              className="text-xs font-semibold text-[var(--text-secondary)]"
+            >
+              연간 납부월 (1~12월)
             </label>
             <input
-              id="eep-day"
+              id="eep-annual-month"
               type="number"
               min={1}
-              max={31}
-              value={dueDay}
-              onChange={(e) => setDueDay(e.target.value)}
+              max={12}
+              value={annualMonth}
+              onChange={(e) => setAnnualMonth(e.target.value)}
               className="sb-input text-center tabular-nums"
             />
           </div>
-        </div>
+        )}
 
         <div className="space-y-1">
           <label htmlFor="eep-owner" className="text-xs font-semibold text-[var(--text-secondary)]">
@@ -1015,6 +1064,18 @@ function IncomeAndBonusTab({
   });
 
   if (expectedQuery.isLoading || actualQuery.isLoading) return <PageSkeleton />;
+  if (expectedQuery.isError || actualQuery.isError || bonusQuery.isError) {
+    return (
+      <ErrorBanner
+        message={errorMessageKo(expectedQuery.error ?? actualQuery.error ?? bonusQuery.error)}
+        onRetry={() => {
+          void expectedQuery.refetch();
+          void actualQuery.refetch();
+          void bonusQuery.refetch();
+        }}
+      />
+    );
+  }
 
   const expectedItems = (expectedQuery.data?.items ?? []).filter(
     (e) => e.active && ownerMatches(ownerFilter, e.member_id, "individual"),

@@ -73,10 +73,11 @@ export function TrendLineChart({
     const el = svgRef.current;
     if (!el || points.length <= 1) return;
     const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
     const ratioX = ((clientX - rect.left) / rect.width) * width;
     const rel = Math.max(0, Math.min(1, (ratioX - padL) / plotW));
     const idx = Math.round(rel * (points.length - 1));
-    setSelectedIndex(idx);
+    if (Number.isFinite(idx)) setSelectedIndex(idx);
   };
 
   return (
@@ -231,7 +232,7 @@ export function DualBarChart({
   secondaryLabel?: string;
   ariaLabel?: string;
 }) {
-  const [selected, setSelected] = useState<number>(Math.max(0, items.length - 1));
+  const [selected, setSelected] = useState<number | null>(null);
 
   if (items.length === 0) {
     return (
@@ -249,7 +250,8 @@ export function DualBarChart({
     ]),
   );
 
-  const safeIdx = Math.min(selected, items.length - 1);
+  const safeIdx =
+    selected !== null && selected >= 0 && selected < items.length ? selected : items.length - 1;
   const cur = items[safeIdx] ?? items[0]!;
 
   return (

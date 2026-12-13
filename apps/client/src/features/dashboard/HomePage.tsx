@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
 import { isNativeAuth, nativeAuth } from "../../platform/nativeAuth";
+import { isRemindersOptedIn } from "../../platform/navigation";
 import { useAuth } from "../auth/AuthProvider";
 import { useMonth } from "../../shared/MonthContext";
 import {
@@ -37,8 +38,6 @@ import {
 import type { OwnerFilterValue } from "../../shared/OwnerFilterBar";
 import { TrendLineChart, ShareBar } from "../../shared/Charts";
 import { Badge, ErrorBanner, PageSkeleton } from "../../shared/Skeleton";
-
-const REMINDER_ENABLED_KEY = "sallimbook_reminders_enabled";
 
 const HOME_ACTION_KO: Record<string, string> = {
   create: "등록했어요",
@@ -157,7 +156,7 @@ export function HomePage() {
       updatedLabel: `${formatMonthKo(overview.month)} 기준`,
     });
 
-    const remindersEnabled = window.localStorage.getItem(REMINDER_ENABLED_KEY) === "1";
+    const remindersEnabled = isRemindersOptedIn();
     const reminderItems: Array<{
       id: string;
       title: string;

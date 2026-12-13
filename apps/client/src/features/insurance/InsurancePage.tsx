@@ -854,18 +854,32 @@ export function EditCaseSheet({
   });
 
   const activeCase = detailQuery.data ?? item;
+  const hydratedRef = useRef<{ id: string; hasDetail: boolean } | null>(null);
 
   useEffect(() => {
-    if (!activeCase) return;
-    setTitle(activeCase.title);
-    setPatientId(activeCase.patient_member_id);
-    setStartOn(activeCase.start_on);
-    setEndOn(activeCase.end_on ?? "");
-    setTreatmentState(activeCase.treatment_state);
-    setFinancialState(activeCase.financial_state);
-    setDiagnosis(activeCase.diagnosis_note ?? "");
-    setConfirmDelete(false);
-  }, [activeCase]);
+    if (!item) {
+      hydratedRef.current = null;
+      return;
+    }
+    const prev = hydratedRef.current;
+    const isNewCase = !prev || prev.id !== item.id;
+    const justLoadedDetail = Boolean(detailQuery.data) && (!prev || !prev.hasDetail);
+    if (isNewCase) {
+      const src = detailQuery.data ?? item;
+      setTitle(src.title);
+      setPatientId(src.patient_member_id);
+      setStartOn(src.start_on);
+      setEndOn(src.end_on ?? "");
+      setTreatmentState(src.treatment_state);
+      setFinancialState(src.financial_state);
+      setDiagnosis(src.diagnosis_note ?? "");
+      setConfirmDelete(false);
+      hydratedRef.current = { id: item.id, hasDetail: Boolean(detailQuery.data) };
+    } else if (justLoadedDetail && detailQuery.data) {
+      setDiagnosis(detailQuery.data.diagnosis_note ?? "");
+      hydratedRef.current = { id: item.id, hasDetail: true };
+    }
+  }, [item, detailQuery.data]);
 
   const saveMutation = useMutation({
     mutationFn: () => {

@@ -2,8 +2,29 @@ import { App } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 
 const modalBackHandlers: Array<() => void> = [];
+let bodyScrollLockCount = 0;
+let savedBodyOverflow = "";
 
-/** Register an open modal/sheet so Android hardware Back closes the topmost overlay first. */
+/** Ref-counted body scroll lock so stacked/out-of-order modals never leave body stuck hidden. */
+export function lockBodyScroll(): () => void {
+  if (typeof document === "undefined") return () => {};
+  if (bodyScrollLockCount === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+  }
+  bodyScrollLockCount += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    bodyScrollLockCount = Math.max(0, bodyScrollLockCount - 1);
+    if (bodyScrollLockCount === 0) {
+      document.body.style.overflow = savedBodyOverflow;
+    }
+  };
+}
+
+/** Register an open modal/sheet so Android hardware Back & Escape close the topmost overlay first. */
 export function registerModalBackHandler(close: () => void): () => void {
   modalBackHandlers.push(close);
   return () => {
@@ -12,11 +33,35 @@ export function registerModalBackHandler(close: () => void): () => void {
   };
 }
 
+export function isTopModalBackHandler(close: () => void): boolean {
+  return modalBackHandlers.length > 0 && modalBackHandlers[modalBackHandlers.length - 1] === close;
+}
+
 export function consumeModalBackHandler(): boolean {
   const top = modalBackHandlers[modalBackHandlers.length - 1];
   if (!top) return false;
   top();
   return true;
+}
+
+const REMINDERS_OPT_IN_KEY = "sallimbook_reminders_enabled";
+
+/** Canonical reminder opt-in reader accepting both legacy "1" and "true". */
+export function isRemindersOptedIn(): boolean {
+  try {
+    const val = window.localStorage.getItem(REMINDERS_OPT_IN_KEY);
+    return val === "true" || val === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setRemindersOptedIn(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(REMINDERS_OPT_IN_KEY, enabled ? "true" : "false");
+  } catch {
+    // ignore storage errors
+  }
 }
 
 /** Only history created by this router is eligible for in-app back navigation. */

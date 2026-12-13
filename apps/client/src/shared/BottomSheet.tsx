@@ -1,7 +1,11 @@
 import { useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
-import { registerModalBackHandler } from "../platform/navigation";
+import {
+  isTopModalBackHandler,
+  lockBodyScroll,
+  registerModalBackHandler,
+} from "../platform/navigation";
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -25,14 +29,23 @@ export function BottomSheet({
 }: BottomSheetProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
     const prevActive = document.activeElement as HTMLElement | null;
-    const unregisterBack = registerModalBackHandler(onClose);
+    const closeTop = () => onCloseRef.current();
+    const unregisterBack = registerModalBackHandler(closeTop);
+    const unlockScroll = lockBodyScroll();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        onClose();
+        if (isTopModalBackHandler(closeTop)) {
+          e.preventDefault();
+          closeTop();
+        }
         return;
       }
       if (e.key === "Tab" && panelRef.current) {
@@ -43,7 +56,11 @@ export function BottomSheet({
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
         if (!first || !last) return;
-        if (e.shiftKey && document.activeElement === first) {
+        const inside = panelRef.current.contains(document.activeElement);
+        if (!inside) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && document.activeElement === first) {
           e.preventDefault();
           last.focus();
         } else if (!e.shiftKey && document.activeElement === last) {
@@ -52,16 +69,14 @@ export function BottomSheet({
         }
       }
     };
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onKeyDown);
     return () => {
       unregisterBack();
-      document.body.style.overflow = prevOverflow;
+      unlockScroll();
       window.removeEventListener("keydown", onKeyDown);
       prevActive?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

@@ -3,7 +3,11 @@ import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Search, ArrowRight, X } from "lucide-react";
 import { apiCall, apiClient } from "../platform/api";
-import { registerModalBackHandler } from "../platform/navigation";
+import {
+  isTopModalBackHandler,
+  lockBodyScroll,
+  registerModalBackHandler,
+} from "../platform/navigation";
 import { Badge } from "./Skeleton";
 
 const DOMAIN_META: Record<string, { label: string; route: (id: string) => string }> = {
@@ -21,6 +25,10 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
 
@@ -34,13 +42,16 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
     setQuery("");
     setDebounced("");
     const prevActive = document.activeElement as HTMLElement | null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const unregisterBack = registerModalBackHandler(onClose);
+    const closeTop = () => onCloseRef.current();
+    const unlockScroll = lockBodyScroll();
+    const unregisterBack = registerModalBackHandler(closeTop);
     const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 30);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        onClose();
+        if (isTopModalBackHandler(closeTop)) {
+          e.preventDefault();
+          closeTop();
+        }
         return;
       }
       if (e.key === "Tab" && panelRef.current) {
@@ -66,11 +77,11 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
     return () => {
       unregisterBack();
       window.clearTimeout(focusTimer);
-      document.body.style.overflow = prevOverflow;
+      unlockScroll();
       window.removeEventListener("keydown", onKeyDown);
       prevActive?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   const { data, isFetching } = useQuery({
     queryKey: ["global-search", debounced],

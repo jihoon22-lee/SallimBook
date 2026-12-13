@@ -166,11 +166,14 @@ export function CaseWorkspacePage() {
   };
 
   if (caseQuery.isLoading || summaryQuery.isLoading) return <PageSkeleton />;
-  if (caseQuery.isError) {
+  if (caseQuery.isError || summaryQuery.isError) {
     return (
       <ErrorBanner
-        message={errorMessageKo(caseQuery.error)}
-        onRetry={() => void caseQuery.refetch()}
+        message={errorMessageKo(caseQuery.error ?? summaryQuery.error)}
+        onRetry={() => {
+          void caseQuery.refetch();
+          void summaryQuery.refetch();
+        }}
       />
     );
   }
@@ -1563,6 +1566,7 @@ function EditPayoutSheet({
 }) {
   const { toast } = useToast();
   const [amount, setAmount] = useState("");
+  const [allocAmounts, setAllocAmounts] = useState<string[]>([]);
   const [occurredOn, setOccurredOn] = useState("");
   const [note, setNote] = useState("");
   const [confirmVoid, setConfirmVoid] = useState(false);
@@ -1586,16 +1590,62 @@ function EditPayoutSheet({
     setConfirmVoid(false);
   }, [payout]);
 
+  useEffect(() => {
+    const detail = detailQuery.data;
+    if (!detail) return;
+    setAllocAmounts(detail.allocations.map((a) => sanitizeKrwInput(a.amount_krw)));
+  }, [detailQuery.data]);
+
+  const isMultiAllocation = (detailQuery.data?.allocations.length ?? 0) > 1;
+
   const correctMutation = useMutation({
     mutationFn: () => {
       const detail = detailQuery.data;
       if (!payout || !detail) throw new Error("수령 정보를 불러오는 중이에요.");
-      const cleanAmt = sanitizeKrwInput(amount);
-      if (!cleanAmt || parseKrwBigInt(cleanAmt) <= 0n) {
-        throw new Error("금액을 1원 이상 입력해 주세요.");
+      if (detail.allocations.length === 0) throw new Error("배분 정보가 없어 정정할 수 없어요.");
+      let totalAmt: string;
+      let allocationsPayload: Array<{
+        case_id: string;
+        policy_id: string | null;
+        claim_id: string | null;
+        benefit_type: components["schemas"]["BenefitType"];
+        amount_krw: string;
+      }>;
+      if (detail.allocations.length > 1) {
+        let sum = 0n;
+        allocationsPayload = detail.allocations.map((alloc, idx) => {
+          const clean = sanitizeKrwInput(allocAmounts[idx] ?? "");
+          const val = parseKrwBigInt(clean);
+          if (!clean || val <= 0n) {
+            throw new Error(`배분 #${idx + 1} 금액을 1원 이상 입력해 주세요.`);
+          }
+          sum += val;
+          return {
+            case_id: alloc.case_id,
+            policy_id: alloc.policy_id ?? null,
+            claim_id: alloc.claim_id ?? null,
+            benefit_type: alloc.benefit_type,
+            amount_krw: clean,
+          };
+        });
+        totalAmt = sum.toString();
+      } else {
+        const cleanAmt = sanitizeKrwInput(amount);
+        if (!cleanAmt || parseKrwBigInt(cleanAmt) <= 0n) {
+          throw new Error("금액을 1원 이상 입력해 주세요.");
+        }
+        const firstAlloc = detail.allocations[0]!;
+        totalAmt = cleanAmt;
+        allocationsPayload = [
+          {
+            case_id: firstAlloc.case_id,
+            policy_id: firstAlloc.policy_id ?? null,
+            claim_id: firstAlloc.claim_id ?? null,
+            benefit_type: firstAlloc.benefit_type,
+            amount_krw: cleanAmt,
+          },
+        ];
       }
-      const firstAlloc = detail.allocations[0];
-      if (!firstAlloc) throw new Error("배분 정보가 없어 정정할 수 없어요.");
       return apiCall(() =>
         apiClient.POST("/api/v1/insurance/payouts/{resource_id}/correct", {
           params: {
@@ -1606,19 +1656,11 @@ function EditPayoutSheet({
             },
           },
           body: {
-            amount_krw: cleanAmt,
+            amount_krw: totalAmt,
             occurred_on: occurredOn || payout.cash.occurred_on || todaySeoul(),
             insurer_note: note.trim() || "보험금 입금",
             reason: "보험금 수령 정정",
-            allocations: [
-              {
-                case_id: firstAlloc.case_id,
-                policy_id: firstAlloc.policy_id,
-                claim_id: firstAlloc.claim_id,
-                benefit_type: firstAlloc.benefit_type,
-                amount_krw: cleanAmt,
-              },
-            ],
+            allocations: allocationsPayload,
           },
         }),
       );
@@ -1666,20 +1708,25 @@ function EditPayoutSheet({
         className="space-y-4"
       >
         <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label htmlFor="epo-amt" className="text-xs font-semibold text-[var(--text-secondary)]">
-              수령 금액 (원) *
-            </label>
-            <input
-              id="epo-amt"
-              required
-              inputMode="numeric"
-              value={formatKrwInputDisplay(amount)}
-              onChange={(e) => setAmount(sanitizeKrwInput(e.target.value))}
-              className="sb-input text-right font-bold tabular-nums"
-            />
-          </div>
-          <div className="space-y-1">
+          {!isMultiAllocation && (
+            <div className="space-y-1">
+              <label
+                htmlFor="epo-amt"
+                className="text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                수령 금액 (원) *
+              </label>
+              <input
+                id="epo-amt"
+                required
+                inputMode="numeric"
+                value={formatKrwInputDisplay(amount)}
+                onChange={(e) => setAmount(sanitizeKrwInput(e.target.value))}
+                className="sb-input text-right font-bold tabular-nums"
+              />
+            </div>
+          )}
+          <div className={`space-y-1 ${isMultiAllocation ? "col-span-2" : ""}`}>
             <label htmlFor="epo-dt" className="text-xs font-semibold text-[var(--text-secondary)]">
               입금일 *
             </label>
@@ -1693,6 +1740,35 @@ function EditPayoutSheet({
             />
           </div>
         </div>
+        {isMultiAllocation && detailQuery.data && (
+          <div className="space-y-2 rounded-2xl bg-[var(--surface-subtle)] p-3">
+            <p className="text-xs font-semibold text-[var(--text-secondary)]">
+              배분별 금액 ({detailQuery.data.allocations.length}건 · 합계 자동 계산)
+            </p>
+            {detailQuery.data.allocations.map((alloc, idx) => (
+              <div key={alloc.id} className="flex items-center gap-2">
+                <label
+                  htmlFor={`epo-alloc-${idx}`}
+                  className="w-24 shrink-0 text-xs text-[var(--text-muted)]"
+                >
+                  배분 #{idx + 1} ({alloc.benefit_type === "reimbursement" ? "실손" : "정액"})
+                </label>
+                <input
+                  id={`epo-alloc-${idx}`}
+                  required
+                  inputMode="numeric"
+                  value={formatKrwInputDisplay(allocAmounts[idx] ?? "")}
+                  onChange={(e) => {
+                    const next = [...allocAmounts];
+                    next[idx] = sanitizeKrwInput(e.target.value);
+                    setAllocAmounts(next);
+                  }}
+                  className="sb-input text-right font-bold tabular-nums"
+                />
+              </div>
+            ))}
+          </div>
+        )}
         <div className="space-y-1">
           <label htmlFor="epo-note" className="text-xs font-semibold text-[var(--text-secondary)]">
             메모
