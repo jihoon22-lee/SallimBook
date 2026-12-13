@@ -57,7 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="SallimBook API",
-        version="0.1.0",
+        version="2.1.1",
         docs_url="/api/docs" if development else None,
         redoc_url=None,
         openapi_url="/api/openapi.json" if development else None,

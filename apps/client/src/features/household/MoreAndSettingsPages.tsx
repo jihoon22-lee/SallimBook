@@ -44,7 +44,7 @@ import { BottomSheet } from "../../shared/BottomSheet";
 import { Badge, ErrorBanner, PageSkeleton } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 
-const APP_VERSION_LABEL = "v2.1.0";
+const APP_VERSION_LABEL = "v2.1.1";
 
 export function MorePage() {
   const { member } = useAuth();

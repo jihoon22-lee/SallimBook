@@ -1,5 +1,28 @@
 # 변경 기록
 
+## 2.1.1 — 보안·정합성·성능·테스트 전면 개선 (2026-12)
+
+전체 4-영역(백엔드·프론트엔드·Android·운영) 코드리뷰를 바탕으로 보안 경계, 데이터 무결성, 실사용 버그, 테스트 피라미드, 렌더링/쿼리 성능을 일괄 보강했습니다.
+
+- **보안 및 데이터 무결성 (P0)**:
+  - **Android**: 앱 잠금 상태에서 잠금 설정 해제/재구성 차단(`APP_LOCKED`), `ApiBoundaryPolicy` 경로 정규화·`%` 인코딩·`/api/v1/auth/native` 접두사 차단, 홈 위젯 프라이버시 토글을 비공개 리시버(`android:exported="false"`)로 분리하고 잠금 중 금액 노출 및 `dueSummary` 마스킹 보강, API 30–32 민감 클립보드 플래그·SHA-256 다이제스트 기반 자동 삭제 및 `setRecentsScreenshotEnabled(false)` 적용, `parseSafeContentUri` 권한 화이트리스트 제한.
+  - **백엔드**: PDF 액티브 스크립트 검사 fail-closed(탐색 한도 초과·간접 객체 예외·`/AA`·`/RichMedia`·`/XFA`·`/GoToE`·`/GoToR`·`/SubmitForm`·`/ImportData`) 및 Pillow `MAX_IMAGE_PIXELS` 모듈 초기화 고정, 운영 코드 `assert` 6건 전부 명시적 `ValueError`로 교체, `batch-values`/`quick-visit` `Idempotency-Key` 및 기존 월 `If-Match` 필수화, `verify_carried=True` 범위 변경 시 `owned_amount_krw` 오염 방지.
+  - **프론트엔드**: 오프라인 IndexedDB에서 의료 사건 상세(`insurance/case`, `case-nodes`, `case-expenses`) 제외·`householdId` 태깅·로그아웃/초기화 세대 카운터 경합 제거, 계좌/카드/보험 평문 열람 30초 TTL 자동 마스킹 및 앱 잠금·화면 전환 시 즉시 제거, 시트 닫기 시 민감 입력 초기화, 프로토콜 상대 URL(`//`) 차단.
+  - **운영**: `ops/backup.py` `os.umask(0o077)` 및 `0o600` 원자적 파일 생성으로 복구 시 권한 노출·TOCTOU 제거.
+- **기능·동시성·운영 복원력 수정 (P1)**:
+  - **백엔드**: 이미지 EXIF 재인코딩 멱등 재전송 허용, 내보내기 `image/webp` 확장자 지원, 지출 규칙 삭제 시 첨부 링크 FK 검사(`409 RULE_IN_USE`), 지출 캘린더 월중 버전 평가 및 월별 단일 행 유지, 자산 비교 월중 종료 자산 포함, 홈케어 예정일/활동 이벤트 중복·ID 정규화, 통합 검색 최신 버전 제목·계좌 연동 자산 SQL 필터링, 연간 리포트 실제 지급 기준 집계.
+  - **Android**: `dropSession()` 잠금 외부 실행으로 AB-BA 데드락 제거, 불변 `AccessTokenState` 도입, `downloadFile` 응답 키(`sizeBytes`)·헤더·MediaStore 파일명 정합화, `requestId` 중복·잠금 검증, 고아 `.new` 파일 복구, `ReminderScheduler` `VISIBILITY_PRIVATE` 및 실제 예약 건수 반환.
+  - **운영**: 릴리스 교체 후 `latest_backup()` `BACKUP_ANCHOR_CHANGED` 오탐 방지, `pg_isready -h 127.0.0.1` 명시, `db` `memswap_limit` 지정, 백업 타임아웃 1800s 상향 및 `ROLLBACK`/`pg_advisory_unlock` 예외 마스킹 방지, API Docker 빌드 컨텍스트에서 테스트/서명 스크립트 제외.
+  - **프론트엔드**: 모달 스택 최상단 Escape·참조 카운트 스크롤 잠금, 리마인더 옵트인 키 통일, 다중 배분 보험금 수정 보존, 지출 계획 수정 시 연간/일주기 필드 지원, `EditCaseSheet` 백그라운드 리패치 덮어쓰기 방지, 409 충돌 시 자동 무효화, `requestWebReauth` 동시 호출 병합, `formatDateKo` `Asia/Seoul` 보정 및 `formatKrwCompact` 순수 `BigInt` 계산.
+- **테스트 피라미드 및 CI 게이트**:
+  - Node 24 네이티브 프론트엔드 단위 테스트(`pnpm test:unit`, 16건) 추가 및 CI `types-contract` 잡 편입, Playwright `testMatch` 분리.
+  - 백엔드 DB 테스트 36개 함수(44건) `@pytest.mark.database` 마커 누락 해소(`pytest -m 'not database'` 0 skipped 달성), Android 단위 테스트(`ReminderSchedulerTest`, `RefreshDecryptFailureTest`, `AppLockPolicyTest`, `ApiBoundaryPolicyTest`) 보강.
+- **성능·안정성·접근성**:
+  - **백엔드**: `SignedKrwString`/`YearMonth` `TypeAdapter` 싱글톤 캐싱, 내보내기 키 로드 루프 외부 호이스팅, `get_trends()` 평가액 조회 범위 한정, `payment_switch_service` `plan_only` SQL `~exists` 필터링, OpenAPI 버전 `2.1.1` 동기화.
+  - **프론트엔드**: `AppShell` `<OfflineBanner />` 분리, 4개 Context Provider(`Month`/`Theme`/`Toast`/`Auth`) `value` 메모이제이션, 라우트 단위 `RouteErrorBoundary` 도입, `observeAppResume` 400ms 쿨다운, `CaseWorkspacePage` `expensesByNodeId` 맵 사전 그룹핑, 첨부 업로드 `ArrayBuffer` 1회 재사용, `SegmentedTabs` 키보드 탐색 및 검색·카드·납부 체크 ARIA 라벨 보강.
+
+---
+
 ## 2.1.0 — 안정성·정확성·운영·Android 전반 고도화 (2026-12)
 
 v2 전면 개편 이후 실사용 피드백과 4-도메인 교차 감사를 바탕으로 백엔드 불변식, 프론트엔드 UX/CRUD, Android 네이티브 브리지, 운영·보안을 전반적으로 정비했습니다.
