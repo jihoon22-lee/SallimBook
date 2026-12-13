@@ -79,7 +79,9 @@ def parse_args(parser, *args, **kwargs):
             assert kwargs['start_new_session'] is True
             self.returncode = 0
             if command[3] == 'exec':
-                assert command[-5:] == ['pg_isready', '-U', 'sallimbook_restore', '-d', 'postgres']
+                assert command[-7:] == [
+                    'pg_isready', '-h', '127.0.0.1', '-U', 'sallimbook_restore', '-d', 'postgres'
+                ]
                 trace['ready_attempts'] += 1
                 # PostgreSQL normally needs at least one startup poll.
                 self.returncode = 2 if (trace['ready_attempts'] == 1 or

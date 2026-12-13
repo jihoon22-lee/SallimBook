@@ -1,6 +1,7 @@
 """Bounded Docker operations used only by explicit automation.run invocations."""
 
 import json
+import re
 import shutil
 import time
 from datetime import UTC, datetime
@@ -306,9 +307,11 @@ class Runtime:
         values = []
         for path in root.iterdir():
             item = read_json(path)
+            commit = item.get("app_source_commit")
             if (
                 item.get("format") != 1
-                or item.get("app_source_commit") != self.manifest["source_commit"]
+                or not isinstance(commit, str)
+                or not re.fullmatch(r"[0-9a-f]{40}", commit)
             ):
                 raise AutomationError("BACKUP_ANCHOR_CHANGED")
             receipt = item["backup"]
@@ -557,6 +560,8 @@ class Runtime:
                         "postgres",
                         database,
                         "pg_isready",
+                        "-h",
+                        "127.0.0.1",
                         "-U",
                         "sallimbook_restore",
                         "-d",

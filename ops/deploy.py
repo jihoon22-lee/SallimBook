@@ -406,6 +406,8 @@ http://:8080 {{
                 "test": [
                     "CMD",
                     "pg_isready",
+                    "-h",
+                    "127.0.0.1",
                     "-U",
                     "sallimbook_admin",
                     "-d",
@@ -416,6 +418,7 @@ http://:8080 {{
                 "retries": 30,
             },
             "mem_limit": "1g",
+            "memswap_limit": "1g",
             "command": [
                 "postgres",
                 "-c",

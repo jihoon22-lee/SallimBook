@@ -163,7 +163,9 @@ def stage_api_snapshot(api, commit, checkout, *, uv="uv"):
         shutil.copytree(
             checkout / source,
             api / target,
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache"),
+            ignore=shutil.ignore_patterns(
+                "__pycache__", "*.pyc", ".pytest_cache", "test_*.py", "release.init.gradle"
+            ),
         )
     shutil.copyfile(checkout / "services/api/alembic.ini", api / "alembic.ini")
     write_image_source(api, checkout / "ops/Dockerfile.api", commit, "api")

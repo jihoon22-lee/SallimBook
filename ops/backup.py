@@ -224,7 +224,7 @@ def verify_tools(*names):
 
 
 @contextmanager
-def process(command, *, env=None, stdin=None, stdout=None):
+def process(command, *, env=None, stdin=None, stdout=None, timeout=1800):
     proc = subprocess.Popen(
         command,
         env=env,
@@ -241,12 +241,12 @@ def process(command, *, env=None, stdin=None, stdout=None):
             except ProcessLookupError:
                 pass
 
-    timer = threading.Timer(900, stop)
+    timer = threading.Timer(timeout, stop)
     timer.daemon = True
     timer.start()
     try:
         yield proc
-        if proc.wait(timeout=900) != 0:
+        if proc.wait(timeout=timeout) != 0:
             raise OperationError("Backup subprocess failed; no completed backup issued")
     finally:
         timer.cancel()
@@ -353,6 +353,7 @@ def backup(
         with connect(env) as conn:
             conn.execute("SET statement_timeout = '120s'")
             conn.execute("SELECT pg_advisory_lock(%s)", (STORAGE_BARRIER,))
+            committed = False
             try:
                 # Crucial ordering: no RR transaction/snapshot exists while waiting
                 # for an upload/cleanup transaction to release the barrier.
@@ -419,9 +420,17 @@ def backup(
                 }
                 (work / "manifest.json").write_bytes(encode_manifest(manifest))
                 conn.execute("COMMIT")
+                committed = True
             finally:
-                conn.execute("ROLLBACK")
-                conn.execute("SELECT pg_advisory_unlock(%s)", (STORAGE_BARRIER,))
+                if not committed:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except Exception:
+                        pass
+                try:
+                    conn.execute("SELECT pg_advisory_unlock(%s)", (STORAGE_BARRIER,))
+                except Exception:
+                    pass
         try:
             pack_encrypted(work, partial, recipient)
             # UUID names + hard link publish avoids replacing an existing backup.
@@ -600,6 +609,8 @@ def main():
     command = args.pop("command")
     try:
         result = backup(**args) if command == "create" else restore(**args)
+    except OperationError as exc:
+        raise SystemExit(f"Operation failed: {exc}") from None
     except Exception:
         # Raw subprocess/SQL/config exceptions can include credentials or source data.
         raise SystemExit(
