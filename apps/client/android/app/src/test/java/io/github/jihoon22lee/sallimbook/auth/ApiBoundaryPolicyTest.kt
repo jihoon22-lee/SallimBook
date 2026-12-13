@@ -26,9 +26,20 @@ class ApiBoundaryPolicyTest {
             "//evil.example/api/v1/me",
             "https://evil.example/api/v1/me",
             "/api/v1/../admin",
+            "/api/v1/./auth/native/refresh",
+            "/api/v1/auth/native/%72efresh",
+            "/api/v1/%2e%2e/admin",
+            "/api/v1/assets/.",
             "/api/v1/assets@evil.example",
             "/api/v1/me#frag",
             "/api/v1/auth/native/refresh",
+            "/api/v1/auth/native/login",
+            "/api/v1/auth/native/setup",
+            "/api/v1/auth/native/connect",
+            "/api/v1/auth/native/passkeys/verify",
+            "/api/v1/auth/native/reauthenticate",
+            "/api/v1/auth/native/logout",
+            "/api/v1/AUTH/NATIVE/LOGIN/",
         )
         for (path in badPaths) {
             try {
@@ -38,6 +49,11 @@ class ApiBoundaryPolicyTest {
                 // expected
             }
         }
+        // Query parameters may still carry percent-encoded UTF-8 search terms.
+        assertEquals(
+            "/api/v1/search?q=%EC%8B%A4%EC%86%90",
+            ApiBoundaryPolicy.validatePath("/api/v1/search?q=%EC%8B%A4%EC%86%90"),
+        )
     }
 
     @Test

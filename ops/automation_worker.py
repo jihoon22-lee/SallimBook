@@ -241,9 +241,7 @@ def prepare_restore(job, root=Path("/srv/restores")):
         "service.conf": "[sallimbook]\nhost=restore-db\nport=5432\nuser=sallimbook_restore\n"
         "dbname=" + database + "\npassword=" + password + "\nsslmode=disable\n",
     }.items():
-        with (directory / name).open("x") as stream:
-            stream.write(content)
-        (directory / name).chmod(0o600)
+        backup.write_private_text(directory / name, content)
     return {"status": "restore-prepared"}
 
 
@@ -254,9 +252,9 @@ def create_restore_database(service):
     # The stock entrypoint creates its default DB from template1. Create the
     # actual quarantine target explicitly from pristine template0 instead.
     admin = service.parent / "admin-service.conf"
-    with admin.open("x") as stream:
-        stream.write(service.read_text().replace("dbname=" + database + "\n", "dbname=postgres\n"))
-    admin.chmod(0o600)
+    backup.write_private_text(
+        admin, service.read_text().replace("dbname=" + database + "\n", "dbname=postgres\n")
+    )
     try:
         with backup.connect({**env, "PGSERVICEFILE": str(admin)}) as connection:
             connection.execute(

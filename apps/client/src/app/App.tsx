@@ -87,7 +87,7 @@ function AppRoutes() {
     let handle: { remove: () => Promise<void> } | undefined;
     void nativeAuth
       .onDeepLink(({ route }) => {
-        if (!disposed && route && route.startsWith("/")) {
+        if (!disposed && route && route.startsWith("/") && !route.startsWith("//")) {
           void navigate(route);
         }
       })

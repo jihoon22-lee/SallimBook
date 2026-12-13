@@ -24,6 +24,8 @@ from sallimbook.documents.models import MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES
 
 ALLOWED_MIME_TYPES = frozenset({"application/pdf", "image/jpeg", "image/png", "image/webp"})
 MAX_IMAGE_PIXELS = 40_000_000
+# Configure Pillow's decompression-bomb limit once at import time to avoid thread races.
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 _INSPECTION_SLOT = threading.BoundedSemaphore(4)
 
 _PIL_FORMAT = {
@@ -32,7 +34,12 @@ _PIL_FORMAT = {
     "image/webp": "WEBP",
 }
 
-_DANGEROUS_PDF_KEYS = frozenset({"/JavaScript", "/JS", "/Launch", "/EmbeddedFile"})
+_DANGEROUS_PDF_KEYS = frozenset(
+    {"/JavaScript", "/JS", "/Launch", "/EmbeddedFile", "/AA", "/RichMedia", "/XFA"}
+)
+_DANGEROUS_PDF_ACTIONS = frozenset(
+    {"/JavaScript", "/Launch", "/GoToE", "/GoToR", "/SubmitForm", "/ImportData"}
+)
 
 _ERRORS = {
     "DOCUMENT_TOO_LARGE": (413, "첨부파일 크기를 확인해 주세요. (PDF 50MB · 이미지 15MB 이하)"),
@@ -62,8 +69,6 @@ def _fail(code: str) -> None:
 
 def _clean_image(data: bytes, declared_mime: str) -> bytes:
     expected_format = _PIL_FORMAT[declared_mime]
-    previous_max = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
     try:
         with Image.open(io.BytesIO(data)) as img:
             if (img.format or "").upper() != expected_format:
@@ -91,22 +96,22 @@ def _clean_image(data: bytes, declared_mime: str) -> bytes:
         raise
     except UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError:
         _fail("DOCUMENT_IMAGE_UNSUPPORTED")
-    finally:
-        Image.MAX_IMAGE_PIXELS = previous_max
 
 
-def _pdf_has_active_script(reader: PdfReader) -> bool:
+def _pdf_has_active_script(reader: PdfReader, *, max_steps: int = 250_000) -> bool:
     visited: set[tuple[int, int]] = set()
     stack: list[object] = []
 
     trailer = getattr(reader, "trailer", None)
-    if trailer is not None:
-        stack.append(trailer)
+    if trailer is None:
+        _fail("DOCUMENT_UNSAFE")
+    stack.append(trailer)
 
-    # Guard graph traversal depth/count for pathological PDFs while supporting large booklets.
+    # Guard graph traversal depth/count; fail closed if a pathological PDF exceeds the bound.
     steps = 0
-    max_steps = 250_000
-    while stack and steps < max_steps:
+    while stack:
+        if steps >= max_steps:
+            _fail("DOCUMENT_UNSAFE")
         steps += 1
         obj = stack.pop()
         if isinstance(obj, IndirectObject):
@@ -117,34 +122,36 @@ def _pdf_has_active_script(reader: PdfReader) -> bool:
             try:
                 obj = obj.get_object()
             except Exception:
-                continue
+                _fail("DOCUMENT_UNSAFE")
         if isinstance(obj, DictionaryObject):
             for key, value in obj.items():
                 key_str = str(key)
                 if key_str in _DANGEROUS_PDF_KEYS:
                     return True
-                if key_str == "/S" and str(value) in {"/JavaScript", "/Launch"}:
+                if key_str == "/S" and str(value) in _DANGEROUS_PDF_ACTIONS:
                     return True
                 if key_str == "/OpenAction":
-                    # Allow harmless page navigation (/GoTo); block JS/Launch actions.
+                    # Allow harmless page navigation (/GoTo); block active/external actions.
                     target = value
                     if isinstance(target, IndirectObject):
                         try:
                             target = target.get_object()
                         except Exception:
-                            target = None
+                            _fail("DOCUMENT_UNSAFE")
                     if isinstance(target, DictionaryObject):
                         action_type = str(target.get("/S", ""))
-                        if action_type in {"/JavaScript", "/Launch"} or "/JS" in target:
+                        if action_type in _DANGEROUS_PDF_ACTIONS or "/JS" in target:
                             return True
                         stack.append(target)
                     continue
                 if isinstance(value, (DictionaryObject, ArrayObject, IndirectObject)):
                     stack.append(value)
         elif isinstance(obj, ArrayObject):
-            for item in obj:
-                if isinstance(item, (DictionaryObject, ArrayObject, IndirectObject)):
-                    stack.append(item)
+            stack.extend(
+                item
+                for item in obj
+                if isinstance(item, (DictionaryObject, ArrayObject, IndirectObject))
+            )
     return False
 
 

@@ -46,35 +46,74 @@ export const queryClient = new QueryClient({
   },
 });
 
+let activeHouseholdId: string | null = null;
+let cacheGeneration = 0;
+let hydrating = false;
+
 // Persist safe read-only queries into IndexedDB automatically when they succeed
 queryClient.getQueryCache().subscribe((event) => {
   if (
+    !hydrating &&
+    activeHouseholdId &&
     event.type === "updated" &&
     event.action.type === "success" &&
     isCacheableQueryKey(event.query.queryKey)
   ) {
+    const gen = cacheGeneration;
+    const householdId = activeHouseholdId;
     const now = Date.now();
     setLastSyncedAt(now);
-    void saveCachedQuery(event.query.queryHash, event.query.queryKey, event.query.state.data);
+    void saveCachedQuery(
+      event.query.queryHash,
+      event.query.queryKey,
+      event.query.state.data,
+      householdId,
+    ).then(() => {
+      if (gen !== cacheGeneration) {
+        void clearOfflineCache();
+      }
+    });
   }
 });
 
-let hydrated = false;
+let hydratedForHousehold: string | null = null;
 
-export async function hydrateOfflineCache(): Promise<void> {
-  if (hydrated) return;
-  hydrated = true;
-  const { entries, lastSyncedAt } = await loadAllCachedQueries();
+export async function hydrateOfflineCache(expectedHouseholdId?: string): Promise<void> {
+  if (expectedHouseholdId) {
+    activeHouseholdId = expectedHouseholdId;
+  }
+  const targetHousehold = expectedHouseholdId ?? activeHouseholdId;
+  if (targetHousehold && hydratedForHousehold === targetHousehold) return;
+  const gen = cacheGeneration;
+  const { entries, lastSyncedAt, householdMismatch } = await loadAllCachedQueries(
+    targetHousehold ?? undefined,
+  );
+  if (gen !== cacheGeneration) return;
+  if (householdMismatch) {
+    await clearOfflineCache();
+    hydratedForHousehold = targetHousehold ?? null;
+    setLastSyncedAt(null);
+    return;
+  }
+  hydratedForHousehold = targetHousehold ?? null;
   if (lastSyncedAt) setLastSyncedAt(lastSyncedAt);
-  for (const entry of entries) {
-    if (!queryClient.getQueryData(entry.queryKey)) {
-      queryClient.setQueryData(entry.queryKey, entry.data, { updatedAt: entry.updatedAt });
+  hydrating = true;
+  try {
+    for (const entry of entries) {
+      if (!queryClient.getQueryData(entry.queryKey)) {
+        queryClient.setQueryData(entry.queryKey, entry.data, { updatedAt: entry.updatedAt });
+      }
     }
+  } finally {
+    hydrating = false;
   }
 }
 
 export async function resetAllClientCaches(): Promise<void> {
-  hydrated = false;
+  cacheGeneration += 1;
+  activeHouseholdId = null;
+  hydratedForHousehold = null;
+  await queryClient.cancelQueries();
   queryClient.clear();
   setLastSyncedAt(null);
   await clearOfflineCache();

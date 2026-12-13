@@ -346,7 +346,7 @@ function PoliciesTab({
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const { member } = useAuth();
+  const { member, appLock } = useAuth();
   const { data: people } = useHouseholdPeople();
   const [createOpen, setCreateOpen] = useState(false);
   const [editingPolicy, setEditingPolicy] = useState<{
@@ -355,13 +355,41 @@ function PoliciesTab({
   } | null>(null);
   const [docPolicy, setDocPolicy] = useState<components["schemas"]["PolicyResponse"] | null>(null);
   const [revealedNumbers, setRevealedNumbers] = useState<Record<string, string>>({});
+  const revealTimersRef = useRef<Map<string, number>>(new Map());
+
+  const clearAllRevealed = () => {
+    revealTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    revealTimersRef.current.clear();
+    setRevealedNumbers({});
+  };
+
+  useEffect(() => {
+    if (appLock?.locked) clearAllRevealed();
+  }, [appLock?.locked]);
+
+  useEffect(() => {
+    const timers = revealTimersRef.current;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") clearAllRevealed();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
 
   const [insurer, setInsurer] = useState("");
   const [productName, setProductName] = useState("");
   const [insuredId, setInsuredId] = useState(member?.member_id ?? "");
   const [policyholderId, setPolicyholderId] = useState(member?.member_id ?? "");
   const [policyNumber, setPolicyNumber] = useState("");
-  const [coverageStart, setCoverageStart] = useState(todaySeoul());
+  const [coverageStart, setCoverageStart] = useState(() => todaySeoul());
+
+  useEffect(() => {
+    if (!createOpen) setPolicyNumber("");
+  }, [createOpen]);
 
   const policiesQuery = useQuery({
     queryKey: ["insurance", "policies"],
@@ -375,6 +403,11 @@ function PoliciesTab({
 
   const revealPolicy = async (policyId: string) => {
     if (revealedNumbers[policyId]) {
+      const existing = revealTimersRef.current.get(policyId);
+      if (existing !== undefined) {
+        window.clearTimeout(existing);
+        revealTimersRef.current.delete(policyId);
+      }
       setRevealedNumbers((prev) => {
         const next = { ...prev };
         delete next[policyId];
@@ -389,6 +422,19 @@ function PoliciesTab({
         }),
       );
       setRevealedNumbers((prev) => ({ ...prev, [policyId]: res.policy_number }));
+      const ttlMs = Math.max(5, res.display_for_seconds ?? 30) * 1000;
+      const prevTimer = revealTimersRef.current.get(policyId);
+      if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+      const timerId = window.setTimeout(() => {
+        revealTimersRef.current.delete(policyId);
+        setRevealedNumbers((prev) => {
+          if (!(policyId in prev)) return prev;
+          const next = { ...prev };
+          delete next[policyId];
+          return next;
+        });
+      }, ttlMs);
+      revealTimersRef.current.set(policyId, timerId);
     } catch (err) {
       toast({ message: errorMessageKo(err), tone: "error" });
     }

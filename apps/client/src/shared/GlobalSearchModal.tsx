@@ -151,7 +151,9 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
                   label: item.kind,
                   route: () => item.route || "/",
                 };
-                const targetRoute = item.route || meta.route(item.id);
+                const rawRoute = item.route || meta.route(item.id);
+                const targetRoute =
+                  rawRoute.startsWith("/") && !rawRoute.startsWith("//") ? rawRoute : "/";
                 return (
                   <li key={`${item.kind}-${item.id}`}>
                     <button

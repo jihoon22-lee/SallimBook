@@ -949,6 +949,23 @@ class SchemaRevisionTests(unittest.TestCase):
             with self.assertRaises(backup.OperationError):
                 preflight.database_report(output)
 
+    def test_write_private_text_and_publish_json_enforce_0600_under_default_umask(self):
+        previous_umask = os.umask(0o022)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                os.chmod(root, 0o700)
+                quarantine = root / "QUARANTINE"
+                receipt = root / "restore.json"
+                backup.write_private_text(quarantine, "quarantined\n")
+                backup.publish_json(receipt, {"status": "quarantined"})
+                self.assertEqual(stat.S_IMODE(quarantine.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(receipt.stat().st_mode), 0o600)
+                backup.private_file(quarantine)
+                backup.private_file(receipt)
+        finally:
+            os.umask(previous_umask)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12483,9 +12483,9 @@ export interface operations {
     batchUpdateAssetMonthValues: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
+                "Idempotency-Key": string;
                 "If-Match"?: string | null;
-                "Idempotency-Key"?: string | null;
             };
             path: {
                 month: string;
@@ -27104,8 +27104,8 @@ export interface operations {
     createQuickMedicalVisit: {
         parameters: {
             query?: never;
-            header?: {
-                "Idempotency-Key"?: string | null;
+            header: {
+                "Idempotency-Key": string;
             };
             path: {
                 case_id: string;

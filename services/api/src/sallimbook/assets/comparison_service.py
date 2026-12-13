@@ -149,7 +149,8 @@ def _signed(row: MonthValueResponse | None, included: bool) -> int:
     if row is None or not included:
         return 0
     # Only called for an available (fully confirmed) comparison.
-    assert row.owned_amount_krw is not None
+    if row.owned_amount_krw is None:
+        raise ValueError("Confirmed comparison row is missing owned_amount_krw")
     return int(row.owned_amount_krw) * (-1 if row.kind == "liability" else 1)
 
 
@@ -180,7 +181,8 @@ def _scope_reason(membership, before, after, from_month, to_month, share_changed
 def _percent(state: str, previous_total: str | None, delta: int | None):
     if state != "available":
         return None, state
-    assert previous_total is not None and delta is not None
+    if previous_total is None or delta is None:
+        raise ValueError("Available comparison percentage requires previous_total and delta")
     denominator = int(previous_total)
     if denominator == 0:
         return None, "zero_previous_total"
@@ -362,7 +364,8 @@ def trend_point(
             if value_state == "verified":
                 confirmed = observed
     else:
-        assert period.totals is not None
+        if period.totals is None:
+            raise ValueError("Household trend point requires period totals")
         observed = period.totals.net_assets_krw
         value_state = (
             "missing_value"

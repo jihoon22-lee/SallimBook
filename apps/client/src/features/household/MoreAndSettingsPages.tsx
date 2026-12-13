@@ -753,6 +753,14 @@ function ChangePasswordSheet({
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
+  useEffect(() => {
+    if (!open) {
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+    }
+  }, [open]);
+
   const mutation = useMutation({
     mutationFn: () => {
       if (newPassword.length < 15) {
@@ -857,6 +865,10 @@ function RevokeOtherDevicesSheet({
 }) {
   const { toast } = useToast();
   const [password, setPassword] = useState("");
+
+  useEffect(() => {
+    if (!open) setPassword("");
+  }, [open]);
 
   const mutation = useMutation({
     mutationFn: () =>

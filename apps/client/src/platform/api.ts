@@ -234,7 +234,13 @@ export const unifiedFetch: typeof fetch = async (input, init) => {
     } catch (err) {
       if (err instanceof NativeBridgeError) {
         if (err.code === "APP_LOCKED") onAppLockedCallback?.();
-        if (err.status === 401) onUnauthorizedCallback?.();
+        if (
+          err.status === 401 &&
+          !payload.path.startsWith("/api/v1/auth/") &&
+          !payload.path.startsWith("/api/v1/me")
+        ) {
+          onUnauthorizedCallback?.();
+        }
         return new Response(JSON.stringify({ error: { code: err.code, message: err.code } }), {
           status: err.status || 503,
           headers: { "Content-Type": "application/json" },

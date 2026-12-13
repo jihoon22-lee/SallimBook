@@ -523,6 +523,6 @@ def quick_visit(
     payload: QuickVisitInput,
     principal: PrincipalDependency,
     session: SessionDependency,
-    idempotency_key: OptionalIdempotencyKey = None,
+    idempotency_key: IdempotencyKey,
 ) -> QuickVisitResponse:
     return service.quick_visit(session, principal, case_id, payload, idempotency_key)

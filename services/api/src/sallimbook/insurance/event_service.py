@@ -1832,17 +1832,14 @@ def quick_visit(session, principal, case_id, payload, key=None) -> QuickVisitRes
 
         return IdempotentResult(hospital_node.id, "medical_node", hospital_node.version, 201)
 
-    if key is not None:
-        result = run_idempotent(
-            session,
-            principal,
-            "insurance.quick_visit",
-            key,
-            {"case_id": str(case_id), **payload.model_dump(mode="json")},
-            _create,
-        )
-    else:
-        result = _create()
+    result = run_idempotent(
+        session,
+        principal,
+        "insurance.quick_visit",
+        key,
+        {"case_id": str(case_id), **payload.model_dump(mode="json")},
+        _create,
+    )
     response = _quick_visit_from_hospital_node(session, principal, result.resource_id)
     session.commit()
     return response

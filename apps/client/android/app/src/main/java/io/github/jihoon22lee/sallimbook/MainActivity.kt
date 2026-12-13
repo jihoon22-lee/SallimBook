@@ -35,6 +35,9 @@ class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val lock = AppLockController.get(this)
         applyPrivacyFlag(lock.enabled)
+        if (Build.VERSION.SDK_INT >= 33) {
+            setRecentsScreenshotEnabled(false)
+        }
         registerPlugin(SallimBookAuthPlugin::class.java)
         super.onCreate(savedInstanceState)
         registerUserPresentReceiver()

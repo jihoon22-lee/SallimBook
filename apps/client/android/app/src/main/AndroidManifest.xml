@@ -66,6 +66,10 @@
         </receiver>
 
         <receiver
+            android:name=".widget.WidgetPrivacyToggleReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".widget.SallimWidgetProvider"
             android:exported="true"
             android:label="@string/app_name">

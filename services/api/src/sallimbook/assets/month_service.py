@@ -964,8 +964,9 @@ def batch_update_values(
             session.flush()
         else:
             revision = _revision(session, record, lock=True)
-            if if_match is not None:
-                require_version(revision, if_match)
+            if if_match is None:
+                raise DomainError("VERSION_REQUIRED", "수정할 버전을 지정해 주세요.", 400)
+            require_version(revision, if_match)
             if revision.state == "confirmed":
                 previous = revision
                 revision = AssetMonthRevision(
@@ -1015,7 +1016,11 @@ def batch_update_values(
         # Prune assets that are no longer eligible for this month.
         for stale_asset_id in set(existing) - eligible_ids:
             session.delete(existing.pop(stale_asset_id))
-        updated_ids = {item.asset_id for item in payload.items}
+        explicit_input_ids = {
+            item.asset_id
+            for item in payload.items
+            if not item.verify_carried and "input_amount_krw" in item.model_fields_set
+        }
         prior_rows = None
         for asset in eligible:
             if asset.id not in existing:
@@ -1031,7 +1036,7 @@ def batch_update_values(
                     for field, content in _scope(asset).items():
                         setattr(row, field, content)
                     row.source_asset_version = asset.version
-                    if asset.id not in updated_ids:
+                    if asset.id not in explicit_input_ids:
                         if different_basis:
                             row.input_amount_krw = None
                             row.origin, row.origin_revision_id = "manual", None
@@ -1113,17 +1118,14 @@ def batch_update_values(
         )
         return IdempotentResult(revision.id, "asset_month", revision.version, 200)
 
-    if idempotency_key is not None:
-        result = run_idempotent(
-            session,
-            principal,
-            "asset_month.batch_update",
-            idempotency_key,
-            {"month": month, "if_match": if_match, **payload.model_dump(mode="json")},
-            _apply,
-        )
-    else:
-        result = _apply()
+    result = run_idempotent(
+        session,
+        principal,
+        "asset_month.batch_update",
+        idempotency_key,
+        {"month": month, "if_match": if_match, **payload.model_dump(mode="json")},
+        _apply,
+    )
     record = session.scalar(
         select(AssetMonthRecord).where(
             AssetMonthRecord.household_id == principal.household_id,

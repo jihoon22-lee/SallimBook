@@ -30,6 +30,7 @@ import io.github.jihoon22lee.sallimbook.MainActivity
 import io.github.jihoon22lee.sallimbook.reminders.ReminderScheduler
 import io.github.jihoon22lee.sallimbook.widget.SallimWidgetProvider
 import org.json.JSONObject
+import java.security.MessageDigest
 
 /**
  * Slim v2 Capacitor plugin:
@@ -64,6 +65,9 @@ class SallimBookAuthPlugin : Plugin() {
     private var lockEventPending = true
     private var pendingDeepLink: String? = null
     private var clipboardClearTask: Runnable? = null
+    private var copiedClipDigest: ByteArray? = null
+    private var copiedClipDeadline: Long = 0L
+    private var pendingClipboardClear = false
 
     private val lockChanged: () -> Unit = {
         lockEventPending = true
@@ -241,7 +245,13 @@ class SallimBookAuthPlugin : Plugin() {
         val uri = try { Uri.parse(raw) } catch (_: Exception) { return null }
         if (uri.scheme != "content") return null
         val authority = uri.authority ?: return null
-        if (authority != "media" && !authority.startsWith("com.android.providers.downloads")) return null
+        if (
+            authority != "media" &&
+            authority != "com.android.providers.downloads" &&
+            authority != "com.android.providers.downloads.documents"
+        ) {
+            return null
+        }
         return uri
     }
 
@@ -259,10 +269,15 @@ class SallimBookAuthPlugin : Plugin() {
 
     @PluginMethod fun setAppLockSettings(call: PluginCall) { main.post {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
+        if (appLock.locked) { failure(call, AuthCode.APP_LOCKED); return@post }
         val enabled = call.getBoolean("enabled")
         val graceMillis = call.data.optLong("graceMillis", appLock.graceMillis)
         if (enabled == null) { failure(call, AuthCode.INVALID_REQUEST); return@post }
-        appLock.configure(enabled, graceMillis)
+        if (!appLock.configure(enabled, graceMillis)) {
+            failure(call, AuthCode.APP_LOCKED)
+            return@post
+        }
+        (activity as? MainActivity)?.applyPrivacyFlag(appLock.enabled)
         resolve(call, AuthOutcome.success(mapOf(
             "enabled" to appLock.enabled,
             "locked" to appLock.locked,
@@ -333,7 +348,10 @@ class SallimBookAuthPlugin : Plugin() {
 
     @PluginMethod fun logout(call: PluginCall) { main.post {
         if (!emptyOptions(call)) failure(call, AuthCode.INVALID_REQUEST)
-        else begin(call, allowLocked = true) { gate, callback -> auth.logout(gate, callback) }
+        else {
+            clearSensitiveClipboardIfMatched(force = true)
+            begin(call, allowLocked = true) { gate, callback -> auth.logout(gate, callback) }
+        }
     } }
 
     @PluginMethod fun createHousehold(call: PluginCall) { main.post {
@@ -421,34 +439,63 @@ class SallimBookAuthPlugin : Plugin() {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         if (clipboard == null) { failure(call, AuthCode.AUTH_UNAVAILABLE); return@post }
         val clip = ClipData.newPlainText(label, text)
-        if (Build.VERSION.SDK_INT >= 33) {
-            clip.description.extras = PersistableBundle().apply {
-                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        clip.description.extras = PersistableBundle().apply {
+            val sensitiveKey = if (Build.VERSION.SDK_INT >= 33) {
+                ClipDescription.EXTRA_IS_SENSITIVE
+            } else {
+                "android.content.extra.IS_SENSITIVE"
             }
+            putBoolean(sensitiveKey, true)
         }
         clipboard.setPrimaryClip(clip)
-        scheduleClipboardAutoClear(clipboard, text)
+        scheduleClipboardAutoClear(sha256(text))
         resolve(call, AuthOutcome.success(mapOf("copied" to true)))
     } }
 
-    private fun scheduleClipboardAutoClear(clipboard: ClipboardManager, copiedText: String) {
+    private fun sha256(text: String): ByteArray =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+
+    private fun scheduleClipboardAutoClear(digest: ByteArray) {
         clipboardClearTask?.let { main.removeCallbacks(it) }
+        copiedClipDigest?.fill(0)
+        copiedClipDigest = digest
+        copiedClipDeadline = SystemClock.elapsedRealtime() + CLIPBOARD_CLEAR_MILLIS
+        pendingClipboardClear = false
         val task = Runnable {
-            try {
-                val current = clipboard.primaryClip
-                if (current != null && current.itemCount > 0 && current.getItemAt(0)?.text?.toString() == copiedText) {
-                    if (Build.VERSION.SDK_INT >= 28) {
-                        clipboard.clearPrimaryClip()
-                    } else {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
-                    }
-                }
-            } catch (_: Exception) {
-                // Best effort clear
-            }
+            clearSensitiveClipboardIfMatched(force = false)
         }
         clipboardClearTask = task
         main.postDelayed(task, CLIPBOARD_CLEAR_MILLIS)
+    }
+
+    private fun clearSensitiveClipboardIfMatched(force: Boolean) {
+        val expected = copiedClipDigest ?: return
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+        try {
+            val current = clipboard.primaryClip
+            if (current == null) {
+                // Android 10+ hides primaryClip while backgrounded; retry once foregrounded.
+                pendingClipboardClear = true
+                if (force && Build.VERSION.SDK_INT >= 28) {
+                    clipboard.clearPrimaryClip()
+                }
+                return
+            }
+            val currentText = if (current.itemCount > 0) current.getItemAt(0)?.text?.toString() else null
+            if (currentText != null && MessageDigest.isEqual(sha256(currentText), expected)) {
+                if (Build.VERSION.SDK_INT >= 28) {
+                    clipboard.clearPrimaryClip()
+                } else {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+                }
+            }
+            copiedClipDigest?.fill(0)
+            copiedClipDigest = null
+            copiedClipDeadline = 0L
+            pendingClipboardClear = false
+        } catch (_: Exception) {
+            pendingClipboardClear = true
+        }
     }
 
     @PluginMethod fun scheduleReminders(call: PluginCall) { main.post {
@@ -549,6 +596,9 @@ class SallimBookAuthPlugin : Plugin() {
         super.handleOnResume()
         resumed = true
         main.post {
+            if (copiedClipDigest != null && (pendingClipboardClear || SystemClock.elapsedRealtime() >= copiedClipDeadline)) {
+                clearSensitiveClipboardIfMatched(force = false)
+            }
             flushCancelled()
             flushUiResult()
             flushLockEvent()
@@ -569,6 +619,10 @@ class SallimBookAuthPlugin : Plugin() {
     override fun handleOnDestroy() {
         clipboardClearTask?.let { main.removeCallbacks(it) }
         clipboardClearTask = null
+        clearSensitiveClipboardIfMatched(force = true)
+        copiedClipDigest?.fill(0)
+        copiedClipDigest = null
+        pendingClipboardClear = false
         appLock.removeListener(lockChanged)
         pending.values.forEach { it.cancel() }
         pending.clear()

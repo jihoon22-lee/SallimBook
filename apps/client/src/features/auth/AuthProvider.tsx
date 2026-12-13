@@ -131,7 +131,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (locked) return false;
     const cached = await loadOfflineMember();
     if (!cached || !mounted.current) return false;
-    await hydrateOfflineCache();
+    await hydrateOfflineCache(cached.household_id);
     if (!mounted.current) return false;
     setState({ status: "authenticated", member: cached as Member, offline: true });
     return true;
@@ -185,8 +185,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (csrf?.csrf_token) setWebCsrfToken(csrf.csrf_token);
         }
 
-        void saveOfflineMember(currentMember);
-        await hydrateOfflineCache();
+        await hydrateOfflineCache(currentMember.household_id);
+        await saveOfflineMember(currentMember);
         if (!mounted.current) return;
         setState({ status: "authenticated", member: currentMember, offline: false });
       } catch (err) {

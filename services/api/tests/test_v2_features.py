@@ -179,7 +179,7 @@ def test_batch_month_values_and_unconfirmed_live_comparison(client, db_engine):
     # Batch save Jan WITHOUT confirming
     jan = client.put(
         "/api/v1/asset-months/2025-01/batch-values",
-        headers=actor.headers,
+        headers=actor.headers | {"Idempotency-Key": "batch-jan-1"},
         json={
             "items": [
                 {"asset_id": a1["id"], "input_amount_krw": "10000000"},
@@ -194,7 +194,7 @@ def test_batch_month_values_and_unconfirmed_live_comparison(client, db_engine):
     # Batch save Feb: verify carried for loan, update bank balance
     feb = client.put(
         "/api/v1/asset-months/2025-02/batch-values",
-        headers=actor.headers,
+        headers=actor.headers | {"Idempotency-Key": "batch-feb-1"},
         json={
             "items": [
                 {"asset_id": a1["id"], "input_amount_krw": "12500000"},
@@ -288,7 +288,7 @@ def test_expense_plan_calendar_paid_check_quick_visit_search_and_annual_report(c
     ).json()
     qv = client.post(
         f"/api/v1/insurance/cases/{case['id']}/quick-visit",
-        headers=actor.headers,
+        headers=actor.headers | {"Idempotency-Key": "qv-cal-1"},
         json={
             "occurred_on": str(today),
             "hospital_name": "행복치과",
@@ -540,13 +540,13 @@ def test_v210_annual_report_insurance_receipt_card_start_and_negative_delta(clie
     ).json()
     r1 = client.put(
         f"/api/v1/asset-months/{report_year}-01/batch-values",
-        headers=actor.headers,
+        headers=actor.headers | {"Idempotency-Key": "batch-annual-jan"},
         json={"items": [{"asset_id": asset["id"], "input_amount_krw": "20000000"}]},
     )
     assert r1.status_code == 200, r1.text
     r2 = client.put(
         f"/api/v1/asset-months/{report_year}-12/batch-values",
-        headers=actor.headers,
+        headers=actor.headers | {"Idempotency-Key": "batch-annual-dec"},
         json={"items": [{"asset_id": asset["id"], "input_amount_krw": "15000000"}]},
     )
     assert r2.status_code == 200, r2.text
@@ -750,10 +750,19 @@ def test_v210_batch_values_if_match_idempotency_reopen_and_stale_prune(client, d
     assert replay.status_code == 200, replay.text
     assert replay.json()["version"] == ver1
 
+    # Missing If-Match on an existing month must fail with 400 VERSION_REQUIRED
+    missing_match = client.put(
+        "/api/v1/asset-months/2025-03/batch-values",
+        headers=actor.headers | {"Idempotency-Key": "batch-missing-if-match"},
+        json={"items": [{"asset_id": a1["id"], "input_amount_krw": "2000000"}]},
+    )
+    assert missing_match.status_code == 400, missing_match.text
+    assert missing_match.json()["error"]["code"] == "VERSION_REQUIRED"
+
     # Wrong If-Match fails with 409
     bad_match = client.put(
         "/api/v1/asset-months/2025-03/batch-values",
-        headers=actor.headers | {"If-Match": '"999"'},
+        headers=actor.headers | {"If-Match": '"999"', "Idempotency-Key": "batch-bad-if-match"},
         json={"items": [{"asset_id": a1["id"], "input_amount_krw": "2000000"}]},
     )
     assert bad_match.status_code == 409, bad_match.text

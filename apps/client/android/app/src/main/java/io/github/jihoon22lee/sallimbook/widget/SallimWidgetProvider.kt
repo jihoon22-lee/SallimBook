@@ -3,12 +3,14 @@ package io.github.jihoon22lee.sallimbook.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import io.github.jihoon22lee.sallimbook.MainActivity
 import io.github.jihoon22lee.sallimbook.R
+import io.github.jihoon22lee.sallimbook.auth.AppLockController
 
 /**
  * Android home screen widget showing household net worth, monthly margin,
@@ -43,7 +45,23 @@ class SallimWidgetProvider : AppWidgetProvider() {
 
         fun clear(context: Context) {
             val app = context.applicationContext
-            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_NET_WORTH)
+                .remove(KEY_MARGIN)
+                .remove(KEY_DUE_SUMMARY)
+                .remove(KEY_UPDATED)
+                .apply()
+            refreshAll(app)
+        }
+
+        internal fun togglePrivacy(context: Context) {
+            val app = context.applicationContext
+            val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val currentlyHidden = prefs.getBoolean(KEY_HIDDEN, false)
+            if (currentlyHidden && AppLockController.get(app).locked) {
+                return
+            }
+            prefs.edit().putBoolean(KEY_HIDDEN, !currentlyHidden).apply()
             refreshAll(app)
         }
 
@@ -67,7 +85,7 @@ class SallimWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_sallim)
             views.setTextViewText(R.id.widget_net_worth, if (hidden) "금액 숨김 중" else netWorth)
             views.setTextViewText(R.id.widget_margin, if (hidden) "월 여유 ·•••" else "월 여유 $margin")
-            views.setTextViewText(R.id.widget_due, due)
+            views.setTextViewText(R.id.widget_due, if (hidden) "알림 숨김 중" else due)
             views.setTextViewText(R.id.widget_updated, updated)
             views.setTextViewText(R.id.widget_toggle_privacy, if (hidden) "보기" else "숨기기")
 
@@ -79,7 +97,7 @@ class SallimWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_root, openPi)
 
-            val toggleIntent = Intent(context, SallimWidgetProvider::class.java).apply {
+            val toggleIntent = Intent(context, WidgetPrivacyToggleReceiver::class.java).apply {
                 action = ACTION_TOGGLE_PRIVACY
             }
             val togglePi = PendingIntent.getBroadcast(
@@ -95,14 +113,13 @@ class SallimWidgetProvider : AppWidgetProvider() {
             appWidgetManager.updateAppWidget(id, buildViews(context))
         }
     }
+}
 
+/** Non-exported receiver so external apps cannot forge widget privacy-toggle broadcasts. */
+class WidgetPrivacyToggleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        if (intent.action == ACTION_TOGGLE_PRIVACY) {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val next = !prefs.getBoolean(KEY_HIDDEN, false)
-            prefs.edit().putBoolean(KEY_HIDDEN, next).apply()
-            refreshAll(context)
+        if (intent.action == SallimWidgetProvider.ACTION_TOGGLE_PRIVACY) {
+            SallimWidgetProvider.togglePrivacy(context)
         }
     }
 }

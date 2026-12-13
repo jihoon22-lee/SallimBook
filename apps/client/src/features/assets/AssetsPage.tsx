@@ -142,6 +142,7 @@ function HoldingsSection({
   const qc = useQueryClient();
   const { toast } = useToast();
   const { month } = useMonth();
+  const { appLock } = useAuth();
   const { data: people } = useHouseholdPeople();
   const [sheetKind, setSheetKind] = useState<"account" | "asset" | null>(null);
   const [editingAccount, setEditingAccount] = useState<{
@@ -152,6 +153,30 @@ function HoldingsSection({
     null,
   );
   const [revealedNumbers, setRevealedNumbers] = useState<Record<string, string>>({});
+  const revealTimersRef = useRef<Map<string, number>>(new Map());
+
+  const clearAllRevealed = () => {
+    revealTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    revealTimersRef.current.clear();
+    setRevealedNumbers({});
+  };
+
+  useEffect(() => {
+    if (appLock?.locked) clearAllRevealed();
+  }, [appLock?.locked]);
+
+  useEffect(() => {
+    const timers = revealTimersRef.current;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") clearAllRevealed();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
 
   const accountsQuery = useQuery({
     queryKey: ["accounts"],
@@ -196,6 +221,11 @@ function HoldingsSection({
 
   const revealAccount = async (accountId: string) => {
     if (revealedNumbers[accountId]) {
+      const existing = revealTimersRef.current.get(accountId);
+      if (existing !== undefined) {
+        window.clearTimeout(existing);
+        revealTimersRef.current.delete(accountId);
+      }
       setRevealedNumbers((prev) => {
         const next = { ...prev };
         delete next[accountId];
@@ -210,6 +240,19 @@ function HoldingsSection({
         }),
       );
       setRevealedNumbers((prev) => ({ ...prev, [accountId]: res.account_number }));
+      const ttlMs = Math.max(5, res.display_for_seconds ?? 30) * 1000;
+      const prevTimer = revealTimersRef.current.get(accountId);
+      if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+      const timerId = window.setTimeout(() => {
+        revealTimersRef.current.delete(accountId);
+        setRevealedNumbers((prev) => {
+          if (!(accountId in prev)) return prev;
+          const next = { ...prev };
+          delete next[accountId];
+          return next;
+        });
+      }, ttlMs);
+      revealTimersRef.current.set(accountId, timerId);
     } catch (err) {
       toast({ message: errorMessageKo(err), tone: "error" });
     }
@@ -539,6 +582,11 @@ function CreateAccountSheet({
   const isInvestment = INVESTMENT_ACCOUNT_TYPES.has(accountType);
   const selectedPerson = people?.find((p) => p.id === ownerId);
   useEffect(() => {
+    if (!open) {
+      setAccountNumber("");
+    }
+  }, [open]);
+  useEffect(() => {
     if (selectedPerson) {
       setExcluded(selectedPerson.relation === "parent");
     } else {
@@ -580,11 +628,20 @@ function CreateAccountSheet({
       let balanceSaved = false;
       if (cleanBal !== "") {
         try {
+          const existingMonth = await apiClient.GET("/api/v1/asset-months/{month}", {
+            params: { path: { month } },
+          });
+          const existingVersion = existingMonth.response.ok
+            ? existingMonth.data?.version
+            : undefined;
           await apiCall(() =>
             apiClient.PUT("/api/v1/asset-months/{month}/batch-values", {
               params: {
                 path: { month },
-                header: { "Idempotency-Key": newIdempotencyKey() },
+                header: {
+                  ...(existingVersion !== undefined ? { "If-Match": `"${existingVersion}"` } : {}),
+                  "Idempotency-Key": newIdempotencyKey(),
+                },
               },
               body: {
                 items: [
@@ -844,9 +901,21 @@ function CreateAssetSheet({
       let balanceSaved = false;
       if (cleanBal !== "") {
         try {
+          const existingMonth = await apiClient.GET("/api/v1/asset-months/{month}", {
+            params: { path: { month } },
+          });
+          const existingVersion = existingMonth.response.ok
+            ? existingMonth.data?.version
+            : undefined;
           await apiCall(() =>
             apiClient.PUT("/api/v1/asset-months/{month}/batch-values", {
-              params: { path: { month } },
+              params: {
+                path: { month },
+                header: {
+                  ...(existingVersion !== undefined ? { "If-Match": `"${existingVersion}"` } : {}),
+                  "Idempotency-Key": newIdempotencyKey(),
+                },
+              },
               body: {
                 items: [
                   { asset_id: created.id, input_amount_krw: cleanBal, verify_carried: false },

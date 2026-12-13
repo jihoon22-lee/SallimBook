@@ -69,12 +69,21 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def write_private_text(path, content):
+    """Atomically create a new owner-only (0o600) file without a chmod TOCTOU window."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def publish_json(path, value):
     """Publish a complete new receipt without replacing an existing one."""
     temporary = path.with_name("." + path.name + "." + uuid4().hex + ".partial")
     try:
-        with temporary.open("x") as stream:
-            os.chmod(temporary, 0o600)
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(value, stream, sort_keys=True)
             stream.flush()
             os.fsync(stream.fileno())
@@ -510,8 +519,9 @@ def restore(archive, identity, service_file, output, expected_sha256):
     output.mkdir(mode=0o700, exist_ok=False)
     # A failed restore leaves a quarantine directory + partial database for inspection.
     # It never drops/recreates an existing target or advertises success/startup.
-    (output / "QUARANTINE").write_text(
-        "No API, node, or production traffic. Recovery gates pending.\n"
+    write_private_text(
+        output / "QUARANTINE",
+        "No API, node, or production traffic. Recovery gates pending.\n",
     )
     with tempfile.TemporaryDirectory(
         prefix=".sallimbook-restore-", dir=parent
@@ -552,12 +562,8 @@ def restore(archive, identity, service_file, output, expected_sha256):
         shutil.move(str(work / "objects"), str(output / "objects")) if (
             work / "objects"
         ).exists() else (output / "objects").mkdir(mode=0o700)
-        (output / "backup-manifest.json").write_text(
-            json.dumps(manifest, sort_keys=True)
-        )
-        (output / "deployment.json").write_text(
-            json.dumps(manifest["deployment"], sort_keys=True)
-        )
+        publish_json(output / "backup-manifest.json", manifest)
+        publish_json(output / "deployment.json", manifest["deployment"])
         result = {
             "status": "quarantined",
             "backup_id": manifest["id"],
@@ -565,11 +571,12 @@ def restore(archive, identity, service_file, output, expected_sha256):
             "database": dbname,
             "archive_sha256": digest(archive),
         }
-        (output / "restore.json").write_text(json.dumps(result, sort_keys=True))
+        publish_json(output / "restore.json", result)
         return result
 
 
 def main():
+    os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     make = sub.add_parser("create")

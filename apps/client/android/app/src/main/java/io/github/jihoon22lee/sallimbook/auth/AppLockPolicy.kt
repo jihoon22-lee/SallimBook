@@ -20,7 +20,8 @@ internal class AppLockPolicy(
     private var backgroundAt: Long? = null
     private var foreground = false
 
-    @Synchronized fun configure(enabled: Boolean, graceMillis: Long) {
+    @Synchronized fun configure(enabled: Boolean, graceMillis: Long): Boolean {
+        if (this.enabled && this.locked) return false
         val clamped = graceMillis.coerceIn(60_000L, 300_000L)
         val wasEnabled = this.enabled
         this.enabled = enabled
@@ -30,6 +31,7 @@ internal class AppLockPolicy(
             backgroundAt = null
             if (wasEnabled) generation++
         }
+        return true
     }
 
     @Synchronized fun resume(now: Long, deviceLocked: Boolean) {

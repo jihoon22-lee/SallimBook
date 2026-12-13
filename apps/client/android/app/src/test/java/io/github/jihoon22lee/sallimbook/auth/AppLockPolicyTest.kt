@@ -162,4 +162,20 @@ class AppLockPolicyTest {
             }
         }
     }
+
+    @Test fun lockedPolicyCannotBeDisabledOrReconfiguredWithoutUnlock() {
+        val policy = enabledPolicy().also { it.resume(0, false) }
+        assertTrue(policy.isLocked())
+        val genBefore = policy.generation
+        assertFalse(policy.configure(enabled = false, graceMillis = 60_000L))
+        assertTrue(policy.enabled)
+        assertTrue(policy.isLocked())
+        assertEquals(genBefore, policy.generation)
+
+        assertTrue(policy.unlock(policy.ticket(AppRequestKind.REAUTHENTICATE)))
+        assertFalse(policy.isLocked())
+        assertTrue(policy.configure(enabled = false, graceMillis = 60_000L))
+        assertFalse(policy.enabled)
+        assertFalse(policy.isLocked())
+    }
 }

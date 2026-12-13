@@ -505,7 +505,8 @@ class Names:
         else:
             t = tables[name]
             columns = NAME_FIELDS[name].split()
-            assert set(columns) <= set(PUBLIC_COLUMNS[name])
+            if not set(columns) <= set(PUBLIC_COLUMNS[name]):
+                raise ValueError(f"Non-public name columns requested for {name}")
             query = select(t.c.id, *(t.c[key] for key in columns)).where(
                 t.c.household_id == self.household_id
             )
@@ -575,10 +576,12 @@ def query_for(section, household_id, scope):
             )
         elif cash_field(field):
             column = field.removeprefix("cash_")
-            assert column in PUBLIC_COLUMNS["cash_records"]
+            if column not in PUBLIC_COLUMNS["cash_records"]:
+                raise ValueError(f"Non-public cash column requested: {column}")
             columns.append(cash.c[column].label(field))
         else:
-            assert field in PUBLIC_COLUMNS[section.table]
+            if field not in PUBLIC_COLUMNS[section.table]:
+                raise ValueError(f"Non-public column requested for {section.table}: {field}")
             columns.append(t.c[field])
     conditions = [t.c.household_id == household_id]
     if section.table == "cash_records":

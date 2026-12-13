@@ -35,9 +35,7 @@ internal object ApiBoundaryPolicy {
         "cache-control",
     )
 
-    private val FORBIDDEN_PATHS = setOf(
-        "/api/v1/auth/native/refresh",
-    )
+    private const val FORBIDDEN_NATIVE_AUTH_PREFIX = "/api/v1/auth/native"
 
     private val BINARY_PATH_PATTERNS = listOf(
         Regex("^/api/v1/documents/[0-9a-fA-F-]+/(content|download)$"),
@@ -63,10 +61,28 @@ internal object ApiBoundaryPolicy {
             throw AuthFailure(AuthCode.INVALID_REQUEST)
         }
         val rawPath = uri.rawPath ?: throw AuthFailure(AuthCode.INVALID_REQUEST)
-        if (!rawPath.startsWith("/api/v1/") || rawPath.contains("..") || rawPath.contains("//") || rawPath.contains("@")) {
+        if (
+            !rawPath.startsWith("/api/v1/") ||
+            rawPath.contains("..") ||
+            rawPath.contains("/./") ||
+            rawPath.endsWith("/.") ||
+            rawPath.contains("//") ||
+            rawPath.contains("@") ||
+            rawPath.contains("%")
+        ) {
             throw AuthFailure(AuthCode.INVALID_REQUEST)
         }
-        if (rawPath in FORBIDDEN_PATHS) throw AuthFailure(AuthCode.ACCESS_DENIED)
+        val normalized = uri.normalize().rawPath ?: throw AuthFailure(AuthCode.INVALID_REQUEST)
+        if (normalized != rawPath) {
+            throw AuthFailure(AuthCode.INVALID_REQUEST)
+        }
+        val lowerTrimmed = normalized.lowercase().trimEnd('/')
+        if (
+            lowerTrimmed == FORBIDDEN_NATIVE_AUTH_PREFIX ||
+            lowerTrimmed.startsWith("$FORBIDDEN_NATIVE_AUTH_PREFIX/")
+        ) {
+            throw AuthFailure(AuthCode.ACCESS_DENIED)
+        }
         return path
     }
 

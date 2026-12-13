@@ -2273,7 +2273,13 @@ function CreateCardSheet({
   const [createdCard, setCreatedCard] = useState<{ id: string; version: number } | null>(null);
 
   useEffect(() => {
-    if (!open) setCreatedCard(null);
+    if (!open) {
+      setCreatedCard(null);
+      setPan("");
+      setExpiryMonth("");
+      setExpiryYear("");
+      setCvc("");
+    }
   }, [open]);
 
   const resolvedOwner = ownerId || people?.find((p) => p.active)?.id || member?.member_id || "";
@@ -2534,6 +2540,7 @@ function CardDetailSheet({
   onRemoved: () => void;
 }) {
   const { toast } = useToast();
+  const { appLock } = useAuth();
   const { data: people } = useHouseholdPeople();
   const [revealed, setRevealed] = useState<
     components["schemas"]["CardStoredDetailsResponse"] | null
@@ -2544,6 +2551,37 @@ function CardDetailSheet({
   const [expiryYear, setExpiryYear] = useState("");
   const [cvc, setCvc] = useState("");
   const [loadingReveal, setLoadingReveal] = useState(false);
+
+  // Auto-mask revealed card details after 30s and clear secrets on lock/background.
+  useEffect(() => {
+    if (!revealed) return;
+    const timer = window.setTimeout(() => setRevealed(null), 30_000);
+    return () => window.clearTimeout(timer);
+  }, [revealed]);
+
+  useEffect(() => {
+    if (appLock?.locked) {
+      setRevealed(null);
+      setPan("");
+      setExpiryMonth("");
+      setExpiryYear("");
+      setCvc("");
+    }
+  }, [appLock?.locked]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        setRevealed(null);
+        setPan("");
+        setExpiryMonth("");
+        setExpiryYear("");
+        setCvc("");
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
 
   // Meta fields
   const [issuer, setIssuer] = useState("");
@@ -2625,6 +2663,10 @@ function CardDetailSheet({
     },
     onSuccess: async () => {
       setMode("view");
+      setPan("");
+      setExpiryMonth("");
+      setExpiryYear("");
+      setCvc("");
       toast("카드 상세 정보를 안전하게 저장했어요.");
       await onUpdated();
       if (card) {
@@ -2946,7 +2988,17 @@ function CardDetailSheet({
             </p>
 
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setMode("view")} className="sb-btn-secondary">
+              <button
+                type="button"
+                onClick={() => {
+                  setPan("");
+                  setExpiryMonth("");
+                  setExpiryYear("");
+                  setCvc("");
+                  setMode("view");
+                }}
+                className="sb-btn-secondary"
+              >
                 취소
               </button>
               <button

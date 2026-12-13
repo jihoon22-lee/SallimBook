@@ -55,11 +55,12 @@ internal class AppLockController private constructor(private val app: Applicatio
     fun addListener(listener: () -> Unit) { listeners.add(listener) }
     fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
 
-    fun configure(enabled: Boolean, graceMillis: Long) {
+    fun configure(enabled: Boolean, graceMillis: Long): Boolean {
         val clamped = graceMillis.coerceIn(60_000L, 300_000L)
+        if (!policy.configure(enabled, clamped)) return false
         prefs.edit().putBoolean(KEY_ENABLED, enabled).putLong(KEY_GRACE_MS, clamped).apply()
-        policy.configure(enabled, clamped)
         changed()
+        return true
     }
 
     init {
