@@ -100,6 +100,7 @@ jobs:
       - name: Require committed OpenAPI and generated TypeScript updates
         run: git diff --exit-code -- packages/api-client/openapi.json packages/api-client/src/schema.d.ts
       - run: pnpm typecheck
+      - run: pnpm test:unit
       - run: pnpm build
 
   api-postgres:

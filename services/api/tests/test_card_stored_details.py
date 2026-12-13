@@ -122,6 +122,7 @@ def test_aad_and_ciphertext_tampering_fail_closed(key_file, change):
     assert exc.value.code == "CARD_DETAILS_UNAVAILABLE"
 
 
+@pytest.mark.database
 def test_roundtrip_no_recent_login_masked_reads_and_ciphertext_only(client, actor, db_engine):
     card = create_card(client, actor)
     with Session(db_engine) as session:
@@ -160,6 +161,7 @@ def test_roundtrip_no_recent_login_masked_reads_and_ciphertext_only(client, acto
             assert "001" not in json.dumps(event.safe_diff)
 
 
+@pytest.mark.database
 def test_nonblocking_checksum_conflict_full_replace_and_clear_cvc(client, actor, db_engine):
     card = create_card(client, actor)
     assert (
@@ -183,6 +185,7 @@ def test_nonblocking_checksum_conflict_full_replace_and_clear_cvc(client, actor,
         assert session.get(CardStoredDetails, (actor.household_id, UUID(card["id"]))) is None
 
 
+@pytest.mark.database
 def test_card_deletion_cascades_ciphertext(client, actor, db_engine):
     card = create_card(client, actor)
     assert put(client, actor, card).status_code == 200
@@ -193,6 +196,7 @@ def test_card_deletion_cascades_ciphertext(client, actor, db_engine):
         assert session.get(CardStoredDetails, (actor.household_id, UUID(card["id"]))) is None
 
 
+@pytest.mark.database
 def test_household_isolation_and_shared_household_session(client, actor, db_engine):
     partner = make_actor(db_engine, actor.household_id)
     stranger = make_actor(db_engine)
@@ -205,6 +209,7 @@ def test_household_isolation_and_shared_household_session(client, actor, db_engi
     assert client.post(path(card) + "/reveal").status_code == 401
 
 
+@pytest.mark.database
 @pytest.mark.parametrize("failure", ["expired", "revoked", "device"])
 def test_locked_authentication_rejects_stale_principal(client, actor, db_engine, key_file, failure):
     card = create_card(client, actor)
@@ -241,6 +246,7 @@ def test_locked_authentication_rejects_stale_principal(client, actor, db_engine,
     assert reveal(client, actor, card).status_code == 401
 
 
+@pytest.mark.database
 def test_validation_and_missing_key_errors_never_log_secrets(client, actor, app, caplog):
     card = create_card(client, actor)
     invalid = put(client, actor, card, details=DETAILS | {"cvc": "001-secret"})
@@ -258,6 +264,7 @@ def test_validation_and_missing_key_errors_never_log_secrets(client, actor, app,
     ]
 
 
+@pytest.mark.database
 @pytest.mark.parametrize("operation", ["encrypt", "decrypt"])
 def test_expiration_during_sensitive_work_rolls_back(
     client, actor, db_engine, monkeypatch, operation
@@ -292,6 +299,7 @@ def test_expiration_during_sensitive_work_rolls_back(
         )
 
 
+@pytest.mark.database
 def test_database_rejects_cross_household_detail_relation(client, actor, db_engine):
     from sqlalchemy.exc import IntegrityError
 

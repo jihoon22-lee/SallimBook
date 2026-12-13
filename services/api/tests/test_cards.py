@@ -195,6 +195,7 @@ def test_card_family_flag_requires_boolean_or_null(flag):
         CardPatch.model_validate({"is_family_card": flag})
 
 
+@pytest.mark.database
 def test_card_fee_family_roundtrip_permissions_conflict_and_memo(client, actor, db_engine):
     card = create_card(
         client,
@@ -228,6 +229,7 @@ def test_card_fee_family_roundtrip_permissions_conflict_and_memo(client, actor, 
     assert client.get(url, headers=actor.headers).json() == cleared.json()
 
 
+@pytest.mark.database
 def test_household_can_manage_both_owners_without_secret_metadata(client, actor, db_engine):
     spouse = make_actor(db_engine, actor.household_id)
     account = create_account(client, actor, account_number=None)
@@ -252,6 +254,7 @@ def test_household_can_manage_both_owners_without_secret_metadata(client, actor,
         assert len(events) == 2 and all(set(e.safe_diff) == {"changed_fields"} for e in events)
 
 
+@pytest.mark.database
 def test_cross_household_ids_cannot_read_write_delete_or_link(client, actor, db_engine):
     other = make_actor(db_engine)
     card = create_card(client, actor)
@@ -280,6 +283,7 @@ def test_cross_household_ids_cannot_read_write_delete_or_link(client, actor, db_
     assert client.get("/api/v1/cards", headers=other.headers).json()["items"] == []
 
 
+@pytest.mark.database
 def test_filters_pagination_missing_version_and_input_rejections(client, actor):
     for index in range(3):
         create_card(client, actor, card_type="debit" if index == 1 else "credit")
@@ -312,6 +316,7 @@ def test_filters_pagination_missing_version_and_input_rejections(client, actor):
     )
 
 
+@pytest.mark.database
 def test_closed_accounts_are_visible_but_cannot_be_new_active_card_links(client, actor):
     account = create_account(client, actor, account_number=None)
     card = create_card(client, actor, settlement_account_id=account["id"])
@@ -353,6 +358,7 @@ def test_closed_accounts_are_visible_but_cannot_be_new_active_card_links(client,
     assert corrected.status_code == 200 and corrected.json()["status"] == "active"
 
 
+@pytest.mark.database
 def test_referenced_card_closes_without_erasing_cash_history(client, actor, db_engine):
     card = create_card(client, actor)
     with Session(db_engine) as session:
@@ -402,12 +408,14 @@ def test_referenced_card_closes_without_erasing_cash_history(client, actor, db_e
     assert client.get("/api/v1/income/" + str(cash_id), headers=actor.headers).status_code == 404
 
 
+@pytest.mark.database
 def test_unreferenced_mistaken_card_can_be_deleted(client, actor):
     card = create_card(client, actor)
     assert client.delete("/api/v1/cards/" + card["id"], headers=version(actor)).status_code == 204
     assert client.get("/api/v1/cards/" + card["id"], headers=actor.headers).status_code == 404
 
 
+@pytest.mark.database
 def test_database_rejects_cross_household_card_owner_and_cash_method(client, actor, db_engine):
     other = make_actor(db_engine)
     card = create_card(client, actor)
@@ -443,6 +451,7 @@ def test_database_rejects_cross_household_card_owner_and_cash_method(client, act
             session.rollback()
 
 
+@pytest.mark.database
 def test_parallel_card_updates_have_one_winner(app, client, actor):
     card = create_card(client, actor)
     barrier = Barrier(2)
@@ -459,6 +468,7 @@ def test_parallel_card_updates_have_one_winner(app, client, actor):
         assert sorted(f.result() for f in futures) == [200, 409]
 
 
+@pytest.mark.database
 def test_reactivation_requires_an_active_owner_even_when_unchanged(client, actor, db_engine):
     spouse = make_actor(db_engine, actor.household_id)
     card = create_card(client, actor, owner_member_id=str(spouse.member_id), ended_on="2026-01-31")
@@ -477,6 +487,7 @@ def test_reactivation_requires_an_active_owner_even_when_unchanged(client, actor
     assert active.status_code == 200 and active.json()["status"] == "active"
 
 
+@pytest.mark.database
 def test_card_page_loads_account_statuses_in_one_batch(client, actor, db_engine):
     accounts = [create_account(client, actor, account_number=None) for _ in range(2)]
     for index in range(6):
@@ -516,6 +527,7 @@ def post_asset(client, actor, n):
     return response.json()["id"]
 
 
+@pytest.mark.database
 def test_asset_account_and_card_lists_are_newest_first_across_pages(client, actor, db_engine):
     assets = [post_asset(client, actor, n) for n in range(5)]
     assert ids(api_pages(client, actor, "/api/v1/assets")) == pairs(assets[::-1])

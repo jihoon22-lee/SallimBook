@@ -36,6 +36,7 @@ def test_rate_is_exact_decimal_string(value):
         )
 
 
+@pytest.mark.database
 def test_expected_and_bonus_idempotency_actual_cash_and_correction(db_session, db_engine):
     actor = make_actor(db_engine)
     expected = ExpectedInput(member_id=actor.member_id, label="합성 월급", amount_krw="2500000")
@@ -74,6 +75,7 @@ def test_zero_unknown_and_received_validation():
         BonusInput(**base, received=True, net_cash_krw="10")
 
 
+@pytest.mark.database
 def test_http_scope_zero_duplicate_link_protection_and_return_guard(db_engine):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -158,6 +160,7 @@ def test_http_scope_zero_duplicate_link_protection_and_return_guard(db_engine):
         )
 
 
+@pytest.mark.database
 @pytest.mark.parametrize(
     "change",
     [
@@ -183,6 +186,7 @@ def test_cash_unlink_transitions_are_atomic(db_session, db_engine, change):
     assert db_session.get(CashRecord, saved.cash_record_id).state == "void"
 
 
+@pytest.mark.database
 def test_existing_manual_cash_duplicate_and_failed_correction_roll_back(db_session, db_engine):
     from sallimbook.cashflow import service as cash
     from sallimbook.cashflow.schemas import IncomeCreate
@@ -231,6 +235,7 @@ def test_existing_manual_cash_duplicate_and_failed_correction_roll_back(db_sessi
     assert cash.get_income(db_session, actor.principal, manual.id).amount_krw == "40"
 
 
+@pytest.mark.database
 def test_dashboard_baseline_is_current_scoped_exact_and_never_actual_cash(db_session, db_engine):
     from sallimbook.assets.month_models import AssetMonthRecord
     from sallimbook.cashflow.service import summary
@@ -269,6 +274,7 @@ def test_dashboard_baseline_is_current_scoped_exact_and_never_actual_cash(db_ses
     assert db_session.scalar(select(func.count()).select_from(AssetMonthRecord)) == 0
 
 
+@pytest.mark.database
 def test_bonus_summary_sums_active_awards_per_year_and_counts_unknown(db_session, db_engine):
     actor, stranger = make_actor(db_engine), make_actor(db_engine)
     rows = [

@@ -30,6 +30,7 @@
     "test:docs": "python3 scripts/validate_docs.py && python3 -m unittest discover -s tests -v",
     "test:api": "uv run --project services/api pytest services/api/tests",
     "test:database": "uv run --project services/api python scripts/test_database.py",
+    "test:unit": "pnpm --filter @sallimbook/client test:unit",
     "test:web": "pnpm --filter @sallimbook/client exec playwright test"
   },
   "devDependencies": {

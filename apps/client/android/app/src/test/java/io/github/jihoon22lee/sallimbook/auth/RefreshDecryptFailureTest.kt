@@ -61,4 +61,12 @@ class RefreshDecryptFailureTest {
         assertTrue(source.contains(".apply { if (Build.VERSION.SDK_INT >= 35) setUnlockedDeviceRequired(true) }"))
         assertFalse(source.contains("            .setUnlockedDeviceRequired(true)"))
     }
+
+    @Test fun orphanNewFileDoesNotBrickSessionAndFileNotFoundRecovers() {
+        val source = java.io.File("src/main/java/io/github/jihoon22lee/sallimbook/auth/RefreshStore.kt").readText()
+        val hasRefresh = source.substringAfter("fun hasRefresh()").substringBefore("private fun key(")
+        assertTrue(hasRefresh.contains("val committed = file.baseFile.exists() || File(file.baseFile.path + \".bak\").exists()"))
+        assertTrue(hasRefresh.contains("orphanNew.delete()"))
+        assertTrue(source.contains("catch (_: java.io.FileNotFoundException)"))
+    }
 }

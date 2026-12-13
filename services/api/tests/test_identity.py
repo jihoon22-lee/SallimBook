@@ -1748,6 +1748,7 @@ def _partner(identity_app, account):
     )
 
 
+@pytest.mark.database
 def test_native_sign_in_without_install_keeps_the_old_response(identity_app, account):
     with TestClient(identity_app, base_url="https://testserver") as client:
         tokens = native_login(client, account)
@@ -1760,6 +1761,7 @@ def test_native_sign_in_without_install_keeps_the_old_response(identity_app, acc
     }
 
 
+@pytest.mark.database
 def test_first_install_sign_in_returns_a_device_key_stored_only_as_a_hash(
     identity_app, account, db_engine
 ):
@@ -1771,6 +1773,7 @@ def test_first_install_sign_in_returns_a_device_key_stored_only_as_a_hash(
     assert device.install_key_hash == service.token_hash("install-device", install["key"])
 
 
+@pytest.mark.database
 def test_native_sign_in_reuses_the_install_device_row(identity_app, account, db_engine):
     with TestClient(identity_app, base_url="https://testserver") as client:
         first = install_login(client, account, {})
@@ -1808,6 +1811,7 @@ def test_native_sign_in_reuses_the_install_device_row(identity_app, account, db_
     assert [tuple(row) for row in logins] == [(None, 1), (1, 2)]
 
 
+@pytest.mark.database
 def test_an_earlier_session_does_not_keep_a_reused_row_signed_in(identity_app, account):
     with TestClient(identity_app, base_url="https://testserver") as client:
         first = install_login(client, account, {})
@@ -1827,6 +1831,7 @@ def test_an_earlier_session_does_not_keep_a_reused_row_signed_in(identity_app, a
     assert device["login_state"] == "expired"
 
 
+@pytest.mark.database
 def test_an_install_claim_does_not_wait_for_another_users_device(identity_app, account, db_engine):
     partner = _partner(identity_app, account)
     with TestClient(identity_app, base_url="https://testserver") as client:
@@ -1852,6 +1857,7 @@ def test_an_install_claim_does_not_wait_for_another_users_device(identity_app, a
     assert result.install.device_id != claim.device_id and result.install.key
 
 
+@pytest.mark.database
 def test_wrong_install_key_gets_a_fresh_row(identity_app, account, db_engine):
     with TestClient(identity_app, base_url="https://testserver") as client:
         first = install_login(client, account, {})
@@ -1862,6 +1868,7 @@ def test_wrong_install_key_gets_a_fresh_row(identity_app, account, db_engine):
     assert len(_user_devices(db_engine, account.user_id)) == 2
 
 
+@pytest.mark.database
 def test_install_credential_of_another_user_gets_a_fresh_row(identity_app, account, db_engine):
     partner = _partner(identity_app, account)
     with TestClient(identity_app, base_url="https://testserver") as client:
@@ -1873,6 +1880,7 @@ def test_install_credential_of_another_user_gets_a_fresh_row(identity_app, accou
     assert (str(device.id), device.version) == (owner["install"]["device_id"], 1)
 
 
+@pytest.mark.database
 def test_revoked_install_device_gets_a_new_row(identity_app, account, db_engine):
     with TestClient(identity_app, base_url="https://testserver") as client:
         first = install_login(client, account, {})
@@ -1886,6 +1894,7 @@ def test_revoked_install_device_gets_a_new_row(identity_app, account, db_engine)
     assert fresh["device_id"] != first["install"]["device_id"] and fresh["key"]
 
 
+@pytest.mark.database
 @pytest.mark.parametrize(
     "install",
     [{"device_id": str(uuid4())}, {"key": "k" * 43}, {"device_id": str(uuid4()), "key": "short"}],
@@ -1907,6 +1916,7 @@ def test_an_install_claim_needs_both_a_device_id_and_a_well_formed_key(
     assert response.status_code == 422
 
 
+@pytest.mark.database
 def test_web_sign_in_cannot_present_an_install_credential(identity_app, account):
     with TestClient(identity_app, base_url="https://testserver") as client:
         response = client.post(
