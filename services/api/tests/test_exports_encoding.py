@@ -390,3 +390,15 @@ def test_discarded_response_releases_slot_even_if_asgi_is_never_called():
     del response
     gc.collect()
     assert artifact.buffer.closed and slot.acquire(blocking=False)
+
+
+def test_archive_supports_webp_document_extension():
+    builder = ArchiveBuilder(Budget(limits=Limits()), uuid4(), datetime(2026, 1, 1, tzinfo=UTC))
+    doc_id = uuid4()
+    builder.document(doc_id, "image/webp", b"RIFF\x00\x00\x00\x00WEBP")
+    artifact = builder.finish()
+    try:
+        with ZipFile(artifact.buffer) as z:
+            assert f"documents/{doc_id}.webp" in z.namelist()
+    finally:
+        artifact.close()

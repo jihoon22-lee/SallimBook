@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from sallimbook.cards.models import Card
 from sallimbook.cashflow import recurring_service
-from sallimbook.cashflow.models import CashRecord, CashRecordRevision
+from sallimbook.cashflow.models import CashRecord
 from sallimbook.cashflow.planning_models import BonusAward
 from sallimbook.core.authorization import Principal
 from sallimbook.core.database import begin_readonly_snapshot
@@ -91,18 +91,13 @@ def get_annual_report(session: Session, principal: Principal, year: int) -> Annu
         or 0
     )
 
-    # Medical & insurance cash records in `year`
+    # Medical & insurance cash records in `year` (supports both day and month precision)
+    effective_date = func.coalesce(CashRecord.occurred_on, CashRecord.period_month)
     cash_sums = dict(
         session.execute(
             select(
                 CashRecord.kind,
-                func.coalesce(func.sum(CashRecordRevision.amount_krw), 0),
-            )
-            .join(
-                CashRecordRevision,
-                (CashRecordRevision.cash_record_id == CashRecord.id)
-                & (CashRecordRevision.household_id == CashRecord.household_id)
-                & (CashRecordRevision.version == CashRecord.version),
+                func.coalesce(func.sum(CashRecord.amount_krw), 0),
             )
             .where(
                 CashRecord.household_id == principal.household_id,
@@ -110,8 +105,8 @@ def get_annual_report(session: Session, principal: Principal, year: int) -> Annu
                 CashRecord.kind.in_(
                     ("medical_payment", "medical_refund", "insurance_receipt", "insurance_return")
                 ),
-                CashRecordRevision.occurred_on >= year_start,
-                CashRecordRevision.occurred_on <= year_end,
+                effective_date >= year_start,
+                effective_date <= year_end,
             )
             .group_by(CashRecord.kind)
         ).all()
@@ -122,15 +117,20 @@ def get_annual_report(session: Session, principal: Principal, year: int) -> Annu
     ins_ret = int(cash_sums.get("insurance_return", 0))
     net_med = med_paid - med_refund
     net_recv = ins_recv - ins_ret
-    medical = AnnualMedicalSummary(
-        medical_paid_krw=krw_string(med_paid),
-        medical_refunded_krw=krw_string(med_refund),
-        net_medical_krw=krw_string(net_med),
-        insurance_received_krw=krw_string(ins_recv),
-        insurance_returned_krw=krw_string(ins_ret),
-        net_received_krw=krw_string(net_recv),
-        recovery_percent=overview_service.percent(net_recv, net_med) if net_med > 0 else None,
-    )
+    try:
+        medical = AnnualMedicalSummary(
+            medical_paid_krw=krw_string(med_paid),
+            medical_refunded_krw=krw_string(med_refund),
+            net_medical_krw=krw_string(net_med),
+            insurance_received_krw=krw_string(ins_recv),
+            insurance_returned_krw=krw_string(ins_ret),
+            net_received_krw=krw_string(net_recv),
+            recovery_percent=overview_service.percent(net_recv, net_med) if net_med > 0 else None,
+        )
+    except ValueError:
+        raise DomainError(
+            "TOTAL_OUT_OF_RANGE", "합산 가능한 금액 범위를 확인해 주세요.", 422
+        ) from None
 
     # Per-owner breakdown using HouseholdPerson + User display names
     people = list(
@@ -165,35 +165,40 @@ def get_annual_report(session: Session, principal: Principal, year: int) -> Annu
             else:
                 buckets[key]["assets"] += amt
 
-    owners: list[AnnualOwnerBreakdown] = []
-    for (ownership_kind, owner_id), stats in buckets.items():
-        label = "공동" if ownership_kind == "joint" else name_by_person.get(owner_id, "개인")
-        owners.append(
-            AnnualOwnerBreakdown(
-                owner_member_id=owner_id,
-                ownership_kind=ownership_kind,
-                display_name=label,
-                assets_krw=krw_string(stats["assets"]),
-                liabilities_krw=krw_string(stats["liabilities"]),
-                net_assets_krw=krw_string(stats["assets"] - stats["liabilities"]),
-                included_count=stats["count"],
+    try:
+        owners: list[AnnualOwnerBreakdown] = []
+        for (ownership_kind, owner_id), stats in buckets.items():
+            label = "공동" if ownership_kind == "joint" else name_by_person.get(owner_id, "개인")
+            owners.append(
+                AnnualOwnerBreakdown(
+                    owner_member_id=owner_id,
+                    ownership_kind=ownership_kind,
+                    display_name=label,
+                    assets_krw=krw_string(stats["assets"]),
+                    liabilities_krw=krw_string(stats["liabilities"]),
+                    net_assets_krw=krw_string(stats["assets"] - stats["liabilities"]),
+                    included_count=stats["count"],
+                )
             )
-        )
-    owners.sort(key=lambda o: (o.ownership_kind != "joint", o.display_name))
+        owners.sort(key=lambda o: (o.ownership_kind != "joint", o.display_name))
 
-    return AnnualReportResponse(
-        year=year,
-        as_of_month=to_month,
-        start_net_assets_krw=None if start_net is None else krw_string(start_net),
-        end_net_assets_krw=None if end_net is None else krw_string(end_net),
-        net_assets_change_krw=None if net_change is None else krw_string(net_change),
-        total_actual_income_krw=krw_string(total_actual_income),
-        total_bonus_received_krw=krw_string(int(bonus_total)),
-        annual_card_fees_krw=krw_string(int(card_fees)),
-        annual_planned_spending_krw=krw_string(total_spending),
-        annual_planned_loan_krw=krw_string(total_loan),
-        annual_planned_transfer_krw=krw_string(total_transfer),
-        medical=medical,
-        owners=owners,
-        months=months,
-    )
+        return AnnualReportResponse(
+            year=year,
+            as_of_month=to_month,
+            start_net_assets_krw=None if start_net is None else krw_string(start_net),
+            end_net_assets_krw=None if end_net is None else krw_string(end_net),
+            net_assets_change_krw=None if net_change is None else krw_string(net_change),
+            total_actual_income_krw=krw_string(total_actual_income),
+            total_bonus_received_krw=krw_string(int(bonus_total)),
+            annual_card_fees_krw=krw_string(int(card_fees)),
+            annual_planned_spending_krw=krw_string(total_spending),
+            annual_planned_loan_krw=krw_string(total_loan),
+            annual_planned_transfer_krw=krw_string(total_transfer),
+            medical=medical,
+            owners=owners,
+            months=months,
+        )
+    except ValueError:
+        raise DomainError(
+            "TOTAL_OUT_OF_RANGE", "합산 가능한 금액 범위를 확인해 주세요.", 422
+        ) from None

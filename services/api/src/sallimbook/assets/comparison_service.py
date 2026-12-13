@@ -582,12 +582,14 @@ def get_household_comparison(
     begin_readonly_snapshot(session)
     _validate_filters(session, principal, filters)
 
+    from_start = month_start(from_month)
     from_end = month_end(from_month)
+    to_start = month_start(to_month)
     to_end = month_end(to_month)
     query = select(Asset).where(
         Asset.household_id == principal.household_id,
         Asset.started_on <= to_end,
-        or_(Asset.ended_on.is_(None), Asset.ended_on >= from_end),
+        or_(Asset.ended_on.is_(None), Asset.ended_on >= from_start),
     )
     for field, value in filters.model_dump().items():
         if value is not None:
@@ -620,10 +622,10 @@ def get_household_comparison(
     items: list[HouseholdComparisonItem] = []
     for asset in assets:
         held_from = asset.started_on <= from_end and (
-            asset.ended_on is None or asset.ended_on >= from_end
+            asset.ended_on is None or asset.ended_on >= from_start
         )
         held_to = asset.started_on <= to_end and (
-            asset.ended_on is None or asset.ended_on >= to_end
+            asset.ended_on is None or asset.ended_on >= to_start
         )
         if not held_from and not held_to:
             continue
@@ -685,24 +687,30 @@ def get_household_comparison(
     from_net = (from_assets - from_liab) if from_known > 0 else None
     to_net = (to_assets - to_liab) if to_known > 0 else None
     net_delta = (to_net - from_net) if (from_net is not None and to_net is not None) else None
-    percent, _ = (
-        _percent("available", krw_string(from_net), net_delta)
-        if from_net is not None and net_delta is not None
-        else (None, None)
-    )
-    return HouseholdComparisonResponse(
-        from_month=from_month,
-        to_month=to_month,
-        filters=filters,
-        from_assets_krw=krw_string(from_assets) if from_known > 0 else None,
-        from_liabilities_krw=krw_string(from_liab) if from_known > 0 else None,
-        from_net_assets_krw=krw_string(from_net) if from_net is not None else None,
-        to_assets_krw=krw_string(to_assets) if to_known > 0 else None,
-        to_liabilities_krw=krw_string(to_liab) if to_known > 0 else None,
-        to_net_assets_krw=krw_string(to_net) if to_net is not None else None,
-        net_delta_krw=krw_string(net_delta) if net_delta is not None else None,
-        change_percent=percent,
-        from_confirmed=month_start(from_month) in confirmed_periods,
-        to_confirmed=month_start(to_month) in confirmed_periods,
-        items=items,
-    )
+    try:
+        from_net_str = krw_string(from_net) if from_net is not None else None
+        percent, _ = (
+            _percent("available", from_net_str, net_delta)
+            if from_net_str is not None and net_delta is not None
+            else (None, None)
+        )
+        return HouseholdComparisonResponse(
+            from_month=from_month,
+            to_month=to_month,
+            filters=filters,
+            from_assets_krw=krw_string(from_assets) if from_known > 0 else None,
+            from_liabilities_krw=krw_string(from_liab) if from_known > 0 else None,
+            from_net_assets_krw=from_net_str,
+            to_assets_krw=krw_string(to_assets) if to_known > 0 else None,
+            to_liabilities_krw=krw_string(to_liab) if to_known > 0 else None,
+            to_net_assets_krw=krw_string(to_net) if to_net is not None else None,
+            net_delta_krw=krw_string(net_delta) if net_delta is not None else None,
+            change_percent=percent,
+            from_confirmed=from_start in confirmed_periods,
+            to_confirmed=to_start in confirmed_periods,
+            items=items,
+        )
+    except ValueError:
+        raise DomainError(
+            "TOTAL_OUT_OF_RANGE", "합산 가능한 금액 범위를 확인해 주세요.", 422
+        ) from None

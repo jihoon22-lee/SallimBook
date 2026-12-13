@@ -4,6 +4,7 @@ import calendar
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import and_, delete, func, or_, select, text
+from sqlalchemy.exc import IntegrityError
 
 from sallimbook.accounts.models import FinancialAccount
 from sallimbook.assets.models import Asset
@@ -46,6 +47,7 @@ from sallimbook.core.idempotency import IdempotentResult, run_idempotent
 from sallimbook.core.name_search import search_names
 from sallimbook.core.pagination import keyset_page
 from sallimbook.core.types import SEOUL, decimal_krw, krw_string, month_start
+from sallimbook.documents.models import DocumentLink
 from sallimbook.identity.service import utcnow
 from sallimbook.insurance.models import PolicyPremiumLink
 
@@ -453,7 +455,11 @@ def _rule_in_use(session, principal, rule, obligations):
         select(PolicyPremiumLink.id).where(
             PolicyPremiumLink.household_id == principal.household_id,
             PolicyPremiumLink.rule_id == rule.id,
-        )
+        ),
+        select(DocumentLink.id).where(
+            DocumentLink.household_id == principal.household_id,
+            DocumentLink.recurring_rule_id == rule.id,
+        ),
     ]
     if ids:
         checks += [
@@ -550,7 +556,17 @@ def delete_rule(session, principal, rule_id, if_match, key, *, plan=False):
         detach_deleted_rule(session, principal, row.id)
         version = row.version
         session.delete(row)
-        session.flush()
+        try:
+            session.flush()
+        except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) in {"23001", "23503"}:
+                raise DomainError(
+                    "RULE_IN_USE",
+                    "보험료·첨부문서로 연결됐거나 납부 기록·확정된 월이 있는 규칙은 "
+                    "종료만 할 수 있어요.",
+                    409,
+                ) from None
+            raise
         session.execute(text("SELECT set_config('sallimbook.deleting_rule', '', true)"))
         return IdempotentResult(rule_id, "recurring_rule", version, 204)
 

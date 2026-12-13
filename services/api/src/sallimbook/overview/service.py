@@ -608,11 +608,15 @@ def get_trends(
             plan_sum, income
         )
         ready = income[1] > income[2]
+        try:
+            income_known_str = krw_string(income[0])
+        except ValueError:
+            raise _total_error() from None
         plan.append(
             PlanPoint(
                 month=month,
                 as_of=day,
-                income_known_krw=krw_string(income[0]),
+                income_known_krw=income_known_str,
                 income_count=income[1],
                 income_unknown_count=income[2],
                 spending_known_krw=str(spending),
@@ -631,7 +635,7 @@ def get_trends(
 
 def _homecare(session: Session, principal: Principal) -> HomecareOverview:
     today = recurring_service.today()
-    soon_cutoff = today + timedelta(days=14)
+    soon_cutoff = today + timedelta(days=7)
     warranty_cutoff = today + timedelta(days=30)
     warranty_expiring = (
         session.scalar(
@@ -705,7 +709,7 @@ def _homecare(session: Session, principal: Principal) -> HomecareOverview:
                 )
             if due is None:
                 continue
-            if due < today:
+            if due <= today:
                 overdue += 1
             elif due <= soon_cutoff:
                 due_soon += 1
@@ -717,14 +721,32 @@ def _homecare(session: Session, principal: Principal) -> HomecareOverview:
 
 
 def _recent_activity(session: Session, principal: Principal) -> list[RecentActivityItem]:
-    from sallimbook.audit.activity import BUSINESS_TYPES
+    from sqlalchemy import exists
 
-    rows = session.scalars(
-        select(AuditEvent)
+    from sallimbook.audit.activity import BUSINESS_TYPES
+    from sallimbook.cashflow.models import CashRecord
+    from sallimbook.cashflow.service import INCOME_KINDS
+    from sallimbook.identity.auth_models import HouseholdMember
+
+    manual_income = exists(
+        select(CashRecord.id).where(
+            CashRecord.household_id == principal.household_id,
+            CashRecord.id == AuditEvent.entity_id,
+            CashRecord.kind.in_((*INCOME_KINDS, "income_return")),
+        )
+    )
+    rows = session.execute(
+        select(AuditEvent, HouseholdMember.id)
+        .join(
+            HouseholdMember,
+            (HouseholdMember.household_id == AuditEvent.household_id)
+            & (HouseholdMember.user_id == AuditEvent.actor_id),
+        )
         .where(
             AuditEvent.household_id == principal.household_id,
             AuditEvent.entity_type.in_(BUSINESS_TYPES),
             AuditEvent.action.notin_(("login", "reveal")),
+            or_(AuditEvent.entity_type != "cash_record", manual_income),
         )
         .order_by(AuditEvent.occurred_at.desc(), AuditEvent.id.desc())
         .limit(5)
@@ -735,10 +757,10 @@ def _recent_activity(session: Session, principal: Principal) -> list[RecentActiv
             entity_type=row.entity_type,
             entity_id=row.entity_id,
             action=row.action,
-            actor_user_id=row.actor_id,
+            actor_user_id=member_id,
             occurred_at=row.occurred_at,
         )
-        for row in rows
+        for row, member_id in rows
     ]
 
 

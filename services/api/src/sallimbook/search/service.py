@@ -1,6 +1,6 @@
 """Unified read-only quick search across household entities."""
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -55,10 +55,16 @@ def search_household(session: Session, principal: Principal, q: str) -> GlobalSe
             )
         )
 
-    # 2. Assets (excluding ones already returned as accounts)
+    # 2. Assets (excluding ones already backed by a FinancialAccount in SQL before LIMIT)
+    has_account = exists(
+        select(FinancialAccount.id).where(
+            FinancialAccount.household_id == hid,
+            FinancialAccount.asset_id == Asset.id,
+        )
+    )
     for asset in session.scalars(
         search_names(
-            select(Asset).where(Asset.household_id == hid),
+            select(Asset).where(Asset.household_id == hid, ~has_account),
             cleaned,
             Asset.name,
         )
@@ -99,38 +105,47 @@ def search_household(session: Session, principal: Principal, q: str) -> GlobalSe
             )
         )
 
-    # 4. Expense Plans (latest non-revoked version per rule)
-    plan_versions = session.scalars(
-        search_names(
-            select(RecurringRuleVersion)
-            .ext(distinct_on(RecurringRuleVersion.rule_id))
-            .join(
-                RecurringRule,
-                (RecurringRule.id == RecurringRuleVersion.rule_id)
-                & (RecurringRule.household_id == RecurringRuleVersion.household_id),
-            )
-            .where(
-                RecurringRuleVersion.household_id == hid,
-                RecurringRuleVersion.revoked_at.is_(None),
-            ),
-            cleaned,
-            RecurringRuleVersion.title,
+    # 4. Expense Plans (resolve latest non-revoked version per rule first, then filter by title)
+    latest_versions = (
+        select(
+            RecurringRuleVersion.rule_id.label("rule_id"),
+            RecurringRuleVersion.title.label("title"),
+            RecurringRuleVersion.category.label("category"),
+        )
+        .ext(distinct_on(RecurringRuleVersion.rule_id))
+        .join(
+            RecurringRule,
+            (RecurringRule.id == RecurringRuleVersion.rule_id)
+            & (RecurringRule.household_id == RecurringRuleVersion.household_id),
+        )
+        .where(
+            RecurringRuleVersion.household_id == hid,
+            RecurringRuleVersion.revoked_at.is_(None),
         )
         .order_by(
             RecurringRuleVersion.rule_id,
             RecurringRuleVersion.effective_from.desc(),
             RecurringRuleVersion.created_at.desc(),
         )
-        .limit(PER_KIND_LIMIT)
+        .subquery()
     )
-    for version in plan_versions:
+    plan_versions = session.execute(
+        search_names(
+            select(latest_versions.c.rule_id, latest_versions.c.title, latest_versions.c.category),
+            cleaned,
+            latest_versions.c.title,
+        )
+        .order_by(latest_versions.c.title, latest_versions.c.rule_id)
+        .limit(PER_KIND_LIMIT)
+    ).all()
+    for rule_id, title, category in plan_versions:
         hits.append(
             SearchHit(
                 kind="expense_plan",
-                id=version.rule_id,
-                title=version.title,
-                subtitle=version.category,
-                route=f"/living?tab=plans&focus={version.rule_id}",
+                id=rule_id,
+                title=title,
+                subtitle=category,
+                route=f"/living?tab=plans&focus={rule_id}",
             )
         )
 

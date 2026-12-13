@@ -404,15 +404,14 @@ def get_calendar(session, principal, month: str) -> PlanCalendarResponse:
             )
             .order_by(
                 RecurringRuleVersion.rule_id,
-                RecurringRuleVersion.effective_from.desc(),
-                RecurringRuleVersion.created_at.desc(),
+                RecurringRuleVersion.effective_from.asc(),
+                RecurringRuleVersion.created_at.asc(),
             )
         )
     )
-    active_by_rule: dict = {}
+    versions_by_rule: dict = {}
     for version in versions:
-        if version.rule_id not in active_by_rule:
-            active_by_rule[version.rule_id] = version
+        versions_by_rule.setdefault(version.rule_id, []).append(version)
 
     checks = {
         row.rule_id: row
@@ -430,97 +429,100 @@ def get_calendar(session, principal, month: str) -> PlanCalendarResponse:
 
     from sallimbook.cashflow.scheduling import occurrence_dates
 
-    for rule_id, version in active_by_rule.items():
-        win_start = max(first, version.effective_from)
-        win_end = (
-            min(last, version.effective_until - timedelta(days=1))
-            if version.effective_until is not None
-            else last
-        )
-        if win_end < win_start:
-            continue
-        due_date: date | None = None
-        raw_day: int | None = None
-        if version.frequency == "days":
-            if version.anchor_date is None:
-                continue
-            occ = occurrence_dates(
-                version.anchor_date,
-                win_start,
-                win_end,
-                frequency="days",
-                interval_count=version.interval_count,
-            )
-            if not occ:
-                continue
-            due_date = occ[0]
-            raw_day = due_date.day
-        elif version.anchor_date is not None:
-            occ = occurrence_dates(
-                version.anchor_date,
-                first,
-                last,
-                frequency=version.frequency,
-                interval_count=version.interval_count,
-            )
-            if not occ:
-                continue
-            raw_day = version.due_day or version.anchor_date.day
-            candidate = date(first.year, first.month, min(raw_day, last.day))
-            if not (win_start <= candidate <= win_end):
-                continue
-            due_date = candidate
-        else:
-            if version.frequency == "annual":
-                target_month = version.annual_month
-                if target_month != first.month:
-                    continue
-                if version.interval_count > 1 and (
-                    first.year < version.effective_from.year
-                    or (first.year - version.effective_from.year) % version.interval_count != 0
-                ):
-                    continue
-            elif version.interval_count > 1:
-                month_diff = (first.year - version.effective_from.year) * 12 + (
-                    first.month - version.effective_from.month
-                )
-                if month_diff < 0 or month_diff % version.interval_count != 0:
-                    continue
-            raw_day = version.due_day
-            if raw_day is None:
-                continue
-            candidate = date(first.year, first.month, min(raw_day, last.day))
-            if not (win_start <= candidate <= win_end):
-                continue
-            due_date = candidate
-
+    for rule_id, rule_versions in versions_by_rule.items():
         check = checks.get(rule_id)
         checked = check is not None
-        amount = int(version.expected_amount_krw) if version.expected_amount_krw is not None else 0
-        if version.budget_treatment == "included":
-            total_due += amount
-            if checked:
-                paid_total += amount
-        items.append(
-            PlanCalendarItem(
-                rule_id=rule_id,
-                version_id=version.id,
-                title=version.title,
-                category=version.category,
-                economic_type=version.economic_type,
-                plan_kind=version.plan_kind,
-                budget_treatment=version.budget_treatment,
-                subject_member_id=version.subject_member_id,
-                account_id=version.account_id,
-                card_id=version.card_id,
-                expected_amount_krw=recurring._money(version.expected_amount_krw),
-                due_date=due_date,
-                due_day=raw_day,
-                checked=checked,
-                paid_on=check.paid_on if check is not None else None,
-                checked_by_member_id=check.checked_by_member_id if check is not None else None,
+        seen_dates: set[date] = set()
+        for version in rule_versions:
+            win_start = max(first, version.effective_from)
+            win_end = (
+                min(last, version.effective_until - timedelta(days=1))
+                if version.effective_until is not None
+                else last
             )
-        )
+            if win_end < win_start:
+                continue
+            due_entries: list[tuple[date, int]] = []
+            if version.frequency == "days":
+                if version.anchor_date is None:
+                    continue
+                occ = occurrence_dates(
+                    version.anchor_date,
+                    win_start,
+                    win_end,
+                    frequency="days",
+                    interval_count=version.interval_count,
+                )
+                due_entries = [(day, day.day) for day in occ]
+            elif version.anchor_date is not None:
+                occ = occurrence_dates(
+                    version.anchor_date,
+                    first,
+                    last,
+                    frequency=version.frequency,
+                    interval_count=version.interval_count,
+                )
+                if not occ:
+                    continue
+                raw_day = version.due_day or version.anchor_date.day
+                candidate = date(first.year, first.month, min(raw_day, last.day))
+                if win_start <= candidate <= win_end:
+                    due_entries = [(candidate, raw_day)]
+            else:
+                if version.frequency == "annual":
+                    if version.annual_month != first.month:
+                        continue
+                    if version.interval_count > 1 and (
+                        first.year < version.effective_from.year
+                        or (first.year - version.effective_from.year) % version.interval_count != 0
+                    ):
+                        continue
+                elif version.interval_count > 1:
+                    month_diff = (first.year - version.effective_from.year) * 12 + (
+                        first.month - version.effective_from.month
+                    )
+                    if month_diff < 0 or month_diff % version.interval_count != 0:
+                        continue
+                raw_day = version.due_day
+                if raw_day is None:
+                    continue
+                candidate = date(first.year, first.month, min(raw_day, last.day))
+                if win_start <= candidate <= win_end:
+                    due_entries = [(candidate, raw_day)]
+
+            amount = (
+                int(version.expected_amount_krw) if version.expected_amount_krw is not None else 0
+            )
+            for due_date, raw_day in due_entries:
+                if due_date in seen_dates:
+                    continue
+                seen_dates.add(due_date)
+                if version.budget_treatment == "included":
+                    total_due += amount
+                    if checked:
+                        paid_total += amount
+                items.append(
+                    PlanCalendarItem(
+                        rule_id=rule_id,
+                        version_id=version.id,
+                        title=version.title,
+                        category=version.category,
+                        economic_type=version.economic_type,
+                        plan_kind=version.plan_kind,
+                        budget_treatment=version.budget_treatment,
+                        subject_member_id=version.subject_member_id,
+                        account_id=version.account_id,
+                        card_id=version.card_id,
+                        expected_amount_krw=recurring._money(version.expected_amount_krw),
+                        due_date=due_date,
+                        due_day=raw_day,
+                        checked=checked,
+                        paid_on=check.paid_on if check is not None else None,
+                        checked_by_member_id=(
+                            check.checked_by_member_id if check is not None else None
+                        ),
+                    )
+                )
     items.sort(key=lambda item: (item.due_date, item.title, str(item.rule_id)))
     return PlanCalendarResponse(
         month=month,

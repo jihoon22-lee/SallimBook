@@ -303,11 +303,13 @@ def upload_content(session, principal, document_id, content, if_match, key, sett
     # No domain or session locks are held during isolated parsing/scanning/OCR.
     row = scoped_entity(session, Document, document_id, principal)
     digest = hashlib.sha256(content).hexdigest()
-    if len(content) != row.size_bytes or digest != row.checksum_sha256:
-        raise DomainError("DOCUMENT_CONTENT_MISMATCH", "첨부파일 크기와 해시를 확인해 주세요.", 422)
     mime = row.mime_type
     needs_inspection = row.state == "pending"
     if needs_inspection:
+        if len(content) != row.size_bytes or digest != row.checksum_sha256:
+            raise DomainError(
+                "DOCUMENT_CONTENT_MISMATCH", "첨부파일 크기와 해시를 확인해 주세요.", 422
+            )
         _usable(row)
         _linked(session, principal, row)
     session.rollback()

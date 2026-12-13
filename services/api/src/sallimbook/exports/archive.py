@@ -226,7 +226,12 @@ class ArchiveBuilder:
 
     def document(self, identifier, mime, content):
         self.budget.add("document_bytes", len(content))
-        suffix = {"application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg"}[mime]
+        suffix = {
+            "application/pdf": "pdf",
+            "image/png": "png",
+            "image/jpeg": "jpg",
+            "image/webp": "webp",
+        }[mime]
         self._entry(f"documents/{identifier}.{suffix}", (content,), metadata=False)
 
     def finish(self):
