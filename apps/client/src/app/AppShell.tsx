@@ -66,13 +66,30 @@ const PRIMARY_TABS = [
   },
 ] as const;
 
+function OfflineBanner() {
+  const lastSynced = useSyncExternalStore(subscribeLastSyncedAt, getLastSyncedAt, () => null);
+  return (
+    <div
+      role="status"
+      className="flex items-center justify-center gap-2 bg-[var(--warning-soft)] px-4 py-1.5 text-xs font-semibold text-[var(--warning)]"
+    >
+      <WifiOff className="h-3.5 w-3.5" />
+      <span>
+        오프라인 읽기 전용 모드예요
+        {lastSynced
+          ? ` · 마지막 동기화 ${formatRelativeKo(new Date(lastSynced).toISOString())}`
+          : ""}
+      </span>
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const { member } = useAuth();
   const { month, prevMonth, nextMonth } = useMonth();
   const { mode, setMode } = useTheme();
   const online = useOnlineStatus();
-  const lastSynced = useSyncExternalStore(subscribeLastSyncedAt, getLastSyncedAt, () => null);
   const [searchOpen, setSearchOpen] = useState(false);
 
   // Cmd+K / Ctrl+K shortcut for global search
@@ -256,20 +273,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           </div>
 
-          {!online && (
-            <div
-              role="status"
-              className="flex items-center justify-center gap-2 bg-[var(--warning-soft)] px-4 py-1.5 text-xs font-semibold text-[var(--warning)]"
-            >
-              <WifiOff className="h-3.5 w-3.5" />
-              <span>
-                오프라인 읽기 전용 모드예요
-                {lastSynced
-                  ? ` · 마지막 동기화 ${formatRelativeKo(new Date(lastSynced).toISOString())}`
-                  : ""}
-              </span>
-            </div>
-          )}
+          {!online && <OfflineBanner />}
         </header>
 
         {/* Page Content */}

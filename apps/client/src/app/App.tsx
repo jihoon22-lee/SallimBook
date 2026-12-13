@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router"
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "./queryClient";
 import { AppShell } from "./AppShell";
+import { RouteErrorBoundary } from "./RouteErrorBoundary";
 import { ThemeProvider } from "../shared/ThemeProvider";
 import { ToastProvider } from "../shared/ToastProvider";
 import { MonthProvider } from "../shared/MonthContext";
@@ -58,6 +59,7 @@ function AccountsRedirect() {
 function AppRoutes() {
   const { state, appLock, reloadSession } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   useEffect(
     () =>
@@ -143,78 +145,91 @@ function AppRoutes() {
 
   return (
     <AppShell>
-      <Suspense fallback={<PageSkeleton />}>
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/assets" element={<AssetsPage />} />
-          <Route path="/assets/compare" element={<Navigate to="/assets?tab=compare" replace />} />
-          <Route
-            path="/assets/months/:month"
-            element={<Navigate to="/assets?tab=monthly" replace />}
-          />
-          <Route path="/accounts" element={<AccountsRedirect />} />
-          <Route path="/accounts/*" element={<AccountsRedirect />} />
+      <RouteErrorBoundary
+        resetKey={location.pathname}
+        onGoHome={() => {
+          void navigate("/");
+        }}
+      >
+        <Suspense fallback={<PageSkeleton />}>
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/assets" element={<AssetsPage />} />
+            <Route path="/assets/compare" element={<Navigate to="/assets?tab=compare" replace />} />
+            <Route
+              path="/assets/months/:month"
+              element={<Navigate to="/assets?tab=monthly" replace />}
+            />
+            <Route path="/accounts" element={<AccountsRedirect />} />
+            <Route path="/accounts/*" element={<AccountsRedirect />} />
 
-          <Route path="/living" element={<MoneyFlowPage />} />
-          <Route path="/living/monthly" element={<Navigate to="/living?tab=flow" replace />} />
-          <Route path="/expense-plans" element={<Navigate to="/living?tab=plans" replace />} />
-          <Route path="/fixed-payments" element={<Navigate to="/living?tab=calendar" replace />} />
-          <Route
-            path="/fixed-payments/*"
-            element={<Navigate to="/living?tab=calendar" replace />}
-          />
-          <Route path="/income" element={<Navigate to="/living?tab=income" replace />} />
-          <Route path="/income/*" element={<Navigate to="/living?tab=income" replace />} />
-          <Route path="/cards" element={<Navigate to="/living?tab=cards" replace />} />
-          <Route path="/cards/*" element={<Navigate to="/living?tab=cards" replace />} />
+            <Route path="/living" element={<MoneyFlowPage />} />
+            <Route path="/living/monthly" element={<Navigate to="/living?tab=flow" replace />} />
+            <Route path="/expense-plans" element={<Navigate to="/living?tab=plans" replace />} />
+            <Route
+              path="/fixed-payments"
+              element={<Navigate to="/living?tab=calendar" replace />}
+            />
+            <Route
+              path="/fixed-payments/*"
+              element={<Navigate to="/living?tab=calendar" replace />}
+            />
+            <Route path="/income" element={<Navigate to="/living?tab=income" replace />} />
+            <Route path="/income/*" element={<Navigate to="/living?tab=income" replace />} />
+            <Route path="/cards" element={<Navigate to="/living?tab=cards" replace />} />
+            <Route path="/cards/*" element={<Navigate to="/living?tab=cards" replace />} />
 
-          <Route path="/insurance" element={<InsurancePage />} />
-          <Route
-            path="/insurance/policies"
-            element={<Navigate to="/insurance?tab=policies" replace />}
-          />
-          <Route
-            path="/insurance/policies/*"
-            element={<Navigate to="/insurance?tab=policies" replace />}
-          />
-          <Route path="/insurance/cases" element={<Navigate to="/insurance" replace />} />
-          <Route path="/insurance/cases/:id" element={<CaseWorkspacePage />} />
-          <Route path="/insurance/cases/:id/*" element={<CaseWorkspacePage />} />
-          <Route
-            path="/insurance/payouts"
-            element={<Navigate to="/insurance?tab=payouts" replace />}
-          />
+            <Route path="/insurance" element={<InsurancePage />} />
+            <Route
+              path="/insurance/policies"
+              element={<Navigate to="/insurance?tab=policies" replace />}
+            />
+            <Route
+              path="/insurance/policies/*"
+              element={<Navigate to="/insurance?tab=policies" replace />}
+            />
+            <Route path="/insurance/cases" element={<Navigate to="/insurance" replace />} />
+            <Route path="/insurance/cases/:id" element={<CaseWorkspacePage />} />
+            <Route path="/insurance/cases/:id/*" element={<CaseWorkspacePage />} />
+            <Route
+              path="/insurance/payouts"
+              element={<Navigate to="/insurance?tab=payouts" replace />}
+            />
 
-          <Route path="/homecare" element={<HomecarePage />} />
-          <Route path="/appliances" element={<Navigate to="/homecare?tab=appliances" replace />} />
-          <Route
-            path="/appliances/*"
-            element={<Navigate to="/homecare?tab=appliances" replace />}
-          />
-          <Route path="/consumables" element={<Navigate to="/homecare?tab=stock" replace />} />
-          <Route path="/consumables/*" element={<Navigate to="/homecare?tab=stock" replace />} />
-          <Route path="/purchase-plan" element={<Navigate to="/homecare?tab=orders" replace />} />
-          <Route
-            path="/consumable-orders"
-            element={<Navigate to="/homecare?tab=orders" replace />}
-          />
-          <Route
-            path="/consumable-orders/*"
-            element={<Navigate to="/homecare?tab=orders" replace />}
-          />
+            <Route path="/homecare" element={<HomecarePage />} />
+            <Route
+              path="/appliances"
+              element={<Navigate to="/homecare?tab=appliances" replace />}
+            />
+            <Route
+              path="/appliances/*"
+              element={<Navigate to="/homecare?tab=appliances" replace />}
+            />
+            <Route path="/consumables" element={<Navigate to="/homecare?tab=stock" replace />} />
+            <Route path="/consumables/*" element={<Navigate to="/homecare?tab=stock" replace />} />
+            <Route path="/purchase-plan" element={<Navigate to="/homecare?tab=orders" replace />} />
+            <Route
+              path="/consumable-orders"
+              element={<Navigate to="/homecare?tab=orders" replace />}
+            />
+            <Route
+              path="/consumable-orders/*"
+              element={<Navigate to="/homecare?tab=orders" replace />}
+            />
 
-          <Route path="/reports/annual" element={<AnnualReportPage />} />
-          <Route path="/more" element={<MorePage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/settings/*" element={<SettingsPage />} />
-          <Route path="/exports" element={<Navigate to="/settings" replace />} />
-          <Route path="/activity" element={<ActivityPage />} />
+            <Route path="/reports/annual" element={<AnnualReportPage />} />
+            <Route path="/more" element={<MorePage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/settings/*" element={<SettingsPage />} />
+            <Route path="/exports" element={<Navigate to="/settings" replace />} />
+            <Route path="/activity" element={<ActivityPage />} />
 
-          <Route path="/login" element={<Navigate to="/" replace />} />
-          <Route path="/onboarding/*" element={<Navigate to="/" replace />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </Suspense>
+            <Route path="/login" element={<Navigate to="/" replace />} />
+            <Route path="/onboarding/*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
+      </RouteErrorBoundary>
     </AppShell>
   );
 }

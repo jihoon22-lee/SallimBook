@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useRef } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { AlertCircle, RefreshCw } from "lucide-react";
 
 export function CardSkeleton({ rows = 3 }: { rows?: number }) {
@@ -110,20 +111,43 @@ export function SegmentedTabs<T extends string>({
   value: T;
   onChange: (next: T) => void;
 }) {
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (items.length <= 1) return;
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % items.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + items.length) % items.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = items.length - 1;
+    if (nextIdx >= 0) {
+      const target = items[nextIdx];
+      if (!target) return;
+      e.preventDefault();
+      onChange(target.id);
+      tabRefs.current[nextIdx]?.focus();
+    }
+  };
+
   return (
     <div
       role="tablist"
       className="no-scrollbar flex gap-1 overflow-x-auto rounded-2xl bg-[var(--surface-subtle)] p-1"
     >
-      {items.map((item) => {
+      {items.map((item, idx) => {
         const active = item.id === value;
         return (
           <button
             key={item.id}
+            ref={(el) => {
+              tabRefs.current[idx] = el;
+            }}
             type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={active ? 0 : -1}
             onClick={() => onChange(item.id)}
+            onKeyDown={(e) => handleKeyDown(e, idx)}
             className={`flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition-all sm:flex-1 ${
               active
                 ? "bg-[var(--surface)] text-[var(--text)] shadow-xs"

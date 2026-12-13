@@ -216,6 +216,7 @@ function ExpensePlansTab({
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
             type="search"
+            aria-label="지출 계획 검색"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="항목 이름이나 분류 검색..."
@@ -965,6 +966,7 @@ function PaymentCalendarTab({
             <button
               key={item.rule_id}
               type="button"
+              aria-pressed={item.checked}
               disabled={toggleMutation.isPending}
               onClick={() => toggleMutation.mutate(item)}
               className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[var(--surface-subtle)]/60"
@@ -2542,6 +2544,7 @@ function CreateCardSheet({
           </p>
           <input
             id="c-pan"
+            aria-label="카드번호"
             inputMode="numeric"
             value={pan}
             onChange={(e) => setPan(formatCardPan(e.target.value))}
@@ -2550,6 +2553,7 @@ function CreateCardSheet({
           />
           <div className="grid grid-cols-3 gap-2">
             <input
+              aria-label="유효기간 월"
               inputMode="numeric"
               maxLength={2}
               value={expiryMonth}
@@ -2558,6 +2562,7 @@ function CreateCardSheet({
               className="sb-input text-center tabular-nums"
             />
             <input
+              aria-label="유효기간 연도"
               inputMode="numeric"
               maxLength={4}
               value={expiryYear}
@@ -2566,6 +2571,7 @@ function CreateCardSheet({
               className="sb-input text-center tabular-nums"
             />
             <input
+              aria-label="CVC 보안코드"
               inputMode="numeric"
               maxLength={4}
               value={cvc}

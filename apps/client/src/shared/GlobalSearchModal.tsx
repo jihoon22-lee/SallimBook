@@ -120,6 +120,7 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
           <input
             ref={inputRef}
             type="search"
+            aria-label="전체 검색"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="계좌, 카드, 지출, 보험, 가전·소모품 검색..."

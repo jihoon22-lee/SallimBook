@@ -16,11 +16,10 @@ import { useToast } from "./ToastProvider";
 
 export type DocumentTargetKind = components["schemas"]["DocumentTarget"]["kind"];
 
-async function sha256Hex(file: File): Promise<string> {
+async function sha256Hex(buf: ArrayBuffer): Promise<string> {
   if (typeof crypto === "undefined" || !crypto.subtle) {
     throw new Error("보안 연결(HTTPS)에서만 파일 해시를 계산할 수 있어요.");
   }
-  const buf = await file.arrayBuffer();
   const hash = await crypto.subtle.digest("SHA-256", buf);
   return Array.from(new Uint8Array(hash))
     .map((b) => b.toString(16).padStart(2, "0"))
@@ -113,21 +112,22 @@ export function DocumentSection({
 
     setUploading(true);
     try {
-      const checksum = await sha256Hex(file);
+      const buf = await file.arrayBuffer();
+      const checksum = await sha256Hex(buf);
       const created = await apiCall(() =>
         apiClient.POST("/api/v1/documents", {
           params: { header: { "Idempotency-Key": newIdempotencyKey() } },
           body: {
             original_name: file.name,
             mime_type: mime as "application/pdf" | "image/jpeg" | "image/png" | "image/webp",
-            size_bytes: file.size,
+            size_bytes: buf.byteLength,
             checksum_sha256: checksum,
             contains_no_card_data: true,
             target: { kind: targetKind, id: targetId },
           },
         }),
       );
-      await uploadDocumentContent(created.id, created.version, file);
+      await uploadDocumentContent(created.id, created.version, buf);
       await qc.invalidateQueries({ queryKey });
       void qc.invalidateQueries({ queryKey: ["activity"] });
       toast("서류를 안전하게 첨부했어요.");

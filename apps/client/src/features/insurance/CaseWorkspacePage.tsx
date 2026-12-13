@@ -165,6 +165,22 @@ export function CaseWorkspacePage() {
     void invalidateInsurance(qc, extra);
   };
 
+  const expenses = useMemo(
+    () => (expensesQuery.data?.items ?? []).filter((e) => e.cash.state === "active"),
+    [expensesQuery.data?.items],
+  );
+
+  const expensesByNodeId = useMemo(() => {
+    const map = new Map<string, typeof expenses>();
+    for (const expense of expenses) {
+      if (!expense.node_id) continue;
+      const bucket = map.get(expense.node_id);
+      if (bucket) bucket.push(expense);
+      else map.set(expense.node_id, [expense]);
+    }
+    return map;
+  }, [expenses]);
+
   if (caseQuery.isLoading || summaryQuery.isLoading) return <PageSkeleton />;
   if (caseQuery.isError || summaryQuery.isError) {
     return (
@@ -183,7 +199,6 @@ export function CaseWorkspacePage() {
   if (!icase || !summary) return null;
 
   const nodes = nodesQuery.data?.items ?? [];
-  const expenses = (expensesQuery.data?.items ?? []).filter((e) => e.cash.state === "active");
   const claims = claimsQuery.data?.items ?? [];
   const payouts = payoutsQuery.data?.items ?? [];
   const policies = policiesQuery.data?.items ?? [];
@@ -296,7 +311,7 @@ export function CaseWorkspacePage() {
         ) : (
           <div className="space-y-2.5">
             {nodes.map((node) => {
-              const nodeExpenses = expenses.filter((e) => e.node_id === node.id);
+              const nodeExpenses = expensesByNodeId.get(node.id) ?? [];
               const isPharmacy = node.kind === "prescription" || node.kind === "pharmacy";
               return (
                 <div
@@ -599,7 +614,7 @@ function QuickVisitSheet({
 }) {
   const { toast } = useToast();
   const [visitKind, setVisitKind] = useState<VisitKindValue>("outpatient");
-  const [occurredOn, setOccurredOn] = useState(todaySeoul());
+  const [occurredOn, setOccurredOn] = useState(() => todaySeoul());
   const [hospitalName, setHospitalName] = useState("");
   const [hospitalAmount, setHospitalAmount] = useState("");
   const [pharmacyName, setPharmacyName] = useState("");
@@ -788,7 +803,7 @@ function CreateClaimSheet({
   const { toast } = useToast();
   const [policyId, setPolicyId] = useState(policies[0]?.id ?? "");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [submittedOn, setSubmittedOn] = useState(todaySeoul());
+  const [submittedOn, setSubmittedOn] = useState(() => todaySeoul());
 
   const resolvedPolicyId = policyId || policies[0]?.id || "";
 

@@ -379,9 +379,9 @@ export function newIdempotencyKey(): string {
 export async function uploadDocumentContent(
   documentId: string,
   version: number,
-  file: File,
+  fileOrBuffer: File | ArrayBuffer,
 ): Promise<components["schemas"]["DocumentMutationReference"]> {
-  const buf = await file.arrayBuffer();
+  const buf = fileOrBuffer instanceof ArrayBuffer ? fileOrBuffer : await fileOrBuffer.arrayBuffer();
   const res = await unifiedFetch(`/api/v1/documents/${documentId}/content`, {
     method: "PUT",
     headers: {

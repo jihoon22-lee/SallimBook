@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { currentMonthSeoul, shiftMonth } from "./format";
 
@@ -23,11 +23,12 @@ export function MonthProvider({ children }: { children: ReactNode }) {
   const nextMonth = useCallback(() => setMonthState((m) => shiftMonth(m, 1)), []);
   const resetMonth = useCallback(() => setMonthState(currentMonthSeoul()), []);
 
-  return (
-    <MonthContext.Provider value={{ month, setMonth, prevMonth, nextMonth, resetMonth }}>
-      {children}
-    </MonthContext.Provider>
+  const value = useMemo(
+    () => ({ month, setMonth, prevMonth, nextMonth, resetMonth }),
+    [month, setMonth, prevMonth, nextMonth, resetMonth],
   );
+
+  return <MonthContext.Provider value={value}>{children}</MonthContext.Provider>;
 }
 
 export function useMonth(): MonthContextValue {

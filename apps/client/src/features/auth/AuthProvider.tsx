@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { components } from "@sallimbook/api-client";
 import {
@@ -407,27 +415,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const member = state.status === "authenticated" ? state.member : null;
 
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      state,
+      member,
+      appLock,
+      reloadSession,
+      runWithReauth,
+      loginWeb,
+      loginWebPasskey,
+      setupHouseholdWeb,
+      connectHouseholdWeb,
+      acceptInvitationWeb,
+      loginNative,
+      setupNative,
+      logout,
+      registerPasskey,
+      updateAppLock,
+      lockNow,
+    }),
+    [
+      state,
+      member,
+      appLock,
+      reloadSession,
+      runWithReauth,
+      loginWeb,
+      loginWebPasskey,
+      setupHouseholdWeb,
+      connectHouseholdWeb,
+      acceptInvitationWeb,
+      loginNative,
+      setupNative,
+      logout,
+      registerPasskey,
+      updateAppLock,
+      lockNow,
+    ],
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        state,
-        member,
-        appLock,
-        reloadSession,
-        runWithReauth,
-        loginWeb,
-        loginWebPasskey,
-        setupHouseholdWeb,
-        connectHouseholdWeb,
-        acceptInvitationWeb,
-        loginNative,
-        setupNative,
-        logout,
-        registerPasskey,
-        updateAppLock,
-        lockNow,
-      }}
-    >
+    <AuthContext.Provider value={value}>
       {children}
       <BottomSheet
         open={reauthOpen}
