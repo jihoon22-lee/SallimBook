@@ -2,7 +2,7 @@
 
 from operator import attrgetter
 
-from sqlalchemy import or_, select
+from sqlalchemy import exists, or_, select
 
 from sallimbook.accounts.models import FinancialAccount
 from sallimbook.assets.models import Asset
@@ -154,41 +154,31 @@ def preview(session, principal, payload, *, cursor=None, limit=50, plan=False):
     begin_readonly_snapshot(session)
     method_versions = _scope(session, principal, payload)
     _validate(session, principal, payload, for_update=False)
-    rules = list(
-        session.scalars(
-            select(RecurringRule)
-            .where(
-                RecurringRule.household_id == principal.household_id,
-                RecurringRule.id.in_(
-                    select(RecurringRuleVersion.rule_id).where(
-                        RecurringRuleVersion.household_id == principal.household_id,
-                        RecurringRuleVersion.revoked_at.is_(None),
-                        getattr(RecurringRuleVersion, f"{payload.source_kind}_id")
-                        == payload.source_id,
-                        or_(
-                            RecurringRuleVersion.effective_until.is_(None),
-                            RecurringRuleVersion.effective_until > payload.effective_on,
-                        ),
-                    )
+    stmt = select(RecurringRule).where(
+        RecurringRule.household_id == principal.household_id,
+        RecurringRule.id.in_(
+            select(RecurringRuleVersion.rule_id).where(
+                RecurringRuleVersion.household_id == principal.household_id,
+                RecurringRuleVersion.revoked_at.is_(None),
+                getattr(RecurringRuleVersion, f"{payload.source_kind}_id") == payload.source_id,
+                or_(
+                    RecurringRuleVersion.effective_until.is_(None),
+                    RecurringRuleVersion.effective_until > payload.effective_on,
                 ),
             )
-            .order_by(RecurringRule.id)
-        )
+        ),
     )
     if not plan:
-        rules = [
-            r
-            for r in rules
-            if not session.scalar(
-                select(RecurringRuleVersion.id)
-                .where(
+        stmt = stmt.where(
+            ~exists(
+                select(RecurringRuleVersion.id).where(
                     RecurringRuleVersion.household_id == principal.household_id,
-                    RecurringRuleVersion.rule_id == r.id,
+                    RecurringRuleVersion.rule_id == RecurringRule.id,
                     RecurringRuleVersion.tracking_mode == "plan_only",
                 )
-                .limit(1)
             )
-        ]
+        )
+    rules = list(session.scalars(stmt.order_by(RecurringRule.id)))
     selected, next_cursor = page_after(rules, cursor=cursor, limit=limit, key=attrgetter("id"))
     from sallimbook.cashflow.payment_switch_schemas import PlanPaymentSwitchPreview
 
