@@ -75,13 +75,14 @@ def readonly_snapshot(session: Session) -> Generator[None]:
 
 
 def begin_readonly_snapshot(session: Session) -> None:
-    """Start a lock-free REPEATABLE READ snapshot when not already in a transaction.
+    """Start a lock-free REPEATABLE READ READ ONLY snapshot when not already in a transaction.
 
     Prefer `with readonly_snapshot(session):` so the snapshot closes cleanly before returning.
     """
     if session.in_transaction():
         return
     session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    session.execute(text("SET TRANSACTION READ ONLY"))
 
 
 def get_session(request: Request) -> Generator[Session]:

@@ -183,8 +183,6 @@ def list_events(
                 ),
             )
         )
-    if legacy_native:
-        pass
     for column, value in (
         (AuditEvent.entity_type, entity_type),
         (AuditEvent.entity_id, entity_id),

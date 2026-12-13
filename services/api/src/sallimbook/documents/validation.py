@@ -174,15 +174,7 @@ def _validate_pdf(data: bytes) -> int:
         _fail("DOCUMENT_UNSAFE")
 
 
-def validate_document(
-    data: bytes,
-    declared_mime: str,
-    *,
-    scanner_socket: str | None = None,
-    tesseract_path: str | None = None,
-    pdftoppm_path: str | None = None,
-    inspector_socket: str | None = None,
-) -> ValidatedDocument:
+def validate_document(data: bytes, declared_mime: str) -> ValidatedDocument:
     """Validate and normalize household attachment bytes in-process."""
     if type(data) is not bytes or not data or declared_mime not in ALLOWED_MIME_TYPES:
         _fail("DOCUMENT_UNSAFE")

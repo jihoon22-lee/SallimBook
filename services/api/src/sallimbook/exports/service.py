@@ -163,22 +163,23 @@ def prepare(engine, principal, payload, token, settings, request_id, budget):
                     if payload.readable is not None:
                         write_readable(snapshot, builder, payload.readable)
                     total = 0
-                    for identifier in sorted(payload.document_ids):
-                        budget.check()
-                        row = _selected(snapshot, principal, identifier)
-                        total += row.size_bytes
-                        if total > budget.limits.document_bytes:
-                            raise too_large()
-                        content = PrivateStore(settings.document_storage_directory).read(
-                            row, load_keys(settings.field_encryption_key_file)
-                        )
-                        builder.document(row.id, row.mime_type, content)
-                        del content
-                        selected.append(
-                            SelectedDocument(
-                                row.id, row.version, row.checksum_sha256, row.size_bytes
+                    if payload.document_ids:
+                        store = PrivateStore(settings.document_storage_directory)
+                        keyring = load_keys(settings.field_encryption_key_file)
+                        for identifier in sorted(payload.document_ids):
+                            budget.check()
+                            row = _selected(snapshot, principal, identifier)
+                            total += row.size_bytes
+                            if total > budget.limits.document_bytes:
+                                raise too_large()
+                            content = store.read(row, keyring)
+                            builder.document(row.id, row.mime_type, content)
+                            del content
+                            selected.append(
+                                SelectedDocument(
+                                    row.id, row.version, row.checksum_sha256, row.size_bytes
+                                )
                             )
-                        )
                 artifact = builder.finish()
                 artifact.issuance_deadline = issuance_deadline
         # All snapshot reads, decryption and ZIP work have finished; acquire current barriers.

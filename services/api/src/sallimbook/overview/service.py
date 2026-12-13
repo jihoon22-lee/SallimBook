@@ -514,6 +514,36 @@ def get_trends(
     )
     values_by_asset: dict = {}
     if asset_ids:
+        first_period = month_start(labels[0])
+        last_period = month_start(labels[-1])
+        # Fetch only the latest verified valuation prior to the window (baseline)
+        # plus verified valuations inside [first_period, last_period], avoiding a full history scan.
+        baseline_rows = session.execute(
+            select(AssetMonthRecord.period_month, AssetMonthValue)
+            .ext(distinct_on(AssetMonthValue.asset_id))
+            .join(
+                AssetMonthRevision,
+                (AssetMonthRevision.household_id == AssetMonthRecord.household_id)
+                & (AssetMonthRevision.month_id == AssetMonthRecord.id)
+                & (AssetMonthRevision.id == AssetMonthRecord.current_revision_id),
+            )
+            .join(
+                AssetMonthValue,
+                (AssetMonthValue.household_id == AssetMonthRevision.household_id)
+                & (AssetMonthValue.revision_id == AssetMonthRevision.id),
+            )
+            .where(
+                AssetMonthRecord.household_id == principal.household_id,
+                AssetMonthRecord.period_month < first_period,
+                AssetMonthValue.asset_id.in_(asset_ids),
+                AssetMonthValue.verification_state == "verified",
+                AssetMonthValue.owned_amount_krw.is_not(None),
+            )
+            .order_by(AssetMonthValue.asset_id, AssetMonthRecord.period_month.desc())
+        ).all()
+        for period, val in baseline_rows:
+            values_by_asset.setdefault(val.asset_id, []).append((_month_text(period), val))
+
         for period, val in session.execute(
             select(AssetMonthRecord.period_month, AssetMonthValue)
             .join(
@@ -529,7 +559,8 @@ def get_trends(
             )
             .where(
                 AssetMonthRecord.household_id == principal.household_id,
-                AssetMonthRecord.period_month <= month_start(labels[-1]),
+                AssetMonthRecord.period_month >= first_period,
+                AssetMonthRecord.period_month <= last_period,
                 AssetMonthValue.asset_id.in_(asset_ids),
                 AssetMonthValue.verification_state == "verified",
                 AssetMonthValue.owned_amount_krw.is_not(None),

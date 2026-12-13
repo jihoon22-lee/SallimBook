@@ -31,8 +31,12 @@ YearMonth = Annotated[
 ]
 
 
+_SIGNED_KRW_ADAPTER: TypeAdapter[str] = TypeAdapter(SignedKrwString)
+_YEAR_MONTH_ADAPTER: TypeAdapter[str] = TypeAdapter(YearMonth)
+
+
 def decimal_krw(value: str) -> Decimal:
-    return Decimal(TypeAdapter(SignedKrwString).validate_python(value))
+    return Decimal(_SIGNED_KRW_ADAPTER.validate_python(value))
 
 
 def krw_string(value: int | Decimal) -> str:
@@ -49,7 +53,7 @@ def krw_string(value: int | Decimal) -> str:
 
 
 def month_start(value: str) -> date:
-    month = TypeAdapter(YearMonth).validate_python(value)
+    month = _YEAR_MONTH_ADAPTER.validate_python(value)
     return date(int(month[:4]), int(month[5:]), 1)
 
 
