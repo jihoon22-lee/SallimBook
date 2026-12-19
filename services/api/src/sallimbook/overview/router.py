@@ -1,7 +1,9 @@
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Query
 
+from sallimbook.assets.schemas import OwnershipKind
 from sallimbook.core.types import YearMonth
 from sallimbook.identity.dependencies import PrincipalDependency, SessionDependency
 from sallimbook.overview import service
@@ -33,5 +35,14 @@ def household_trends(
     session: SessionDependency,
     to: Annotated[YearMonth, Query()],
     months: Annotated[int, Query(ge=1, le=service.MAX_TREND_MONTHS)] = 12,
+    ownership_kind: OwnershipKind | None = None,
+    owner_member_id: UUID | None = None,
 ) -> HouseholdTrendsResponse:
-    return service.get_trends(session, principal, to, months)
+    return service.get_trends(
+        session,
+        principal,
+        to,
+        months,
+        ownership_kind=ownership_kind,
+        owner_member_id=owner_member_id,
+    )

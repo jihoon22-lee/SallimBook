@@ -5,8 +5,10 @@ Unsaved and long-unchanged items are counted for a gentle notice instead of bloc
 view. Nothing here writes, carries forward or adjusts a month record.
 """
 
+from bisect import bisect_left
 from datetime import UTC, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from uuid import UUID
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
@@ -16,6 +18,7 @@ from sallimbook.accounts.models import FinancialAccount
 from sallimbook.assets.calculations import AssetValue, asset_totals
 from sallimbook.assets.models import Asset
 from sallimbook.assets.month_models import AssetMonthRecord, AssetMonthRevision, AssetMonthValue
+from sallimbook.assets.schemas import OwnershipKind
 from sallimbook.cards.models import Card
 from sallimbook.cashflow import expense_plan_service, recurring_service
 from sallimbook.cashflow import service as cash_service
@@ -34,6 +37,7 @@ from sallimbook.homecare.models import (
     ConsumableReplacement,
     StockMovement,
 )
+from sallimbook.identity.people_service import require_person
 from sallimbook.insurance.event_models import InsuranceClaim
 from sallimbook.insurance.models import InsuranceCase, InsurancePolicy
 from sallimbook.overview.schemas import (
@@ -122,7 +126,16 @@ def _latest_saved(session: Session, principal: Principal, asset_ids, month: str)
     if not asset_ids:
         return {}
     rows = session.execute(
-        select(AssetMonthRecord.period_month, AssetMonthValue)
+        select(
+            AssetMonthRecord.period_month,
+            AssetMonthValue.asset_id,
+            AssetMonthValue.owned_amount_krw,
+            AssetMonthValue.input_amount_krw,
+            AssetMonthValue.household_share,
+            AssetMonthValue.amount_basis,
+            AssetMonthValue.as_of_date,
+        )
+        .select_from(AssetMonthRecord)
         .ext(distinct_on(AssetMonthValue.asset_id))
         .join(
             AssetMonthRevision,
@@ -145,7 +158,7 @@ def _latest_saved(session: Session, principal: Principal, asset_ids, month: str)
         )
         .order_by(AssetMonthValue.asset_id, AssetMonthRecord.period_month.desc())
     ).all()
-    return {value.asset_id: (_month_text(period), value) for period, value in rows}
+    return {value.asset_id: (_month_text(value.period_month), value) for value in rows}
 
 
 def _group(asset: Asset, has_account: bool) -> HoldingGroup:
@@ -176,6 +189,9 @@ def _build_holdings(
                 owner_member_id=asset.owner_member_id,
                 group=_group(asset, asset.id in accounts_by_asset),
                 included=included,
+                input_amount_krw=None if value is None else krw_string(value.input_amount_krw),
+                household_share=format((value or asset).household_share, "f"),
+                amount_basis=(value or asset).amount_basis,
                 owned_amount_krw=None if amount is None else krw_string(amount),
                 basis_month=basis,
                 as_of_date=None if value is None else value.as_of_date,
@@ -264,17 +280,16 @@ def _holdings(
 
 def _registered(session: Session, principal: Principal, model, name_columns) -> RegisteredItems:
     active = (model.household_id == principal.household_id, model.ended_on.is_(None))
-    count = session.scalar(select(func.count()).select_from(model).where(*active)) or 0
     rows = session.execute(
-        select(model.id, *name_columns)
+        select(model.id, *name_columns, func.count().over())
         .where(*active)
         .order_by(*name_columns, model.id)
         .limit(PREVIEW_LIMIT)
     ).all()
     return RegisteredItems(
-        count=count,
+        count=rows[0][-1] if rows else 0,
         items=[
-            NamedItem(id=row[0], name=next(value for value in row[1:] if value)) for row in rows
+            NamedItem(id=row[0], name=next(value for value in row[1:-1] if value)) for row in rows
         ],
     )
 
@@ -286,11 +301,13 @@ def _insurance(session: Session, principal: Principal) -> InsuranceOverview:
         InsurancePolicy.status == "active",
     )
 
-    def count(model, *conditions) -> int:
-        return session.scalar(select(func.count()).select_from(model).where(*conditions)) or 0
-
     policies = session.execute(
-        select(InsurancePolicy.id, InsurancePolicy.insurer, InsurancePolicy.product_name)
+        select(
+            InsurancePolicy.id,
+            InsurancePolicy.insurer,
+            InsurancePolicy.product_name,
+            func.count().over().label("total"),
+        )
         .where(*active)
         .order_by(InsurancePolicy.insurer, InsurancePolicy.product_name, InsurancePolicy.id)
         .limit(PREVIEW_LIMIT)
@@ -299,15 +316,15 @@ def _insurance(session: Session, principal: Principal) -> InsuranceOverview:
         select(
             func.count().filter(InsuranceClaim.claim_state.in_(CLAIMS_IN_PROGRESS)),
             func.count().filter(InsuranceClaim.claim_state == "documents_required"),
+            select(func.count())
+            .select_from(InsuranceCase)
+            .where(InsuranceCase.household_id == household, InsuranceCase.financial_state == "open")
+            .scalar_subquery(),
         ).where(InsuranceClaim.household_id == household)
     ).one()
     return InsuranceOverview(
-        active_policy_count=count(InsurancePolicy, *active),
-        open_case_count=count(
-            InsuranceCase,
-            InsuranceCase.household_id == household,
-            InsuranceCase.financial_state == "open",
-        ),
+        active_policy_count=policies[0].total if policies else 0,
+        open_case_count=claim_counts[2],
         claims_in_progress_count=claim_counts[0] or 0,
         documents_required_count=claim_counts[1] or 0,
         policies=[
@@ -390,8 +407,9 @@ def _plan_figures(session: Session, principal: Principal, day, income: tuple[int
     return _plan_figures_from_summary(plan, income)
 
 
-def _plan(session: Session, principal: Principal) -> MonthlyPlanOverview:
-    day = recurring_service.today()
+def _plan(session: Session, principal: Principal, month: str) -> MonthlyPlanOverview:
+    today = recurring_service.today()
+    day = today if month == _month_text(today) else month_end(month)
     income = cash_service.expected_summary(session, principal)
     plan, spending, loan, transfer, before, after = _plan_figures(
         session,
@@ -415,31 +433,36 @@ def _plan(session: Session, principal: Principal) -> MonthlyPlanOverview:
     )
 
 
-def _expected_income_history(session: Session, principal: Principal):
-    """Every saved state of each expected income, oldest first, for month-end lookups."""
-    history: dict = {}
-    for row in session.scalars(
-        select(IncomePlanningRevision)
-        .where(
-            IncomePlanningRevision.household_id == principal.household_id,
-            IncomePlanningRevision.kind == "expected",
-        )
-        .order_by(IncomePlanningRevision.resource_id, IncomePlanningRevision.version)
+def _expected_income_history(session: Session, principal: Principal, first: str):
+    """Only one baseline per source plus revisions in the selected period."""
+    start = datetime.combine(month_start(first), time.min, SEOUL).astimezone(UTC)
+    r = IncomePlanningRevision
+    query = select(r.resource_id, r.created_at, r.version, r.snapshot).where(
+        r.household_id == principal.household_id, r.kind == "expected"
+    )
+    previous = (
+        query.where(r.created_at < start)
+        .ext(distinct_on(r.resource_id))
+        .order_by(r.resource_id, r.created_at.desc(), r.version.desc())
+    )
+    changes = previous.union_all(query.where(r.created_at >= start)).subquery()
+    history = {}
+    for resource_id, created_at, _, snapshot in session.execute(
+        select(changes).order_by(changes.c.created_at, changes.c.version)
     ):
-        history.setdefault(row.resource_id, []).append((row.created_at, row.snapshot))
+        history.setdefault(resource_id, []).append((created_at, snapshot))
     return history
 
 
 def _expected_income_at(history, moment: datetime) -> tuple[int, int, int]:
-    """(known total, active count, active without an amount) as registered just before `moment`."""
+    """(known total, active count, unknown count) just before the selected boundary."""
     known = count = unknown = 0
     for states in history.values():
-        current = None
-        for created_at, snapshot in states:
-            if created_at >= moment:
-                break
-            current = snapshot
-        if current is None or not current.get("active", True):
+        idx = bisect_left(states, moment, key=lambda state: state[0])
+        if idx == 0:
+            continue
+        current = states[idx - 1][1]
+        if not current.get("active", True):
             continue
         count += 1
         if current.get("amount_krw") is None:
@@ -470,9 +493,35 @@ def _confirmed_months(session: Session, principal: Principal, first: str, last: 
 
 
 def get_trends(
-    session: Session, principal: Principal, to_month: str, months: int
+    session: Session,
+    principal: Principal,
+    to_month: str,
+    months: int,
+    *,
+    ownership_kind: OwnershipKind | None = None,
+    owner_member_id: UUID | None = None,
 ) -> HouseholdTrendsResponse:
-    """Month by month, what the registered records said; lock-free batched snapshot."""
+    trends, _ = trends_with_holdings(
+        session,
+        principal,
+        to_month,
+        months,
+        ownership_kind=ownership_kind,
+        owner_member_id=owner_member_id,
+    )
+    return trends
+
+
+def trends_with_holdings(
+    session: Session,
+    principal: Principal,
+    to_month: str,
+    months: int,
+    *,
+    ownership_kind: OwnershipKind | None = None,
+    owner_member_id: UUID | None = None,
+):
+    """Return the trend and its final month's included sources for annual owner totals."""
     today = recurring_service.today()
     current = f"{today.year:04d}-{today.month:02d}"
     if to_month > current or not 1 <= months <= MAX_TREND_MONTHS:
@@ -484,43 +533,43 @@ def get_trends(
     first_end = month_end(labels[0])
     last_end = month_end(labels[-1])
     confirmed = _confirmed_months(session, principal, labels[0], labels[-1])
-    history = _expected_income_history(session, principal)
+    history = _expected_income_history(session, principal, labels[0])
     actual_by_month = cash_service.earned_net_by_months(session, principal, labels[0], labels[-1])
 
-    # Batch-load assets, accounts, verified valuations, and plan versions overlapping the window.
-    all_assets = list(
-        session.scalars(
-            select(Asset)
-            .where(
-                Asset.household_id == principal.household_id,
-                Asset.started_on <= last_end,
-                or_(Asset.ended_on.is_(None), Asset.ended_on >= first_end),
-            )
-            .order_by(Asset.name, Asset.id)
-        )
-    )
-    asset_ids = [asset.id for asset in all_assets]
-    accounts_by_asset = (
-        dict(
-            session.execute(
-                select(FinancialAccount.asset_id, FinancialAccount.id).where(
-                    FinancialAccount.household_id == principal.household_id,
-                    FinancialAccount.asset_id.in_(asset_ids),
-                )
-            ).all()
-        )
-        if asset_ids
-        else {}
-    )
-    values_by_asset: dict = {}
+    filters = [
+        Asset.household_id == principal.household_id,
+        Asset.inclusion_status == "included",
+        Asset.started_on <= last_end,
+        or_(Asset.ended_on.is_(None), Asset.ended_on >= first_end),
+    ]
+    if ownership_kind:
+        filters.append(Asset.ownership_kind == ownership_kind)
+    if owner_member_id is not None:
+        if ownership_kind == "joint":
+            raise DomainError("INVALID_OWNER", "공동과 개인 명의를 동시에 선택할 수 없습니다.", 422)
+        require_person(session, principal, owner_member_id, active=False)
+        filters.append(Asset.owner_member_id == owner_member_id)
+    all_assets = session.execute(
+        select(
+            Asset.id,
+            Asset.started_on,
+            Asset.ended_on,
+            Asset.kind,
+            Asset.ownership_kind,
+            Asset.owner_member_id,
+        ).where(*filters)
+    ).all()
+    asset_ids = [row.id for row in all_assets]
+    by_month = {}
+    latest = {}
     if asset_ids:
-        first_period = month_start(labels[0])
-        last_period = month_start(labels[-1])
-        # Fetch only the latest verified valuation prior to the window (baseline)
-        # plus verified valuations inside [first_period, last_period], avoiding a full history scan.
-        baseline_rows = session.execute(
-            select(AssetMonthRecord.period_month, AssetMonthValue)
-            .ext(distinct_on(AssetMonthValue.asset_id))
+        first = month_start(labels[0])
+        # Only the verified, already share-adjusted amount at the current revision counts.
+        period = AssetMonthRecord.period_month
+        source = AssetMonthValue.asset_id
+        query = (
+            select(period, source, AssetMonthValue.owned_amount_krw)
+            .select_from(AssetMonthRecord)
             .join(
                 AssetMonthRevision,
                 (AssetMonthRevision.household_id == AssetMonthRecord.household_id)
@@ -534,40 +583,20 @@ def get_trends(
             )
             .where(
                 AssetMonthRecord.household_id == principal.household_id,
-                AssetMonthRecord.period_month < first_period,
-                AssetMonthValue.asset_id.in_(asset_ids),
+                source.in_(asset_ids),
                 AssetMonthValue.verification_state == "verified",
                 AssetMonthValue.owned_amount_krw.is_not(None),
             )
-            .order_by(AssetMonthValue.asset_id, AssetMonthRecord.period_month.desc())
-        ).all()
-        for period, val in baseline_rows:
-            values_by_asset.setdefault(val.asset_id, []).append((_month_text(period), val))
-
-        for period, val in session.execute(
-            select(AssetMonthRecord.period_month, AssetMonthValue)
-            .join(
-                AssetMonthRevision,
-                (AssetMonthRevision.household_id == AssetMonthRecord.household_id)
-                & (AssetMonthRevision.month_id == AssetMonthRecord.id)
-                & (AssetMonthRevision.id == AssetMonthRecord.current_revision_id),
-            )
-            .join(
-                AssetMonthValue,
-                (AssetMonthValue.household_id == AssetMonthRevision.household_id)
-                & (AssetMonthValue.revision_id == AssetMonthRevision.id),
-            )
-            .where(
-                AssetMonthRecord.household_id == principal.household_id,
-                AssetMonthRecord.period_month >= first_period,
-                AssetMonthRecord.period_month <= last_period,
-                AssetMonthValue.asset_id.in_(asset_ids),
-                AssetMonthValue.verification_state == "verified",
-                AssetMonthValue.owned_amount_krw.is_not(None),
-            )
-            .order_by(AssetMonthValue.asset_id, AssetMonthRecord.period_month.asc())
-        ).all():
-            values_by_asset.setdefault(val.asset_id, []).append((_month_text(period), val))
+        )
+        baseline = (
+            query.where(period < first).ext(distinct_on(source)).order_by(source, period.desc())
+        )
+        window = query.where(period.between(first, month_start(labels[-1])))
+        for saved, asset_id, amount in session.execute(baseline.union_all(window)):
+            if saved < first:
+                latest[asset_id] = int(amount)
+            else:
+                by_month.setdefault(_month_text(saved), {})[asset_id] = int(amount)
 
     max_day = max(today if m == current else month_end(m) for m in labels)
     min_day = min(today if m == current else month_end(m) for m in labels)
@@ -585,42 +614,45 @@ def get_trends(
         )
     )
 
-    # Walk months chronologically while advancing per-asset valuation cursors in O(A + V + M*A).
-    cursors = {asset_id: 0 for asset_id in asset_ids}
-    latest_so_far: dict = {}
     net_assets: list[NetAssetsPoint] = []
     plan: list[PlanPoint] = []
     now_utc = datetime.now(UTC)
+    final_holdings = []
     for month in labels:
         end = month_end(month)
-        held = [
-            asset
-            for asset in all_assets
-            if asset.started_on <= end and (asset.ended_on is None or asset.ended_on >= end)
-        ]
-        for asset in held:
-            entries = values_by_asset.get(asset.id)
-            if not entries:
+        entered = by_month.get(month, {})
+        latest.update(entered)
+        assets = liabilities = known = held = current_count = 0
+        for asset in all_assets:
+            if asset.started_on > end or (asset.ended_on is not None and asset.ended_on < end):
                 continue
-            idx = cursors[asset.id]
-            while idx < len(entries) and entries[idx][0] <= month:
-                latest_so_far[asset.id] = entries[idx]
-                idx += 1
-            cursors[asset.id] = idx
-        holdings = _build_holdings(held, accounts_by_asset, latest_so_far, month)
-        entered = holdings.known_count > 0
-        net_assets.append(
-            NetAssetsPoint(
-                month=month,
-                assets_krw=holdings.assets_krw if entered else None,
-                liabilities_krw=holdings.liabilities_krw if entered else None,
-                net_assets_krw=holdings.net_assets_krw if entered else None,
-                item_count=holdings.item_count,
-                known_count=holdings.known_count,
-                entered_count=holdings.current_count,
-                confirmed=month in confirmed,
+            held += 1
+            amount = latest.get(asset.id)
+            if month == to_month:
+                final_holdings.append((asset, amount))
+            if amount is None:
+                continue
+            known += 1
+            current_count += asset.id in entered
+            if asset.kind == "liability":
+                liabilities += amount
+            else:
+                assets += amount
+        try:
+            net_assets.append(
+                NetAssetsPoint(
+                    month=month,
+                    assets_krw=krw_string(assets) if known else None,
+                    liabilities_krw=krw_string(liabilities) if known else None,
+                    net_assets_krw=krw_string(assets - liabilities) if known else None,
+                    item_count=held,
+                    known_count=known,
+                    entered_count=current_count,
+                    confirmed=month in confirmed,
+                )
             )
-        )
+        except ValueError:
+            raise _total_error() from None
         # A past month is read at its end; the running month as it stands today.
         day = today if month == current else end
         moment = (
@@ -661,7 +693,7 @@ def get_trends(
         )
     return HouseholdTrendsResponse(
         to_month=to_month, months=len(labels), net_assets=net_assets, plan=plan
-    )
+    ), final_holdings
 
 
 def _homecare(session: Session, principal: Principal) -> HomecareOverview:
@@ -805,7 +837,7 @@ def get_overview(session: Session, principal: Principal, month: str) -> Househol
         cards=_registered(session, principal, Card, (Card.alias, Card.product_name)),
         appliances=_registered(session, principal, Appliance, (Appliance.name,)),
         insurance=_insurance(session, principal),
-        plan=_plan(session, principal),
+        plan=_plan(session, principal, month),
         homecare=_homecare(session, principal),
         recent_activity=_recent_activity(session, principal),
     )

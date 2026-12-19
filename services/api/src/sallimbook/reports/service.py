@@ -34,8 +34,9 @@ def get_annual_report(session: Session, principal: Principal, year: int) -> Annu
     to_month = f"{year:04d}-{last_month_num:02d}"
 
     begin_readonly_snapshot(session)
-    trends = overview_service.get_trends(session, principal, to_month, last_month_num)
-    holdings, _ = overview_service._holdings(session, principal, to_month)
+    trends, holdings = overview_service.trends_with_holdings(
+        session, principal, to_month, last_month_num
+    )
 
     months: list[AnnualMonthPoint] = []
     total_actual_income = 0
@@ -153,13 +154,10 @@ def get_annual_report(session: Session, principal: Principal, year: int) -> Annu
     buckets: dict[tuple[str, object], dict] = defaultdict(
         lambda: {"assets": 0, "liabilities": 0, "count": 0}
     )
-    for item in holdings.items:
-        if not item.included:
-            continue
+    for item, amt in holdings:
         key = (item.ownership_kind, item.owner_member_id)
         buckets[key]["count"] += 1
-        if item.owned_amount_krw is not None:
-            amt = int(item.owned_amount_krw)
+        if amt is not None:
             if item.kind == "liability":
                 buckets[key]["liabilities"] += amt
             else:

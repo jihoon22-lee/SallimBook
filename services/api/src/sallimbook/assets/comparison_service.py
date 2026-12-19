@@ -584,7 +584,6 @@ def get_household_comparison(
 
     from_start = month_start(from_month)
     from_end = month_end(from_month)
-    to_start = month_start(to_month)
     to_end = month_end(to_month)
     query = select(Asset).where(
         Asset.household_id == principal.household_id,
@@ -622,10 +621,10 @@ def get_household_comparison(
     items: list[HouseholdComparisonItem] = []
     for asset in assets:
         held_from = asset.started_on <= from_end and (
-            asset.ended_on is None or asset.ended_on >= from_start
+            asset.ended_on is None or asset.ended_on >= from_end
         )
         held_to = asset.started_on <= to_end and (
-            asset.ended_on is None or asset.ended_on >= to_start
+            asset.ended_on is None or asset.ended_on >= to_end
         )
         if not held_from and not held_to:
             continue
@@ -660,10 +659,15 @@ def get_household_comparison(
 
         delta = (t_amt - f_amt) if (f_amt is not None and t_amt is not None) else None
         sign = -1 if asset.kind == "liability" else 1
-        if included and (f_amt is not None or t_amt is not None):
-            net_delta = ((t_amt or 0) - (f_amt or 0)) * sign
-        else:
-            net_delta = None
+        # A holding outside the reporting scope contributes zero. An unknown
+        # valuation inside the scope cannot be treated as a zero balance.
+        from_contribution = f_amt if held_from else 0
+        to_contribution = t_amt if held_to else 0
+        net_delta = (
+            (to_contribution - from_contribution) * sign
+            if included and from_contribution is not None and to_contribution is not None
+            else None
+        )
 
         items.append(
             HouseholdComparisonItem(
@@ -707,7 +711,7 @@ def get_household_comparison(
             net_delta_krw=krw_string(net_delta) if net_delta is not None else None,
             change_percent=percent,
             from_confirmed=from_start in confirmed_periods,
-            to_confirmed=to_start in confirmed_periods,
+            to_confirmed=current_start in confirmed_periods,
             items=items,
         )
     except ValueError:

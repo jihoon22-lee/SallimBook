@@ -15,6 +15,7 @@ from sallimbook.cards.schemas import (
     CardType,
 )
 from sallimbook.core.name_search import NameQuery
+from sallimbook.core.registration import OptionalCreateKey, register_once
 from sallimbook.identity.dependencies import PrincipalDependency, SessionDependency
 
 router = APIRouter(prefix="/api/v1/cards", tags=["cards"])
@@ -45,8 +46,17 @@ def create(
     principal: PrincipalDependency,
     session: SessionDependency,
     response: Response,
+    idempotency_key: OptionalCreateKey = None,
 ):
-    result = service.create_card(session, principal, payload)
+    result = register_once(
+        session,
+        principal,
+        "card",
+        idempotency_key,
+        payload,
+        lambda tx: service.create_card(tx, principal, payload),
+        service.get_card,
+    )
     response.headers["Location"] = f"/api/v1/cards/{result.id}"
     return _etag(response, result)
 

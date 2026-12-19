@@ -496,9 +496,7 @@ def create_case(session, principal, payload, *, people_supported=True):
 
 
 def get_case(session, principal, case_id):
-    return _finish(
-        session, _response(scoped_entity(session, InsuranceCase, case_id, principal), CaseResponse)
-    )
+    return _response(scoped_entity(session, InsuranceCase, case_id, principal), CaseResponse)
 
 
 def list_cases(
@@ -534,7 +532,7 @@ def list_cases(
     )
     from sallimbook.insurance import event_service
 
-    burdens = event_service.case_burdens(session, principal, [row.id for row in rows])
+    totals = event_service.case_list_totals(session, principal, [row.id for row in rows])
     return _finish(
         session,
         CaseListResponse(
@@ -543,9 +541,10 @@ def list_cases(
                     **{
                         name: getattr(row, name)
                         for name in CaseListItem.model_fields
-                        if name != "net_burden_krw"
+                        if name not in {"net_burden_krw", "follow_up"}
                     },
-                    net_burden_krw=krw_string(burdens[row.id]),
+                    net_burden_krw=krw_string(totals[row.id][0]),
+                    follow_up=totals[row.id][1],
                 )
                 for row in rows
             ],
@@ -690,12 +689,9 @@ def list_nodes(session, principal, case_id, *, cursor=None, limit=50):
         )
     )
     next_cursor = rows[limit - 1].id if len(rows) > limit else None
-    return _finish(
-        session,
-        MedicalNodeListResponse(
-            items=[_response(r, MedicalNodeResponse) for r in rows[:limit]],
-            next_cursor=next_cursor,
-        ),
+    return MedicalNodeListResponse(
+        items=[_response(r, MedicalNodeResponse) for r in rows[:limit]],
+        next_cursor=next_cursor,
     )
 
 

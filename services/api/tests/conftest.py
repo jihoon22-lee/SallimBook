@@ -1,4 +1,5 @@
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -15,7 +16,14 @@ API_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
-def db_engine():
+def db_engine(request):
+    with isolated_database(getattr(request, "param", "head")) as engine:
+        yield engine
+
+
+@contextmanager
+def isolated_database(revision="head"):
+    """Migrate a disposable schema to exactly the requested revision."""
     url = os.environ.get("SALLIMBOOK_TEST_DATABASE_URL")
     if not url:
         pytest.skip("SALLIMBOOK_TEST_DATABASE_URL not configured; no DB tested")
@@ -31,7 +39,7 @@ def db_engine():
         with engine.connect() as connection:
             config = Config(str(API_ROOT / "alembic.ini"))
             config.attributes["connection"] = connection
-            command.upgrade(config, "head")
+            command.upgrade(config, revision)
         yield engine
     finally:
         engine.dispose()

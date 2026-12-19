@@ -522,7 +522,7 @@ def test_receipt_date_stock_version_and_capacity_fail_without_partial_completion
         assert stock_at(client, actor, stock["id"])["stock_quantity"] == 1000000
 
 
-@pytest.mark.skip(reason="0029_v2_overhaul is a one-way v2 schema upgrade")
+@pytest.mark.parametrize("db_engine", ["0028_dashboard_inputs"], indirect=True)
 def test_migration_preserves_existing_stock_and_refuses_to_drop_order_history(
     homecare_app, actors, db_engine
 ):
@@ -543,7 +543,7 @@ def test_migration_preserves_existing_stock_and_refuses_to_drop_order_history(
     with TestClient(homecare_app) as client:
         stock = post_consumable(client, actor)
         fact = receipt(client, actor, stock, quantity=3)
-        migrate("upgrade", "head")
+        migrate("upgrade", "0028_dashboard_inputs")
         assert stock_at(client, actor, stock["id"])["stock_quantity"] == 3
         assert (
             client.get(
@@ -562,6 +562,9 @@ def test_migration_preserves_existing_stock_and_refuses_to_drop_order_history(
             assert (
                 connection.scalar(text("SELECT version_num FROM alembic_version")) == original_head
             )
+        migrate("upgrade", "head")
+        assert get(client, actor, order)["state"] == "planned"
+        assert stock_at(client, actor, stock["id"])["stock_quantity"] == 3
 
 
 def test_order_activity_uses_current_sku_name_and_preserves_actor_without_notes(

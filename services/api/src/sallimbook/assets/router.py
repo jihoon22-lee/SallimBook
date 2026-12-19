@@ -16,6 +16,7 @@ from sallimbook.assets.schemas import (
     OwnershipKind,
 )
 from sallimbook.core.name_search import NameQuery
+from sallimbook.core.registration import OptionalCreateKey, register_once
 from sallimbook.identity.dependencies import PrincipalDependency, SessionDependency
 
 router = APIRouter(prefix="/api/v1/assets", tags=["assets"])
@@ -70,8 +71,17 @@ def create_asset(
     principal: PrincipalDependency,
     session: SessionDependency,
     response: Response,
+    idempotency_key: OptionalCreateKey = None,
 ) -> AssetResponse:
-    result = service.create_asset(session, principal, payload)
+    result = register_once(
+        session,
+        principal,
+        "asset",
+        idempotency_key,
+        payload,
+        lambda tx: service.create_asset(tx, principal, payload),
+        service.get_asset,
+    )
     response.headers["ETag"] = f'"{result.version}"'
     response.headers["Location"] = f"/api/v1/assets/{result.id}"
     return result

@@ -1,6 +1,6 @@
 """Actual sources and explicit corrections, separate from estimates and receipt detail lines."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid7
@@ -65,6 +65,7 @@ from sallimbook.insurance.event_schemas import (
     ReturnResponse,
 )
 from sallimbook.insurance.models import InsuranceCase, InsurancePolicy, MedicalNode
+from sallimbook.insurance.schemas import CaseFollowUp
 
 _MONEY_FIELDS = {
     "gross_medical_krw",
@@ -259,7 +260,33 @@ def _new_expense(
 ):
     scoped_entity(session, InsuranceCase, payload.case_id, principal)
     node = scoped_entity(session, MedicalNode, payload.node_id, principal)
-    if node.case_id != payload.case_id:
+    return _expense_for_node(
+        session,
+        principal,
+        node,
+        payload,
+        correction_of=correction_of,
+        correction_reason=correction_reason,
+        previous_cash=previous_cash,
+    )
+
+
+def _expense_for_node(
+    session,
+    principal,
+    node,
+    payload,
+    *,
+    correction_of=None,
+    correction_reason=None,
+    previous_cash=None,
+):
+    """Use an authorized node from the case, including one just inserted by quick visit."""
+    if (
+        node.household_id != principal.household_id
+        or node.id != payload.node_id
+        or node.case_id != payload.case_id
+    ):
         raise DomainError("NOT_FOUND", "같은 사건의 진료 항목을 선택해 주세요.", 404)
     if node.kind == "prescription":
         raise DomainError(
@@ -395,11 +422,8 @@ def list_expenses(
             CashRecord.state == state
         )
     rows, next_cursor = _page(session, principal, query, MedicalExpense, cursor, limit)
-    return _finish(
-        session,
-        ExpenseListResponse(
-            items=_expense_responses(session, principal, rows), next_cursor=next_cursor
-        ),
+    return ExpenseListResponse(
+        items=_expense_responses(session, principal, rows), next_cursor=next_cursor
     )
 
 
@@ -877,11 +901,8 @@ def list_claims(
     rows, next_cursor = _page(
         session, principal, query, InsuranceClaim, cursor, limit, by_cash=False
     )
-    return _finish(
-        session,
-        ClaimListResponse(
-            items=_claim_responses(session, principal, rows), next_cursor=next_cursor
-        ),
+    return ClaimListResponse(
+        items=_claim_responses(session, principal, rows), next_cursor=next_cursor
     )
 
 
@@ -1023,11 +1044,12 @@ def _remember_allocation(session, principal, row, reason=None):
     )
 
 
-def _payout_responses(session, principal, rows, *, detail=False):
+def _payout_responses(session, principal, rows, *, detail=False, case_id=None):
     if not rows:
         return []
     ids = [row.id for row in rows]
     sources = _current_cash(session, principal, [row.cash_record_id for row in rows])
+    case_amounts = {}
     allocations = defaultdict(list)
     if detail:
         for allocation in session.scalars(
@@ -1043,20 +1065,28 @@ def _payout_responses(session, principal, rows, *, detail=False):
             )
         counts = {identifier: len(items) for identifier, items in allocations.items()}
     else:
-        counts = dict(
-            session.execute(
-                select(PayoutAllocation.payout_id, func.count())
-                .where(
-                    PayoutAllocation.household_id == principal.household_id,
-                    PayoutAllocation.payout_id.in_(ids),
-                )
-                .group_by(PayoutAllocation.payout_id)
-            ).all()
+        counts = {}
+        aggregate = (
+            select(PayoutAllocation.payout_id, func.count())
+            .where(
+                PayoutAllocation.household_id == principal.household_id,
+                PayoutAllocation.payout_id.in_(ids),
+            )
+            .group_by(PayoutAllocation.payout_id)
         )
+        if case_id is not None:
+            aggregate = aggregate.add_columns(
+                func.sum(PayoutAllocation.amount_krw).filter(PayoutAllocation.case_id == case_id)
+            )
+        for payout_id, count, *total in session.execute(aggregate):
+            counts[payout_id] = count
+            if total:
+                case_amounts[payout_id] = krw_string(total[0])
     schema = PayoutResponse if detail else PayoutListItem
     return [
         schema(
-            **_values(row, schema, {"cash", "allocation_count", "allocations"}),
+            **_values(row, schema, {"cash", "allocation_count", "allocations", "case_amount_krw"}),
+            case_amount_krw=case_amounts.get(row.id),
             cash=sources[row.cash_record_id],
             allocation_count=counts.get(row.id, 0),
             **({"allocations": allocations[row.id]} if detail else {}),
@@ -1167,11 +1197,8 @@ def list_payouts(
             CashRecord.state == state
         )
     rows, next_cursor = _page(session, principal, query, InsurancePayout, cursor, limit)
-    return _finish(
-        session,
-        PayoutListResponse(
-            items=_payout_responses(session, principal, rows), next_cursor=next_cursor
-        ),
+    return PayoutListResponse(
+        items=_payout_responses(session, principal, rows, case_id=case_id), next_cursor=next_cursor
     )
 
 
@@ -1607,20 +1634,67 @@ def _balance(payments, payouts, refunds, returns, case_id):
     return summary.cases.get(str(case_id), calc.CaseBalance(*([0] * 10)))
 
 
-def case_burdens(session, principal, case_ids):
-    """Net cash burden per case for a list page, with the same queries for any page size."""
+def case_list_totals(session, principal, case_ids):
+    """Use the same original money sources for the summary and the follow-up list."""
     if not case_ids:
         return {}
     begin_readonly_snapshot(session)
     payments, refunds = _medical_sources(session, principal, case_ids)
     payouts, returns = _payout_sources(session, principal, case_ids)
     summary = _summary(payments, payouts, refunds, returns)
-    return {
-        case_id: (
-            summary.cases[str(case_id)].net_burden_krw if str(case_id) in summary.cases else 0
+    linked = {
+        str(identifier)
+        for identifier in session.scalars(
+            select(ClaimExpense.expense_id).where(
+                ClaimExpense.household_id == principal.household_id,
+                ClaimExpense.case_id.in_(case_ids),
+            )
         )
-        for case_id in case_ids
     }
+    refunded = Counter()
+    for row in refunds:
+        refunded[row.payment_id] += int(row.amount_krw)
+    unlinked = Counter(
+        row.case_id
+        for row in payments
+        if row.id not in linked and int(row.amount_krw) > refunded[row.id]
+    )
+    documents = Counter()
+    reviewing = Counter()
+    below = Counter()
+    for row in session.execute(
+        select(
+            InsuranceClaim.id,
+            InsuranceClaim.case_id,
+            InsuranceClaim.claim_state,
+            InsuranceClaim.decided_krw,
+        ).where(
+            InsuranceClaim.household_id == principal.household_id,
+            InsuranceClaim.case_id.in_(case_ids),
+            InsuranceClaim.claim_state.not_in(("closed", "withdrawn")),
+        )
+    ):
+        documents[row.case_id] += row.claim_state == "documents_required"
+        reviewing[row.case_id] += row.claim_state in {"reviewing", "submitted"}
+        actual = summary.claims.get(str(row.id))
+        if row.decided_krw is not None and int(row.decided_krw) > (
+            actual.net_received_krw if actual else 0
+        ):
+            below[row.case_id] += 1
+    result = {}
+    for case_id in case_ids:
+        balance = summary.cases.get(str(case_id))
+        result[case_id] = (
+            balance.net_burden_krw if balance else 0,
+            CaseFollowUp(
+                unlinked_expense_count=unlinked[str(case_id)],
+                documents_required_count=documents[case_id],
+                reviewing_count=reviewing[case_id],
+                below_decision_count=below[case_id],
+                insurance_returned_krw=krw_string(balance.insurance_returned_krw if balance else 0),
+            ),
+        )
+    return result
 
 
 def case_summary(session, principal, case_id):
@@ -1690,44 +1764,52 @@ def node_summary(session, principal, case_id, node_id):
     )
 
 
-def _quick_visit_from_hospital_node(session, principal, hospital_node_id) -> QuickVisitResponse:
-    hospital_expense = session.scalar(
-        select(MedicalExpense.id)
-        .where(
-            MedicalExpense.household_id == principal.household_id,
-            MedicalExpense.node_id == hospital_node_id,
-        )
-        .order_by(MedicalExpense.created_at, MedicalExpense.id)
-        .limit(1)
-    )
-    pharmacy_node = session.scalar(
-        select(MedicalNode.id)
-        .where(
-            MedicalNode.household_id == principal.household_id,
-            MedicalNode.parent_id == hospital_node_id,
-            MedicalNode.kind == "pharmacy",
-        )
-        .order_by(MedicalNode.created_at, MedicalNode.id)
-        .limit(1)
-    )
-    pharmacy_expense = (
-        session.scalar(
-            select(MedicalExpense.id)
-            .where(
-                MedicalExpense.household_id == principal.household_id,
-                MedicalExpense.node_id == pharmacy_node,
+def _quick_visit_from_hospital_node(
+    session, principal, hospital_node_id, payload
+) -> QuickVisitResponse:
+    """Resolve only the original facts, even if later costs or nodes were added.
+
+    EntityMixin.created_at defaults to PostgreSQL now(), constant throughout the
+    creation transaction. The idempotency check has already bound the request data.
+    """
+    hospital = scoped_entity(session, MedicalNode, hospital_node_id, principal)
+
+    def original_id(model, *conditions):
+        identifier = session.scalar(
+            select(model.id).where(
+                model.household_id == principal.household_id,
+                model.case_id == hospital.case_id,
+                model.created_at == hospital.created_at,
+                *conditions,
             )
-            .order_by(MedicalExpense.created_at, MedicalExpense.id)
-            .limit(1)
         )
-        if pharmacy_node is not None
+        if identifier is None:
+            raise DomainError(
+                "VERSION_CONFLICT", "진료 기록이 변경됐습니다. 다시 확인해 주세요.", 409
+            )
+        return identifier
+
+    has_pharmacy_cost = payload.pharmacy_amount_krw not in (None, "0")
+    pharmacy_node = (
+        original_id(
+            MedicalNode, MedicalNode.parent_id == hospital.id, MedicalNode.kind == "pharmacy"
+        )
+        if payload.pharmacy_name or has_pharmacy_cost
         else None
     )
     return QuickVisitResponse(
-        hospital_node_id=hospital_node_id,
-        hospital_expense_id=hospital_expense,
+        hospital_node_id=hospital.id,
+        hospital_expense_id=(
+            original_id(MedicalExpense, MedicalExpense.node_id == hospital.id)
+            if payload.hospital_amount_krw not in (None, "0")
+            else None
+        ),
         pharmacy_node_id=pharmacy_node,
-        pharmacy_expense_id=pharmacy_expense,
+        pharmacy_expense_id=(
+            original_id(MedicalExpense, MedicalExpense.node_id == pharmacy_node)
+            if has_pharmacy_cost
+            else None
+        ),
     )
 
 
@@ -1739,7 +1821,11 @@ def quick_visit(session, principal, case_id, payload, key=None) -> QuickVisitRes
     if payload.occurred_on > today:
         raise DomainError("INVALID_MEDICAL_DATES", "실제 진료 날짜를 확인해 주세요.", 422)
 
+    created = None
+
     def _create() -> IdempotentResult:
+        nonlocal created
+        hospital_expense = pharmacy_node = pharmacy_expense = None
         note_parts = [
             p
             for p in (
@@ -1774,9 +1860,10 @@ def quick_visit(session, principal, case_id, payload, key=None) -> QuickVisitRes
         )
 
         if payload.hospital_amount_krw is not None and payload.hospital_amount_krw != "0":
-            _new_expense(
+            hospital_expense = _expense_for_node(
                 session,
                 principal,
+                hospital_node,
                 ExpenseCreate(
                     case_id=case_id,
                     node_id=hospital_node.id,
@@ -1816,9 +1903,10 @@ def quick_visit(session, principal, case_id, payload, key=None) -> QuickVisitRes
                 fields={"label", "kind"},
             )
             if has_pharmacy_amount:
-                _new_expense(
+                pharmacy_expense = _expense_for_node(
                     session,
                     principal,
+                    pharmacy_node,
                     ExpenseCreate(
                         case_id=case_id,
                         node_id=pharmacy_node.id,
@@ -1830,6 +1918,12 @@ def quick_visit(session, principal, case_id, payload, key=None) -> QuickVisitRes
                     ),
                 )
 
+        created = QuickVisitResponse(
+            hospital_node_id=hospital_node.id,
+            hospital_expense_id=hospital_expense.id if hospital_expense else None,
+            pharmacy_node_id=pharmacy_node.id if pharmacy_node else None,
+            pharmacy_expense_id=pharmacy_expense.id if pharmacy_expense else None,
+        )
         return IdempotentResult(hospital_node.id, "medical_node", hospital_node.version, 201)
 
     result = run_idempotent(
@@ -1840,6 +1934,8 @@ def quick_visit(session, principal, case_id, payload, key=None) -> QuickVisitRes
         {"case_id": str(case_id), **payload.model_dump(mode="json")},
         _create,
     )
-    response = _quick_visit_from_hospital_node(session, principal, result.resource_id)
+    response = created or _quick_visit_from_hospital_node(
+        session, principal, result.resource_id, payload
+    )
     session.commit()
     return response

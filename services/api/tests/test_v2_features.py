@@ -251,7 +251,7 @@ def test_expense_plan_calendar_paid_check_quick_visit_search_and_annual_report(c
 
     checked = client.post(
         f"/api/v1/expense-plans/{plan_id}/paid-check",
-        headers=actor.headers,
+        headers=actor.headers | {"Idempotency-Key": "check-1"},
         json={"month": month},
     )
     assert checked.status_code == 200, checked.text
@@ -263,7 +263,10 @@ def test_expense_plan_calendar_paid_check_quick_visit_search_and_annual_report(c
     assert cal2.json()["remaining_krw"] == "0"
 
     uncheck = client.delete(
-        f"/api/v1/expense-plans/{plan_id}/paid-check?month={month}", headers=actor.headers
+        f"/api/v1/expense-plans/{plan_id}/paid-check",
+        params={"month": month, "check_id": checked.json()["check_id"]},
+        headers=actor.headers
+        | {"Idempotency-Key": "uncheck-1", "If-Match": f'"{checked.json()["check_version"]}"'},
     )
     assert uncheck.status_code == 204
 
@@ -793,7 +796,10 @@ def test_v210_batch_values_if_match_idempotency_reopen_and_stale_prune(client, d
         "/api/v1/asset-months/2025-03/batch-values",
         headers=actor.headers
         | {"If-Match": f'"{conf.json()["version"]}"', "Idempotency-Key": "batch-reopen-1"},
-        json={"items": [{"asset_id": a1["id"], "input_amount_krw": "1200000"}]},
+        json={
+            "revision_id": conf.json()["revision_id"],
+            "items": [{"asset_id": a1["id"], "input_amount_krw": "1200000"}],
+        },
     )
     assert reopened.status_code == 200, reopened.text
     assert reopened.json()["state"] == "reopened"

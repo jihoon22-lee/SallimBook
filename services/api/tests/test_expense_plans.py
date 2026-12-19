@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from test_accounts import make_actor
 from test_income import headers
-from test_recurring import generate
+from test_recurring import generate, seed_pre_v2_rule
 
 from sallimbook.cashflow import recurring_service
 from sallimbook.cashflow.recurring_router import router as legacy_router
@@ -306,7 +306,7 @@ def test_scheduled_to_plan_preserves_paid_and_manual_occurrences(env):
     assert obligation_for(c, a, "2026-05")["schedule_state"] == "superseded"
 
 
-@pytest.mark.skip(reason="0029_v2_overhaul is a one-way v2 schema upgrade")
+@pytest.mark.parametrize("db_engine", ["0028_dashboard_inputs"], indirect=True)
 def test_new_plan_downgrade_refused_without_data_loss(env):
     from pathlib import Path
 
@@ -314,14 +314,17 @@ def test_new_plan_downgrade_refused_without_data_loss(env):
     from alembic.config import Config
 
     c, a, engine = env
-    r = create(c, a)
+    rule_id, _ = seed_pre_v2_rule(engine, a, tracking_mode="plan_only")
     with engine.connect() as connection:
         config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
         config.attributes["connection"] = connection
         with pytest.raises(RuntimeError, match="destructive downgrade refused"):
             command.downgrade(config, "0025_card_stored_details")
         connection.rollback()
-    assert get(c, a, r["id"])["versions"][0]["tracking_mode"] == "plan_only"
+        command.upgrade(config, "head")
+    restored = get(c, a, str(rule_id))["versions"][0]
+    assert restored["tracking_mode"] == "plan_only" and restored["due_day"] is None
+    assert restored["expected_amount_krw"] == "33000"
 
 
 def test_legacy_scheduled_edit_preserves_new_metadata(env):

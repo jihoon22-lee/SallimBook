@@ -203,7 +203,10 @@ def test_event_contract_returns_immutable_money_references_and_preserves_metadat
     app = FastAPI()
     app.include_router(router)
     document = app.openapi()
-    assert sum(len(methods) for methods in document["paths"].values()) == 35
+    assert sum(len(methods) for methods in document["paths"].values()) == 36
+    workspace = document["paths"][BASE + "/cases/{case_id}/workspace"]
+    assert set(workspace) == {"get"}
+    assert workspace["get"]["operationId"] == "insuranceCaseWorkspace"
     for path, methods in document["paths"].items():
         for method, operation in methods.items():
             if method not in {"post", "patch"}:
@@ -509,6 +512,22 @@ class TestInsuranceEventFixtures:
             )
             for case, expected in zip(cases, data["expected"]["case_totals"], strict=True):
                 assert summary(client, actor, case)["net_received_krw"] == expected["amount_krw"]
+                workspace = client.get(
+                    BASE + f"/cases/{case['id']}/workspace", headers=actor.headers
+                )
+                assert workspace.status_code == 200
+                view = workspace.json()
+                assert view["case"]["id"] == case["id"]
+                listed = view["payouts"]["items"][0]
+                assert listed["case_amount_krw"] == expected["amount_krw"]
+                assert listed["cash"]["amount_krw"] == data["expected"]["monthly_inflow_krw"]
+                assert view["summary"]["insurance_received_krw"] == listed["case_amount_krw"]
+                assert (
+                    client.get(
+                        BASE + f"/cases/{uuid4()}/workspace", headers=actor.headers
+                    ).status_code
+                    == 404
+                )
             listed = client.get("/api/v1/income?month=2026-01", headers=actor.headers).json()[
                 "items"
             ]
@@ -1584,6 +1603,12 @@ class TestInsuranceEventBoundaries:
                 return {row["id"]: row["net_burden_krw"] for row in items}, len(queries)
 
             burdens, many = listed(50)
+            follow = {
+                item["id"]: item["follow_up"] for item in read(client, actor, "/cases")["items"]
+            }
+            assert follow[first["id"]]["unlinked_expense_count"] == 1
+            assert follow[second["id"]]["unlinked_expense_count"] == 1
+            assert follow[empty["id"]]["unlinked_expense_count"] == 0
             assert burdens == {first["id"]: "700", second["id"]: "-200", empty["id"]: "0"}
             for case in (first, second, empty):
                 assert summary(client, actor, case)["net_burden_krw"] == burdens[case["id"]]

@@ -143,7 +143,7 @@ def test_account_patch_openapi_nullability_matches_validation():
     for name, prop in schema["properties"].items():
         assert name not in schema.get("required", [])
         nullable = any(item.get("type") == "null" for item in prop.get("anyOf", []))
-        assert nullable == (name not in {"institution_name", "account_type"})
+        assert nullable == (name not in {"institution_name", "account_type", "asset"})
         if not nullable:
             assert "default" not in prop
             with pytest.raises(ValidationError):

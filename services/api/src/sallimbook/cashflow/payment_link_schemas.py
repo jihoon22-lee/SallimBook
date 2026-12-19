@@ -100,6 +100,8 @@ class PaymentLinksResponse(BaseModel):
     as_of_date: date
     usage_digest: Digest
     requires_confirmation: bool
+    plan_count: int
+    active_card_count: int
     coverage: Literal["registered_recurring_only"] = "registered_recurring_only"
     account_withdrawal_total_available: Literal[False] = False
     rules: LinkedRulePage

@@ -8,7 +8,14 @@ from pydantic.json_schema import SkipJsonSchema
 from sallimbook.assets.schemas import DateOnly
 from sallimbook.cashflow.schemas import CashResponse, InputModel, Note, Reason
 from sallimbook.core.types import KrwString, SignedKrwString
-from sallimbook.insurance.schemas import BenefitType, EntityResponse, ShortNote, Title
+from sallimbook.insurance.schemas import (
+    BenefitType,
+    CaseResponse,
+    EntityResponse,
+    MedicalNodeListResponse,
+    ShortNote,
+    Title,
+)
 
 Reference = Annotated[
     str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=120)
@@ -269,6 +276,9 @@ class AllocationHistoryResponse(BaseModel):
 
 
 class PayoutListItem(EntityResponse):
+    case_amount_krw: KrwString | None = Field(
+        default=None, description="사건 필터로 조회한 경우 이 사건에 배분된 원수령액"
+    )
     insurer_note: str | None = Field(repr=False)
     correction_of_id: UUID | None
     correction_reason: str | None = Field(repr=False)
@@ -320,6 +330,15 @@ class CaseSummaryResponse(BaseModel):
     net_received_krw: KrwString
     net_burden_krw: SignedKrwString
     benefits: list[BenefitSummary]
+
+
+class CaseWorkspaceResponse(BaseModel):
+    case: CaseResponse
+    summary: CaseSummaryResponse
+    nodes: MedicalNodeListResponse
+    expenses: ExpenseListResponse
+    claims: ClaimListResponse
+    payouts: PayoutListResponse
 
 
 class NodeSummaryResponse(BaseModel):

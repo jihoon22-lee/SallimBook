@@ -13,6 +13,7 @@ from sallimbook.accounts.schemas import (
     AccountType,
 )
 from sallimbook.core.name_search import NameQuery
+from sallimbook.core.registration import OptionalCreateKey, register_once
 from sallimbook.identity.dependencies import PrincipalDependency, SessionDependency
 
 router = APIRouter(prefix="/api/v1/accounts", tags=["accounts"])
@@ -42,9 +43,19 @@ def create_account(
     session: SessionDependency,
     request: Request,
     response: Response,
+    idempotency_key: OptionalCreateKey = None,
 ) -> AccountResponse:
-    result = service.create_account(
-        session, principal, payload, _key_file(request), request_id=request.state.request_id
+    result = register_once(
+        session,
+        principal,
+        "financial_account",
+        idempotency_key,
+        payload,
+        lambda tx: service.create_account(
+            tx, principal, payload, _key_file(request), request_id=request.state.request_id
+        ),
+        service.get_account,
+        key_file=request.app.state.settings.field_encryption_key_file,
     )
     response.headers["ETag"] = f'"{result.version}"'
     response.headers["Location"] = f"/api/v1/accounts/{result.id}"

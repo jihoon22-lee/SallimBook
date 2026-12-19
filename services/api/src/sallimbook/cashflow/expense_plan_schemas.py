@@ -125,6 +125,8 @@ class PlanCalendarItem(BaseModel):
     due_date: DateOnly
     due_day: int = Field(ge=1, le=31)
     checked: bool
+    check_id: UUID | None
+    check_version: int | None
     paid_on: DateOnly | None
     checked_by_member_id: UUID | None
 
@@ -140,6 +142,7 @@ class PlanCalendarResponse(BaseModel):
 
 
 class PlanPaidCheckInput(InputModel):
+    check_id: UUID | None = None
     month: YearMonth
     paid_on: DateOnly | None = None
 
@@ -148,5 +151,7 @@ class PlanPaidCheckResponse(BaseModel):
     rule_id: UUID
     period_month: YearMonth
     checked: bool
+    check_id: UUID | None
+    check_version: int | None
     paid_on: DateOnly | None
     checked_by_member_id: UUID | None

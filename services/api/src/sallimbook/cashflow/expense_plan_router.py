@@ -1,6 +1,7 @@
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Header, Response
 
 from sallimbook.assets.schemas import DateOnly
 from sallimbook.cashflow import expense_plan_service as service
@@ -75,8 +76,10 @@ def check_paid(
     payload: PlanPaidCheckInput,
     principal: PrincipalDependency,
     session: SessionDependency,
+    idempotency_key: IdempotencyKey,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ):
-    return service.set_paid_check(session, principal, plan_id, payload)
+    return service.set_paid_check(session, principal, plan_id, payload, if_match, idempotency_key)
 
 
 @router.delete(
@@ -89,8 +92,13 @@ def uncheck_paid(
     month: YearMonth,
     principal: PrincipalDependency,
     session: SessionDependency,
+    check_id: UUID,
+    if_match: IfMatch,
+    idempotency_key: IdempotencyKey,
 ):
-    service.delete_paid_check(session, principal, plan_id, month)
+    service.delete_paid_check(
+        session, principal, plan_id, month, check_id, if_match, idempotency_key
+    )
     return Response(status_code=204)
 
 

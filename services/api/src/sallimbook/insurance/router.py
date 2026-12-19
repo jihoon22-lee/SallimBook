@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, Query, Request, Response
 
 from sallimbook.core.name_search import NameQuery
+from sallimbook.core.registration import OptionalCreateKey, register_once
 from sallimbook.identity.dependencies import (
     PeopleCapability,
     PrincipalDependency,
@@ -72,14 +73,24 @@ def create_policy(
     people_supported: PeopleCapability,
     request: Request,
     response: Response,
+    idempotency_key: OptionalCreateKey = None,
 ):
-    result = service.create_policy(
+    result = register_once(
         session,
         principal,
+        "insurance_policy",
+        idempotency_key,
         payload,
-        request.app.state.settings.field_encryption_key_file,
-        request_id=request.state.request_id,
-        people_supported=people_supported,
+        lambda tx: service.create_policy(
+            tx,
+            principal,
+            payload,
+            request.app.state.settings.field_encryption_key_file,
+            request_id=request.state.request_id,
+            people_supported=people_supported,
+        ),
+        service.get_policy,
+        key_file=request.app.state.settings.field_encryption_key_file,
     )
     return _etag(response, result, f"/api/v1/insurance/policies/{result.id}")
 
@@ -303,12 +314,21 @@ def create_case(
     session: SessionDependency,
     people_supported: PeopleCapability,
     response: Response,
+    idempotency_key: OptionalCreateKey = None,
 ):
-    result = service.create_case(
+    result = register_once(
         session,
         principal,
+        "insurance_case",
+        idempotency_key,
         payload,
-        people_supported=people_supported,
+        lambda tx: service.create_case(
+            tx,
+            principal,
+            payload,
+            people_supported=people_supported,
+        ),
+        service.get_case,
     )
     return _etag(response, result, f"/api/v1/insurance/cases/{result.id}")
 

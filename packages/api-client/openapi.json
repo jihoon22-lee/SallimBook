@@ -1,6 +1,51 @@
 {
   "components": {
     "schemas": {
+      "AccountAssetPatch": {
+        "additionalProperties": false,
+        "description": "Only the linked asset's metadata is editable on the account sheet.",
+        "properties": {
+          "inclusion_status": {
+            "$ref": "#/components/schemas/InclusionStatus"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_member_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Member Id"
+          },
+          "ownership_kind": {
+            "$ref": "#/components/schemas/OwnershipKind"
+          },
+          "version": {
+            "maximum": 9.223372036854776e+18,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "name",
+          "ownership_kind",
+          "owner_member_id",
+          "inclusion_status"
+        ],
+        "title": "AccountAssetPatch",
+        "type": "object"
+      },
       "AccountCreate": {
         "additionalProperties": false,
         "properties": {
@@ -158,6 +203,10 @@
           "account_type": {
             "$ref": "#/components/schemas/AccountType",
             "title": "Account Type"
+          },
+          "asset": {
+            "$ref": "#/components/schemas/AccountAssetPatch",
+            "title": "Asset"
           },
           "contributed_as_of": {
             "anyOf": [
@@ -4243,6 +4292,45 @@
         ],
         "type": "string"
       },
+      "CaseFollowUp": {
+        "properties": {
+          "below_decision_count": {
+            "minimum": 0.0,
+            "title": "Below Decision Count",
+            "type": "integer"
+          },
+          "documents_required_count": {
+            "minimum": 0.0,
+            "title": "Documents Required Count",
+            "type": "integer"
+          },
+          "insurance_returned_krw": {
+            "maxLength": 20,
+            "pattern": "^(0|[1-9][0-9]{0,19})$",
+            "title": "Insurance Returned Krw",
+            "type": "string"
+          },
+          "reviewing_count": {
+            "minimum": 0.0,
+            "title": "Reviewing Count",
+            "type": "integer"
+          },
+          "unlinked_expense_count": {
+            "minimum": 0.0,
+            "title": "Unlinked Expense Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unlinked_expense_count",
+          "documents_required_count",
+          "reviewing_count",
+          "below_decision_count",
+          "insurance_returned_krw"
+        ],
+        "title": "CaseFollowUp",
+        "type": "object"
+      },
       "CaseHistoryResponse": {
         "properties": {
           "items": {
@@ -4371,6 +4459,9 @@
           "financial_state": {
             "$ref": "#/components/schemas/FinancialState"
           },
+          "follow_up": {
+            "$ref": "#/components/schemas/CaseFollowUp"
+          },
           "household_id": {
             "format": "uuid",
             "title": "Household Id",
@@ -4428,6 +4519,7 @@
           "created_at",
           "updated_at",
           "version",
+          "follow_up",
           "title",
           "patient_member_id",
           "start_on",
@@ -4835,6 +4927,38 @@
           "benefits"
         ],
         "title": "CaseSummaryResponse",
+        "type": "object"
+      },
+      "CaseWorkspaceResponse": {
+        "properties": {
+          "case": {
+            "$ref": "#/components/schemas/CaseResponse"
+          },
+          "claims": {
+            "$ref": "#/components/schemas/ClaimListResponse"
+          },
+          "expenses": {
+            "$ref": "#/components/schemas/ExpenseListResponse"
+          },
+          "nodes": {
+            "$ref": "#/components/schemas/MedicalNodeListResponse"
+          },
+          "payouts": {
+            "$ref": "#/components/schemas/PayoutListResponse"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CaseSummaryResponse"
+          }
+        },
+        "required": [
+          "case",
+          "summary",
+          "nodes",
+          "expenses",
+          "claims",
+          "payouts"
+        ],
+        "title": "CaseWorkspaceResponse",
         "type": "object"
       },
       "CashKind": {
@@ -11967,10 +12091,23 @@
             "items": {
               "$ref": "#/components/schemas/MonthBatchValueItem"
             },
-            "maxItems": 200,
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Items",
             "type": "array"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required with If-Match when editing an existing month.",
+            "title": "Revision Id"
           }
         },
         "required": [
@@ -13757,6 +13894,9 @@
             ],
             "title": "Account Id"
           },
+          "amount_basis": {
+            "$ref": "#/components/schemas/AmountBasis"
+          },
           "as_of_date": {
             "anyOf": [
               {
@@ -13792,9 +13932,28 @@
           "group": {
             "$ref": "#/components/schemas/HoldingGroup"
           },
+          "household_share": {
+            "maxLength": 20,
+            "pattern": "^(0(?:\\.[0-9]{1,18})?|1(?:\\.0{1,18})?)$",
+            "title": "Household Share",
+            "type": "string"
+          },
           "included": {
             "title": "Included",
             "type": "boolean"
+          },
+          "input_amount_krw": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(0|[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Amount Krw"
           },
           "kind": {
             "$ref": "#/components/schemas/AssetKind"
@@ -13846,6 +14005,9 @@
           "owner_member_id",
           "group",
           "included",
+          "input_amount_krw",
+          "household_share",
+          "amount_basis",
           "owned_amount_krw",
           "basis_month",
           "as_of_date",
@@ -13903,6 +14065,10 @@
             "title": "Account Withdrawal Total Available",
             "type": "boolean"
           },
+          "active_card_count": {
+            "title": "Active Card Count",
+            "type": "integer"
+          },
           "as_of_date": {
             "format": "date",
             "title": "As Of Date",
@@ -13931,6 +14097,10 @@
           },
           "obligations": {
             "$ref": "#/components/schemas/LinkedObligationPage"
+          },
+          "plan_count": {
+            "title": "Plan Count",
+            "type": "integer"
           },
           "requires_confirmation": {
             "title": "Requires Confirmation",
@@ -13970,6 +14140,8 @@
           "as_of_date",
           "usage_digest",
           "requires_confirmation",
+          "plan_count",
+          "active_card_count",
           "rules",
           "obligations",
           "cards"
@@ -14323,6 +14495,20 @@
             "title": "Allocation Count",
             "type": "integer"
           },
+          "case_amount_krw": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(0|[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "사건 필터로 조회한 경우 이 사건에 배분된 원수령액",
+            "title": "Case Amount Krw"
+          },
           "cash": {
             "$ref": "#/components/schemas/CashResponse"
           },
@@ -14454,6 +14640,20 @@
             },
             "title": "Allocations",
             "type": "array"
+          },
+          "case_amount_krw": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(0|[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "사건 필터로 조회한 경우 이 사건에 배분된 원수령액",
+            "title": "Case Amount Krw"
           },
           "cash": {
             "$ref": "#/components/schemas/CashResponse"
@@ -14780,6 +14980,29 @@
             "title": "Category",
             "type": "string"
           },
+          "check_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Id"
+          },
+          "check_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Version"
+          },
           "checked": {
             "title": "Checked",
             "type": "boolean"
@@ -14886,6 +15109,8 @@
           "due_date",
           "due_day",
           "checked",
+          "check_id",
+          "check_version",
           "paid_on",
           "checked_by_member_id"
         ],
@@ -15446,6 +15671,18 @@
       "PlanPaidCheckInput": {
         "additionalProperties": false,
         "properties": {
+          "check_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Id"
+          },
           "month": {
             "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
             "title": "Month",
@@ -15472,6 +15709,29 @@
       },
       "PlanPaidCheckResponse": {
         "properties": {
+          "check_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Id"
+          },
+          "check_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Version"
+          },
           "checked": {
             "title": "Checked",
             "type": "boolean"
@@ -15515,6 +15775,8 @@
           "rule_id",
           "period_month",
           "checked",
+          "check_id",
+          "check_version",
           "paid_on",
           "checked_by_member_id"
         ],
@@ -20053,6 +20315,26 @@
       },
       "post": {
         "operationId": "createAccount",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -22685,6 +22967,26 @@
       },
       "post": {
         "operationId": "createAppliance",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -25555,6 +25857,26 @@
       },
       "post": {
         "operationId": "createAsset",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -29600,6 +29922,26 @@
       },
       "post": {
         "operationId": "createCard",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -32167,6 +32509,26 @@
       },
       "post": {
         "operationId": "createConsumable",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -36752,6 +37114,36 @@
               "title": "Month",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "check_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Check Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "title": "If-Match",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -36865,6 +37257,33 @@
               "format": "uuid",
               "title": "Plan Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -37978,6 +38397,39 @@
               "minimum": 1,
               "title": "Months",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ownership_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/OwnershipKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ownership Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "owner_member_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Owner Member Id"
             }
           }
         ],
@@ -41824,6 +42276,24 @@
         "operationId": "createInsuranceCase",
         "parameters": [
           {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
             "description": "가족 선택과 전체 감사 이력을 지원하는 클라이언트는 1. 권한 증명이 아닙니다.",
             "in": "header",
             "name": "X-SallimBook-People",
@@ -43670,6 +44140,142 @@
           }
         },
         "summary": "Case Summary",
+        "tags": [
+          "insurance-events"
+        ]
+      }
+    },
+    "/api/v1/insurance/cases/{case_id}/workspace": {
+      "get": {
+        "description": "One read-only snapshot. Each cursor continues at its existing collection route.",
+        "operationId": "insuranceCaseWorkspace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseWorkspaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Case Workspace",
         "tags": [
           "insurance-events"
         ]
@@ -48332,6 +48938,24 @@
       "post": {
         "operationId": "createInsurancePolicy",
         "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
           {
             "description": "가족 선택과 전체 감사 이력을 지원하는 클라이언트는 1. 권한 증명이 아닙니다.",
             "in": "header",

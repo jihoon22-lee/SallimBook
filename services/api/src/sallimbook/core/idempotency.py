@@ -114,7 +114,9 @@ def run_idempotent(
         raise ValueError("Operation must be a fixed server-defined identifier")
     digest = payload_hash(payload)
     new_id = uuid4()
-    inserted = session.scalar(
+    # A fresh INSERT already owns its row. Returning it saves a round trip
+    # without changing the unique reservation or the lock on a replay.
+    record = session.scalar(
         insert(IdempotencyRecord)
         .values(
             id=new_id,
@@ -126,25 +128,25 @@ def run_idempotent(
             state="pending",
         )
         .on_conflict_do_nothing(index_elements=["actor_id", "operation", "key"])
-        .returning(IdempotencyRecord.id)
-    )
-    record = session.scalar(
-        select(IdempotencyRecord)
-        .where(
-            IdempotencyRecord.actor_id == principal.user_id,
-            IdempotencyRecord.household_id == principal.household_id,
-            IdempotencyRecord.operation == operation,
-            IdempotencyRecord.key == key,
-        )
-        .with_for_update()
+        .returning(IdempotencyRecord)
     )
     if record is None:
-        raise DomainError("IDEMPOTENCY_CONFLICT", "재시도 식별자를 다시 확인해 주세요.", 409)
-    if record.request_hash != digest:
-        raise DomainError(
-            "IDEMPOTENCY_CONFLICT", "같은 식별자로 다른 내용을 보낼 수 없습니다.", 409
+        record = session.scalar(
+            select(IdempotencyRecord)
+            .where(
+                IdempotencyRecord.actor_id == principal.user_id,
+                IdempotencyRecord.household_id == principal.household_id,
+                IdempotencyRecord.operation == operation,
+                IdempotencyRecord.key == key,
+            )
+            .with_for_update()
         )
-    if inserted is None:
+        if record is None:
+            raise DomainError("IDEMPOTENCY_CONFLICT", "재시도 식별자를 다시 확인해 주세요.", 409)
+        if record.request_hash != digest:
+            raise DomainError(
+                "IDEMPOTENCY_CONFLICT", "같은 식별자로 다른 내용을 보낼 수 없습니다.", 409
+            )
         if record.state != "completed":
             raise DomainError("OPERATION_IN_PROGRESS", "진행 중인 요청을 다시 확인해 주세요.", 409)
         return IdempotentResult(

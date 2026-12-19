@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, Query, Response
 
 from sallimbook.core.name_search import NameQuery
+from sallimbook.core.registration import OptionalCreateKey, register_once
 from sallimbook.homecare import service
 from sallimbook.homecare.models import Appliance, ApplianceConsumable, Consumable
 from sallimbook.homecare.order_router import router as order_router
@@ -125,8 +126,17 @@ def create_appliance(
     principal: PrincipalDependency,
     session: SessionDependency,
     response: Response,
+    idempotency_key: OptionalCreateKey = None,
 ):
-    result = service.create_appliance(session, principal, payload)
+    result = register_once(
+        session,
+        principal,
+        "appliance",
+        idempotency_key,
+        payload,
+        lambda tx: service.create_appliance(tx, principal, payload),
+        service.get_appliance,
+    )
     return _metadata(response, result, f"/api/v1/appliances/{result.id}")
 
 
@@ -190,8 +200,17 @@ def create_consumable(
     principal: PrincipalDependency,
     session: SessionDependency,
     response: Response,
+    idempotency_key: OptionalCreateKey = None,
 ):
-    result = service.create_consumable(session, principal, payload)
+    result = register_once(
+        session,
+        principal,
+        "consumable",
+        idempotency_key,
+        payload,
+        lambda tx: service.create_consumable(tx, principal, payload),
+        service.get_consumable,
+    )
     return _metadata(response, result, f"/api/v1/consumables/{result.id}")
 
 

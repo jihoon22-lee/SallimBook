@@ -57,7 +57,7 @@ def require_registration_transport(request: Request) -> None:
         require_native_transport(request)
 
 
-def get_principal(request: Request, session: SessionDependency) -> Principal:
+def authenticate_request(request: Request, session: SessionDependency) -> Principal:
     cookie = request.cookies.get(SESSION_COOKIE)
     authorization = request.headers.get("authorization")
     if cookie and authorization:
@@ -80,7 +80,19 @@ def get_principal(request: Request, session: SessionDependency) -> Principal:
     raise DomainError("UNAUTHENTICATED", "로그인이 필요합니다.", 401)
 
 
+def get_principal(request: Request, session: SessionDependency) -> Principal:
+    principal = authenticate_request(request, session)
+    # Authentication and the independent session touch are complete. All subsequent
+    # domain reads share a single snapshot, even for simple, single-row endpoints.
+    if request.method in {"GET", "HEAD"} and not session.in_transaction():
+        session.connection(
+            execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True}
+        )
+    return principal
+
+
 PrincipalDependency = Annotated[Principal, Depends(get_principal)]
+CsrfPrincipalDependency = Annotated[Principal, Depends(authenticate_request)]
 
 
 def request_source(request: Request) -> str:
