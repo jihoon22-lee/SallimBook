@@ -99,12 +99,23 @@ const page = await browser.newPage({
 });
 page.setDefaultTimeout(16000);
 page.on("pageerror", () => errors.push(stage));
-await page.route("**/*", (route) =>
-  handle(route).catch(() => {
+// A successful mutation can start several background refetches. Keep the
+// Python pipe open until each request already sent has consumed its reply.
+const routes = new Set();
+let finishing = false;
+await page.route("**/*", async (route) => {
+  if (finishing) return route.abort();
+  const task = handle(route);
+  routes.add(task);
+  try {
+    await task;
+  } catch {
     errors.push(stage);
-    return route.abort();
-  }),
-);
+    await route.abort();
+  } finally {
+    routes.delete(task);
+  }
+});
 const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
 const goto = (path) => page.goto(origin + path);
 const visible = (text) =>
@@ -542,6 +553,9 @@ try {
     planning,
     orders,
   }[scenario]();
+  finishing = true;
+  await Promise.allSettled([...routes]);
+  expect(pending.size).toBe(0);
   expect(errors).toEqual([]);
   ok = true;
 } catch (error) {
@@ -558,7 +572,9 @@ try {
       .map((r) => r.status)
       .join(",");
 } finally {
+  finishing = true;
+  await Promise.allSettled([...routes]);
   await browser.close();
   send({ done: true, stage, ok });
-  input.close();
+  // The parent closes stdin after reading the terminal frame.
 }
