@@ -1,15 +1,12 @@
-// Test-APK-only booleans. Never return DOM text, HTML, values, URLs or API data.
-// route, main, assets, care, login link, asset alert, care alert,
-// empty holdings, care selector, empty care. The original success predicate is separate.
+// Fixed flags only. Never return DOM text, HTML, URLs, form values, or API data.
 (() => {
-  const main = document.querySelector('#main-content');
-  const assets = main?.querySelector('section[aria-label="저장된 자산 금액"]');
-  const care = main?.querySelector('section[aria-labelledby="consumables-title"]');
-  return [location.pathname === '/', !!main, !!assets, !!care,
-    !!main?.querySelector('a[href="/login"]'),
-    !!assets?.querySelector('[role="alert"]'), !!care?.querySelector('[role="alert"]'),
-    !!assets && assets.textContent.includes('아직 합계에 넣을 자산·계좌가 없어요.'),
-    !!care?.querySelector('select'),
-    !!care && care.textContent.includes('사용 중인 가전과 소모품 연결이 없어요.')
-  ].map((value) => value ? '1' : '0').join('');
+  const main = document.querySelector('main');
+  const text = main?.textContent || '';
+  return [
+    location.pathname === '/', !!main, text.includes('우리 집 순자산'),
+    text.includes('현재 예상 수입'), location.pathname === '/login',
+    !!document.querySelector('[role="alert"]'), location.pathname === '/onboarding',
+    text.includes('지출 계획 & 여유'), text.includes('오늘 챙길 일'),
+    text.includes('우리 집 최근 활동')
+  ].map(flag => flag ? '1' : '0').join('');
 })();

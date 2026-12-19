@@ -8,7 +8,6 @@ import { ThemeProvider } from "../shared/ThemeProvider";
 import { ToastProvider } from "../shared/ToastProvider";
 import { MonthProvider } from "../shared/MonthContext";
 import { AuthProvider, useAuth } from "../features/auth/AuthProvider";
-import { LockedScreen, LoginPage, OnboardingPage } from "../features/auth/AuthPages";
 import { HomePage } from "../features/dashboard/HomePage";
 import { ErrorBanner, PageSkeleton } from "../shared/Skeleton";
 import { errorMessageKo } from "../platform/api";
@@ -21,6 +20,15 @@ import {
 } from "../platform/navigation";
 
 // Route-level code splitting for secondary screens
+const LoginPage = lazy(() =>
+  import("../features/auth/AuthPages").then((module) => ({ default: module.LoginPage })),
+);
+const OnboardingPage = lazy(() =>
+  import("../features/auth/AuthPages").then((module) => ({ default: module.OnboardingPage })),
+);
+const LockedScreen = lazy(() =>
+  import("../features/auth/AuthPages").then((module) => ({ default: module.LockedScreen })),
+);
 const AssetsPage = lazy(() =>
   import("../features/assets/AssetsPage").then((m) => ({ default: m.AssetsPage })),
 );
@@ -41,11 +49,14 @@ const HomecarePage = lazy(() =>
 const AnnualReportPage = lazy(() =>
   import("../features/reports/AnnualReportPage").then((m) => ({ default: m.AnnualReportPage })),
 );
+const DataReviewPage = lazy(() =>
+  import("../features/household/DataReviewPage").then((m) => ({ default: m.DataReviewPage })),
+);
 const MorePage = lazy(() =>
   import("../features/household/MoreAndSettingsPages").then((m) => ({ default: m.MorePage })),
 );
 const SettingsPage = lazy(() =>
-  import("../features/household/MoreAndSettingsPages").then((m) => ({ default: m.SettingsPage })),
+  import("../features/household/SettingsPage").then((m) => ({ default: m.SettingsPage })),
 );
 const ActivityPage = lazy(() =>
   import("../features/household/MoreAndSettingsPages").then((m) => ({ default: m.ActivityPage })),
@@ -218,6 +229,7 @@ function AppRoutes() {
             />
 
             <Route path="/reports/annual" element={<AnnualReportPage />} />
+            <Route path="/more/review" element={<DataReviewPage />} />
             <Route path="/more" element={<MorePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/settings/*" element={<SettingsPage />} />
@@ -241,7 +253,9 @@ export function App() {
         <ToastProvider>
           <AuthProvider>
             <MonthProvider>
-              <AppRoutes />
+              <Suspense fallback={<PageSkeleton />}>
+                <AppRoutes />
+              </Suspense>
             </MonthProvider>
           </AuthProvider>
         </ToastProvider>

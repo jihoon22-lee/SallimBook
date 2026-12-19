@@ -4,4 +4,13 @@
     <string name="title_activity_main">SallimBook</string>
     <string name="package_name">io.github.jihoon22lee.sallimbook</string>
     <string name="custom_url_scheme">io.github.jihoon22lee.sallimbook</string>
+    <string name="widget_hide">숨기기</string>
+    <string name="widget_sync">앱을 열어 동기화하세요</string>
+    <string name="widget_margin">월 여유 -</string>
+    <string name="widget_clear">오늘 챙길 일 없음</string>
+    <string name="webview_unavailable">안전한 앱 연결을 시작할 수 없어요. Android System WebView를 업데이트한 후 앱을 다시 열어 주세요.</string>
+    <string name="invite_display">받는 사람이 자신의 네이티브 초대 수락 화면에 직접 입력해 주세요.\n최대 30초 후 또는 화면에서 벗어나면 코드를 지웁니다.</string>
+    <string name="invite_timeout">초대 코드는 최대 30초 동안 이 화면에서 확인할 수 있어요.</string>
+    <string name="passkey_invite">초대 코드를 최대 30초 동안 확인할 수 있어요. 받는 사람이 자신의 네이티브 화면에 직접 입력해 주세요.</string>
+    <string name="passkey_revoke">대상 %1$s\n아래 버튼으로 이 항목의 해제를 확인해 주세요.</string>
 </resources>

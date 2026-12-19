@@ -21,6 +21,7 @@ export async function invalidateInsurance(
 ): Promise<void> {
   await Promise.all([
     qc.invalidateQueries({ queryKey: ["insurance"] }),
+    qc.invalidateQueries({ queryKey: ["income"] }),
     qc.invalidateQueries({ queryKey: ["overview"] }),
     qc.invalidateQueries({ queryKey: ["annual-report"] }),
     qc.invalidateQueries({ queryKey: ["activity"] }),

@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import java.util.WeakHashMap
 
 /**
@@ -58,7 +59,10 @@ internal class AppLockController private constructor(private val app: Applicatio
     fun configure(enabled: Boolean, graceMillis: Long): Boolean {
         val clamped = graceMillis.coerceIn(60_000L, 300_000L)
         if (!policy.configure(enabled, clamped)) return false
-        prefs.edit().putBoolean(KEY_ENABLED, enabled).putLong(KEY_GRACE_MS, clamped).apply()
+        prefs.edit {
+            putBoolean(KEY_ENABLED, enabled)
+            putLong(KEY_GRACE_MS, clamped)
+        }
         changed()
         return true
     }
@@ -164,6 +168,8 @@ internal class AppLockController private constructor(private val app: Applicatio
 
 /** Install before any Activity can expose a WebView or dispatch an auth request. */
 class SallimBookApplication : Application() {
+    internal val authSession by lazy { NativeAuthSession(this) }
+
     override fun onCreate() {
         super.onCreate()
         AppLockController.get(this)

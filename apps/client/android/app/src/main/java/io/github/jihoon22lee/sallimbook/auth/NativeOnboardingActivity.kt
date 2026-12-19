@@ -17,6 +17,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import androidx.appcompat.widget.AppCompatEditText
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -104,7 +105,7 @@ class NativeOnboardingActivity : AppCompatActivity() {
         }
         fun field(caption: String, secret: Boolean, numeric: Boolean = false, limit: Int = 256): Pair<TextView, EditText> {
             val title = label(caption)
-            val input = object : EditText(this) {
+            val input = object : AppCompatEditText(this) {
                 override fun onTextContextMenuItem(id: Int): Boolean = false
             }.apply {
                 id = View.generateViewId(); title.labelFor = id; setSingleLine(true)

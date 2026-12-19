@@ -41,6 +41,13 @@ class SecureBridgeWebViewTest {
         assertNull(view.url)
     }
 
+    @Test fun unexpectedLegacyNameAlsoFailsClosed() = onWebView { view ->
+        view.loadUrl("https://localhost/")
+        view.addJavascriptInterface(LegacyInterface(), "unexpectedLegacyName")
+        assertFalse(view.activate())
+        assertFalse(view.isBoundaryReady)
+    }
+
     @Test fun fallbackAfterQueuedNavigationStillFailsClosed() = onWebView { view ->
         view.loadUrl("https://localhost/", mutableMapOf("Accept" to "text/html"))
         view.addJavascriptInterface(LegacyInterface(), "androidBridge")

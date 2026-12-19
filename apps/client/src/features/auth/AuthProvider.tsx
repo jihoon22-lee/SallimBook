@@ -1,3 +1,5 @@
+import { setRemindersOptedIn } from "../../platform/navigation";
+import { setCachedSession } from "../../platform/writePolicy";
 import {
   createContext,
   useCallback,
@@ -57,6 +59,12 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+async function prepareMember(member: Member) {
+  await hydrateOfflineCache(member.household_id);
+  await saveOfflineMember(member);
+  setCachedSession(false);
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>(() => ({
@@ -144,6 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (locked) return false;
     const cached = await loadOfflineMember();
     if (!cached || !mounted.current) return false;
+    setCachedSession(true);
     await hydrateOfflineCache(cached.household_id);
     if (!mounted.current) return false;
     setState({ status: "authenticated", member: cached as Member, offline: true });
@@ -191,15 +200,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const currentMember = await apiCall(() => apiClient.GET("/api/v1/me"));
         if (!mounted.current) return;
 
-        if (!isNativeAuth()) {
-          const csrf = await apiCall(() => apiClient.GET("/api/v1/auth/web/csrf")).catch(
-            () => null,
-          );
-          if (csrf?.csrf_token) setWebCsrfToken(csrf.csrf_token);
-        }
-
-        await hydrateOfflineCache(currentMember.household_id);
-        await saveOfflineMember(currentMember);
+        // CSRF is issued lazily by the common adapter on the first write.
+        await prepareMember(currentMember);
         if (!mounted.current) return;
         setState({ status: "authenticated", member: currentMember, offline: false });
       } catch (err) {
@@ -295,8 +297,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }),
     );
     setWebCsrfToken(res.csrf_token);
-    void saveOfflineMember(res.member);
-    await hydrateOfflineCache();
+    await prepareMember(res.member);
     setState({ status: "authenticated", member: res.member, offline: false });
   }, []);
 
@@ -314,15 +315,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }),
     );
     setWebCsrfToken(res.csrf_token);
-    void saveOfflineMember(res.member);
-    await hydrateOfflineCache();
+    await prepareMember(res.member);
     setState({ status: "authenticated", member: res.member, offline: false });
   }, []);
 
   const setupHouseholdWeb = useCallback(async (input: components["schemas"]["SetupRequest"]) => {
     const res = await apiCall(() => apiClient.POST("/api/v1/auth/web/setup", { body: input }));
     setWebCsrfToken(res.csrf_token);
-    void saveOfflineMember(res.member);
+    await prepareMember(res.member);
     setState({ status: "authenticated", member: res.member, offline: false });
   }, []);
 
@@ -330,7 +330,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (input: components["schemas"]["ConnectionRequest"]) => {
       const res = await apiCall(() => apiClient.POST("/api/v1/auth/web/connect", { body: input }));
       setWebCsrfToken(res.csrf_token);
-      void saveOfflineMember(res.member);
+      await prepareMember(res.member);
       setState({ status: "authenticated", member: res.member, offline: false });
     },
     [],
@@ -368,6 +368,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       if (isNativeAuth()) {
         await nativeAuth.logout();
+        setRemindersOptedIn(false);
       } else {
         await apiCall(() => apiClient.POST("/api/v1/auth/web/logout")).catch(() => {});
       }

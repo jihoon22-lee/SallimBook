@@ -36,16 +36,12 @@ internal object NativeAccessLifetime {
  * - Only refresh token rotation is serialized via `refreshLock`
  * - Tokens stay exclusively in native memory / Android Keystore (`RefreshStore`)
  */
-internal class NativeAuthSession private constructor(context: Context) {
+internal class NativeAuthSession(private val app: SallimBookApplication) {
     companion object {
-        @Volatile private var instance: NativeAuthSession? = null
-
-        fun get(context: Context): NativeAuthSession = instance ?: synchronized(this) {
-            instance ?: NativeAuthSession(context.applicationContext).also { instance = it }
-        }
+        fun get(context: Context): NativeAuthSession =
+            (context.applicationContext as SallimBookApplication).authSession
     }
 
-    private val app = context.applicationContext
     private val origin = AuthPolicy.apiOrigin(BuildConfig.SALLIMBOOK_API_ORIGIN)
     val available = origin != null && (app.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) == 0
     private val executor = Executors.newFixedThreadPool(6) { task ->

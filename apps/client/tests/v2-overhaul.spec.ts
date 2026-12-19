@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
@@ -360,7 +361,16 @@ async function mockV2Api(page: Page) {
           409,
         );
       }
-      const body = req.postDataJSON() as { account_number?: string | null };
+      const body = req.postDataJSON() as {
+        account_number?: string | null;
+        asset?: { name: string; version: number };
+      };
+      if (body.asset) {
+        if (body.asset.version !== mgAssetVersion)
+          return json({ error: { code: "VERSION_CONFLICT" } }, 409);
+        mgAccountName = body.asset.name;
+        mgAssetVersion++;
+      }
       if ("account_number" in body) mgAccountNumber = body.account_number ?? null;
       mgAccountVersion += 1;
       return json({
@@ -561,6 +571,13 @@ async function mockV2Api(page: Page) {
       });
     }
 
+    if (path === "/api/v1/expense-plan-summary") return json({ combined_known_krw: "320000" });
+    if (path === "/api/v1/income/summary")
+      return json({
+        totals: { earned_net_krw: "0", insurance_net_krw: "0", net_inflow_krw: "0" },
+        members: [],
+        expected: { known_amount_krw: "0", unknown_count: 0, members: [] },
+      });
     if (path === "/api/v1/expense-plans") {
       return json({
         items: [
@@ -574,6 +591,12 @@ async function mockV2Api(page: Page) {
             versions: [
               {
                 id: "pv-1",
+                effective_from: "2024-01-01",
+                effective_until: null,
+                monthly_equivalent_krw: "320000",
+                budget_treatment: "included",
+                tracking_mode: "plan_only",
+                plan_kind: "recurring",
                 title: "아파트 관리비",
                 category: "주거·관리비",
                 economic_type: "expense",
@@ -614,6 +637,8 @@ async function mockV2Api(page: Page) {
             due_date: "2026-12-25",
             due_day: 25,
             checked: calendarChecked,
+            check_id: calendarChecked ? "00000000-0000-4000-8000-000000000678" : null,
+            check_version: calendarChecked ? 1 : null,
             paid_on: calendarChecked ? "2026-12-01" : null,
             checked_by_member_id: calendarChecked ? MEMBER_ME.member_id : null,
           },
@@ -698,6 +723,9 @@ async function mockV2Api(page: Page) {
       });
     }
 
+    // Exercise compatibility with a server exposing only the original collections.
+    if (path === `/api/v1/insurance/cases/${CASE_ID}/workspace`)
+      return json({ error: { code: "NOT_FOUND", message: "기존 경로 사용" } }, 404);
     if (path === `/api/v1/insurance/cases/${CASE_ID}`) {
       return json({
         id: CASE_ID,
@@ -821,7 +849,14 @@ async function mockV2Api(page: Page) {
     }
 
     if (path === `/api/v1/appliance-consumables/${LINK_ID}/replacements` && method === "POST") {
-      return json({ id: REPLACEMENT_ID, stock_version: 4 }, 201);
+      return json(
+        {
+          id: "00000000-0000-4000-8000-000000000898",
+          replacement_id: REPLACEMENT_ID,
+          stock_version: 4,
+        },
+        201,
+      );
     }
 
     if (
@@ -1269,4 +1304,87 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     await expect(page.getByText(/마감 저장했어요/)).toBeVisible();
     expect(confirmedMonth).toBe(true);
   });
+});
+
+// Exercise the actual test-APK predicates against React. The device job separately
+// verifies native forms, local session state and the HTTPS connection.
+test("Android onboarding probes follow login, cancellation and the authenticated home", async ({
+  page,
+}) => {
+  const asset = (name: string) =>
+    readFileSync(`android/app/src/androidTest/assets/sallimbook_cloud_${name}.js`, "utf8");
+  const setup = asset("setup");
+  const home = asset("authenticated_home");
+  await mockV2Api(page);
+  await page.addInitScript(() => {
+    let attempts = 0;
+    let authenticated = false;
+    const methods = [
+      "getAppLock",
+      "getSession",
+      "getSetupStatus",
+      "createHousehold",
+      "apiRequest",
+      "cancelApiRequest",
+      "updateWidgetData",
+      "getNotificationPermission",
+      "scheduleReminders",
+      "removeListener",
+    ].map((name) => ({ name, rtype: "promise" }));
+    Object.assign(window, {
+      CapacitorCustomPlatform: { name: "android" },
+      Capacitor: {
+        PluginHeaders: [{ name: "SallimBookAuth", methods: [...methods, { name: "addListener" }] }],
+        nativeCallback: () => "synthetic-listener",
+        nativePromise: async (
+          _: string,
+          method: string,
+          options: { path: string; method: string; headers: Record<string, string> },
+        ) => {
+          const success = (value: unknown) => ({ ok: true, value });
+          if (method === "getSession") return success({ available: true, authenticated });
+          if (method === "getAppLock")
+            return success({ enabled: false, locked: false, graceMillis: 60000 });
+          if (method === "getSetupStatus") return success({ available: !authenticated });
+          if (method === "createHousehold") {
+            authenticated = ++attempts === 2;
+            return success({ status: authenticated ? "authenticated" : "cancelled" });
+          }
+          if (method === "apiRequest") {
+            if (!authenticated || options.method !== "GET")
+              throw new Error("Unexpected test request");
+            const response = await fetch(options.path, { headers: options.headers });
+            return success({
+              status: response.status,
+              headers: { "content-type": "application/json" },
+              bodyText: await response.text(),
+            });
+          }
+          return success({});
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/login$/);
+  expect(await page.evaluate(home)).toBe(false);
+  const start = page.getByRole("button", { name: "가계 시작하기" });
+  await page.waitForFunction(`(${setup})(false)`);
+  await expect(start).toBeEnabled();
+  expect(await page.evaluate(`(${setup})(true)`)).toBe(true);
+  await expect(start).toBeEnabled();
+  expect(await page.evaluate(home)).toBe(false);
+  await page.waitForFunction(`(${setup})(false)`);
+  expect(await page.evaluate(`(${setup})(true)`)).toBe(true);
+  await expect(page.getByText("180,000,000원").first()).toBeVisible();
+  expect(await page.evaluate(home)).toBe(true);
+  expect(await page.evaluate(asset("home_state"))).toBe("1111000111");
+  expect(await page.evaluate(asset("care_error"))).toBe("NONE");
+  await page.locator("main").evaluate((main) => {
+    const error = document.createElement("div");
+    error.setAttribute("role", "alert");
+    main.append(error);
+  });
+  expect(await page.evaluate(home)).toBe(false);
+  expect(await page.evaluate(asset("care_error"))).toBe("OTHER");
 });

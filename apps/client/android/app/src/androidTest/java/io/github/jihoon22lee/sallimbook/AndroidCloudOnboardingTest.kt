@@ -52,7 +52,7 @@ class AndroidCloudOnboardingTest {
 
     // Public fixed labels only. Never attach Throwable, view hierarchy, ID or input to failure.
     private enum class CloudStage {
-        FIXTURE_ORIGIN, EMPTY_SESSION, MAIN_LAUNCH, PREDICATE_ASSET, INITIAL_CURTAIN, INITIAL_DOCUMENT,
+        FIXTURE_ORIGIN, EMPTY_SESSION, MAIN_LAUNCH, PREDICATE_ASSET, INITIAL_SIGNED_OUT, INITIAL_DOCUMENT,
         ANONYMOUS_REJECTED, SETUP_AVAILABLE, OPEN_CANCEL_FORM, CANCEL_FORM, CANCEL_SCROLL, CANCEL_CLICK,
         CANCEL_RETURN, SECOND_SETUP_AVAILABLE,
         CANCELLED_SESSION_EMPTY, OPEN_SETUP_FORM, SUBMIT_EMPTY, INVALID_INPUT,
@@ -518,32 +518,35 @@ class AndroidCloudOnboardingTest {
             val authenticatedHome = at(CloudStage.PREDICATE_ASSET) {
                 instrumentation.context.assets.open("sallimbook_cloud_authenticated_home.js").bufferedReader().use { it.readText() }
             }
-            at(CloudStage.INITIAL_CURTAIN) {
-                awaitState("locked native initial curtain") {
+            val setup = at(CloudStage.PREDICATE_ASSET) {
+                instrumentation.context.assets.open("sallimbook_cloud_setup.js").bufferedReader().use { it.readText() }
+            }
+            at(CloudStage.INITIAL_SIGNED_OUT) {
+                awaitState("v2 starts signed out with optional app lock disabled") {
                     resumed() === main && main.hasWindowFocus() && main.secureBridgeReady &&
-                        AppLockController.get(context).locked && !NativeAuthSession.get(context).hasLocalSession() &&
-                        label(main.window.decorView, "SallimBook · 시작")?.isShown == true
+                        !AppLockController.get(context).enabled && !AppLockController.get(context).locked &&
+                        !NativeAuthSession.get(context).hasLocalSession()
                 }
             }
             at(CloudStage.INITIAL_DOCUMENT) {
-                awaitWebState("bundled initial document", main,
-                    "Boolean(document.readyState === 'complete' && location.pathname === '/')")
+                awaitWebState("bundled native login", main,
+                    "Boolean(document.readyState === 'complete' && location.pathname === '/login')")
             }
             at(CloudStage.ANONYMOUS_REJECTED) { assertFalse(evaluateBoolean(main, authenticatedHome)) }
-            at(CloudStage.SETUP_AVAILABLE) { readyControl(main, "처음 시작하기") }
-            val firstForm = at(CloudStage.OPEN_CANCEL_FORM) {
-                click(main, "처음 시작하기"); awaitActivity(NativeOnboardingActivity::class.java)
+            fun awaitSetup() = awaitWebState("React onboarding", main, "($setup)(false)")
+            fun openForm(): Activity {
+                assertTrue(evaluateBoolean(main, "($setup)(true)"))
+                return awaitActivity(NativeOnboardingActivity::class.java)
             }
+            at(CloudStage.SETUP_AVAILABLE) { awaitSetup() }
+            val firstForm = at(CloudStage.OPEN_CANCEL_FORM) { openForm() }
             val close = at(CloudStage.CANCEL_FORM) { readyControl(firstForm, "닫기") }
             at(CloudStage.CANCEL_SCROLL) { scrollIntoView(firstForm, close) }
             at(CloudStage.CANCEL_CLICK) { interaction(firstForm, close) { target(firstForm, close).perform(click()) } }
             at(CloudStage.CANCEL_RETURN) { assertTrue(awaitActivity(MainActivity::class.java) === main) }
             at(CloudStage.CANCELLED_SESSION_EMPTY) { assertFalse(NativeAuthSession.get(context).hasLocalSession()) }
-            // Returning to MainActivity refreshes setup status asynchronously.
-            at(CloudStage.SECOND_SETUP_AVAILABLE) { readyControl(main, "처음 시작하기") }
-            val form = at(CloudStage.OPEN_SETUP_FORM) {
-                click(main, "처음 시작하기"); awaitActivity(NativeOnboardingActivity::class.java)
-            }
+            at(CloudStage.SECOND_SETUP_AVAILABLE) { awaitSetup() }
+            val form = at(CloudStage.OPEN_SETUP_FORM) { openForm() }
             at(CloudStage.SUBMIT_EMPTY) { click(form, "가계 만들고 시작") }
             at(CloudStage.INVALID_INPUT) {
                 awaitState("invalid input rejected") {

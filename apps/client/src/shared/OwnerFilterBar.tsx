@@ -1,3 +1,4 @@
+import { allPages } from "./pages";
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
 import { apiCall, apiClient } from "../platform/api";
@@ -13,10 +14,12 @@ export function useHouseholdPeople(enabled = true) {
     enabled,
     staleTime: 5 * 60_000,
     queryFn: async () => {
-      const res = await apiCall(() =>
-        apiClient.GET("/api/v1/household/people", {
-          params: { query: { limit: 100 } },
-        }),
+      const res = await allPages((cursor) =>
+        apiCall(() =>
+          apiClient.GET("/api/v1/household/people", {
+            params: { query: { cursor, limit: 100 } },
+          }),
+        ),
       );
       return res.items;
     },

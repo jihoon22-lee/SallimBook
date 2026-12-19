@@ -44,6 +44,14 @@ export function consumeModalBackHandler(): boolean {
   return true;
 }
 
+const reminderSubscribers = new Set<() => void>();
+export function subscribeReminders(listener: () => void) {
+  reminderSubscribers.add(listener);
+  return () => {
+    reminderSubscribers.delete(listener);
+  };
+}
+
 const REMINDERS_OPT_IN_KEY = "sallimbook_reminders_enabled";
 
 /** Canonical reminder opt-in reader accepting both legacy "1" and "true". */
@@ -59,6 +67,7 @@ export function isRemindersOptedIn(): boolean {
 export function setRemindersOptedIn(enabled: boolean): void {
   try {
     window.localStorage.setItem(REMINDERS_OPT_IN_KEY, enabled ? "true" : "false");
+    reminderSubscribers.forEach((fn) => fn());
   } catch {
     // ignore storage errors
   }

@@ -1,4 +1,9 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { apiCall, apiClient } from "../platform/api";
+import { isNativeAuth, nativeAuth } from "../platform/nativeAuth";
+import { isRemindersOptedIn, subscribeReminders } from "../platform/navigation";
+import { reminderItems } from "../platform/reminders";
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { NavLink, Link, useLocation } from "react-router";
 import {
@@ -19,12 +24,17 @@ import {
   Settings,
 } from "lucide-react";
 import { useMonth } from "../shared/MonthContext";
-import { formatMonthKo, formatRelativeKo } from "../shared/format";
+import { currentMonthSeoul, formatMonthKo, formatRelativeKo } from "../shared/format";
 import { useTheme } from "../shared/ThemeProvider";
-import { GlobalSearchModal } from "../shared/GlobalSearchModal";
+
 import { useOnlineStatus } from "../platform/offlineCache";
-import { getLastSyncedAt, subscribeLastSyncedAt } from "./queryClient";
+import { writeAttempts } from "../platform/writePolicy";
+import { queryClient, getLastSyncedAt, subscribeLastSyncedAt } from "./queryClient";
 import { useAuth } from "../features/auth/AuthProvider";
+
+const GlobalSearchModal = lazy(() =>
+  import("../shared/GlobalSearchModal").then((module) => ({ default: module.GlobalSearchModal })),
+);
 
 const PRIMARY_TABS = [
   { to: "/", label: "홈", icon: Home, match: (p: string) => p === "/" },
@@ -84,12 +94,33 @@ function OfflineBanner() {
   );
 }
 
+function useDailyReminders(online: boolean) {
+  const optedIn = useSyncExternalStore(subscribeReminders, isRemindersOptedIn);
+  const enabled = online && isNativeAuth() && optedIn;
+  const month = currentMonthSeoul();
+  const summary = useQuery({
+    enabled,
+    queryKey: ["overview", month],
+    queryFn: () =>
+      apiCall(() => apiClient.GET("/api/v1/household-overview", { params: { query: { month } } })),
+  });
+  useEffect(() => {
+    if (enabled && summary.data && !summary.isFetching && summary.isSuccess) {
+      void nativeAuth.scheduleReminders(reminderItems(summary.data)).catch(() => {
+        /* Retry at the next successful refresh. */
+      });
+    }
+  }, [enabled, summary.data, summary.isFetching, summary.isSuccess]);
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
-  const { member } = useAuth();
+  const { member, state } = useAuth();
+  const pendingWrites = useSyncExternalStore(writeAttempts.subscribe, writeAttempts.pending);
   const { month, prevMonth, nextMonth } = useMonth();
   const { mode, setMode } = useTheme();
-  const online = useOnlineStatus();
+  const online = useOnlineStatus() && !(state.status === "authenticated" && state.offline);
+  useDailyReminders(online);
   const [searchOpen, setSearchOpen] = useState(false);
 
   // Cmd+K / Ctrl+K shortcut for global search
@@ -274,6 +305,31 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           {!online && <OfflineBanner />}
+          {online && pendingWrites > 0 && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-2 bg-[var(--warning-soft)] p-3 text-xs text-[var(--warning)]"
+            >
+              <span>
+                저장 결과를 확인하지 못한 요청이 {pendingWrites}건 있어요. 같은 내용으로 다시
+                시도하거나 목록을 확인해 주세요.
+              </span>
+              <button
+                className="sb-btn-secondary"
+                type="button"
+                onClick={() => void queryClient.invalidateQueries()}
+              >
+                목록 갱신
+              </button>
+              <button
+                className="sb-btn-secondary"
+                type="button"
+                onClick={() => writeAttempts.acknowledge()}
+              >
+                모두 확인했어요 · 새 입력 시작
+              </button>
+            </div>
+          )}
         </header>
 
         {/* Page Content */}
@@ -307,7 +363,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </nav>
 
-      <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
+      {searchOpen && (
+        <Suspense fallback={null}>
+          <GlobalSearchModal open onClose={() => setSearchOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

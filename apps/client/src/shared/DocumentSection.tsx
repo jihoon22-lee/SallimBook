@@ -1,5 +1,7 @@
+import { allPages } from "./pages";
 import { useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useWriteMutation } from "./useWriteMutation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
 import { Camera, FileText, Upload, Download, Trash2, Image as ImageIcon } from "lucide-react";
 import {
@@ -49,14 +51,16 @@ export function DocumentSection({
   const { data, isLoading } = useQuery({
     queryKey,
     queryFn: () =>
-      apiCall(() =>
-        apiClient.GET("/api/v1/documents", {
-          params: { query: { target_kind: targetKind, target_id: targetId, limit: 50 } },
-        }),
+      allPages((cursor) =>
+        apiCall(() =>
+          apiClient.GET("/api/v1/documents", {
+            params: { query: { cursor, target_kind: targetKind, target_id: targetId, limit: 50 } },
+          }),
+        ),
       ),
   });
 
-  const deleteMutation = useMutation({
+  const deleteMutation = useWriteMutation({
     mutationFn: async (doc: components["schemas"]["DocumentResponse"]) =>
       apiCall(() =>
         apiClient.POST("/api/v1/documents/{document_id}/delete", {
@@ -256,7 +260,7 @@ export function DocumentSection({
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      disabled={deleteMutation.isPending}
+                      disabled={deleteMutation.disabled}
                       onClick={() => deleteMutation.mutate(doc)}
                       className="rounded-lg bg-[var(--danger)] px-2 py-1 text-xs font-semibold text-white"
                     >
@@ -274,7 +278,7 @@ export function DocumentSection({
                   <button
                     type="button"
                     aria-label={`${doc.original_name} 삭제`}
-                    disabled={deleteMutation.isPending}
+                    disabled={deleteMutation.disabled}
                     onClick={() => setConfirmDeleteId(doc.id)}
                     className="rounded-lg p-2 text-[var(--danger)] hover:bg-[var(--danger-soft)]"
                   >

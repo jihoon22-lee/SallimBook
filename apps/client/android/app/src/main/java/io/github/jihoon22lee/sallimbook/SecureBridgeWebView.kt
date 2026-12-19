@@ -16,15 +16,11 @@ internal class SecureBridgeWebView(context: Context) : CapacitorWebView(context,
         private set
 
     override fun addJavascriptInterface(instance: Any, name: String) {
-        if (name == "androidBridge") {
-            // MessageHandler calls this after a listener registration exception as well as
-            // on unsupported WebViews. Never call super: even a temporary exposure is unsafe.
-            legacyAttempted = true
-            isBoundaryReady = false
-            stopLoading()
-            return
-        }
-        super.addJavascriptInterface(instance, name)
+        // This WebView uses only the origin-aware WebMessageListener. A fallback
+        // or a third-party interface must never be installed, even temporarily.
+        legacyAttempted = true
+        isBoundaryReady = false
+        stopLoading()
     }
 
     override fun loadUrl(url: String) {

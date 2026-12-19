@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
 import { isNativeAuth, nativeAuth } from "../../platform/nativeAuth";
-import { isRemindersOptedIn } from "../../platform/navigation";
 import { useAuth } from "../auth/AuthProvider";
 import { useMonth } from "../../shared/MonthContext";
 import {
@@ -62,32 +61,10 @@ function describeActivity(action: string, entityType: string): string {
   return `${entity}을(를) ${verb}`;
 }
 
-/** Next upcoming 09:00 KST (UTC+9) timestamp in milliseconds. */
-function nextMorningKstMillis(offsetMinutes = 0): number {
-  const now = Date.now();
-  const kstOffsetMs = 9 * 60 * 60 * 1000;
-  const kstNow = new Date(now + kstOffsetMs);
-  const targetUtc = Date.UTC(
-    kstNow.getUTCFullYear(),
-    kstNow.getUTCMonth(),
-    kstNow.getUTCDate(),
-    9,
-    offsetMinutes,
-    0,
-    0,
-  );
-  let targetEpoch = targetUtc - kstOffsetMs;
-  if (targetEpoch <= now + 60_000) {
-    targetEpoch += 24 * 60 * 60 * 1000;
-  }
-  return targetEpoch;
-}
-
 export function HomePage() {
   const { member } = useAuth();
   const { month } = useMonth();
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilterValue>("all");
-  const lastReminderFingerprint = useRef<string | null>(null);
   const currentMonth = currentMonthSeoul();
   const trendsTo = month > currentMonth ? currentMonth : month;
 
@@ -104,11 +81,22 @@ export function HomePage() {
   });
 
   const trendsQuery = useQuery({
-    queryKey: ["trends", trendsTo, 12],
+    queryKey:
+      ownerFilter === "all" ? ["trends", trendsTo, 12] : ["trends", trendsTo, 12, ownerFilter],
     queryFn: () =>
       apiCall(() =>
         apiClient.GET("/api/v1/household-trends", {
-          params: { query: { to: trendsTo, months: 12 } },
+          params: {
+            query: {
+              to: trendsTo,
+              months: 12,
+              ...(ownerFilter === "all"
+                ? {}
+                : ownerFilter === "joint"
+                  ? { ownership_kind: "joint" as const }
+                  : { owner_member_id: ownerFilter }),
+            },
+          },
         }),
       ),
   });
@@ -131,13 +119,17 @@ export function HomePage() {
     }
     return {
       items: matched,
+      oldestBasis: matched
+        .flatMap((it) => (it.included && it.basis_month ? [it.basis_month] : []))
+        .sort()[0],
+      missing: matched.filter((it) => it.included && it.owned_amount_krw == null).length,
       assetsKrw: assets.toString(),
       liabilitiesKrw: liabilities.toString(),
       netAssetsKrw: (assets - liabilities).toString(),
     };
   }, [overview, ownerFilter]);
 
-  // Sync Android Home Screen Widget & Local Reminders only for the current month
+  // Sync Android Home Screen Widget only for the current month
   useEffect(() => {
     if (!overview || !isNativeAuth() || overview.month !== currentMonth) return;
     const dueParts: string[] = [];
@@ -155,45 +147,6 @@ export function HomePage() {
       dueSummary: dueParts.length > 0 ? dueParts.join(" · ") : "오늘 챙길 일 완료",
       updatedLabel: `${formatMonthKo(overview.month)} 기준`,
     });
-
-    const remindersEnabled = isRemindersOptedIn();
-    const reminderItems: Array<{
-      id: string;
-      title: string;
-      body: string;
-      triggerAtMillis: number;
-      route?: string;
-    }> = [];
-    if (remindersEnabled) {
-      const homecareDue =
-        (overview.homecare?.overdue_count ?? 0) + (overview.homecare?.due_soon_count ?? 0);
-      if (homecareDue > 0) {
-        reminderItems.push({
-          id: "homecare-due",
-          title: "살림북 · 소모품 교체 알림",
-          body: `교체가 필요한 소모품이 ${homecareDue}건 있어요.`,
-          triggerAtMillis: nextMorningKstMillis(0),
-          route: "/homecare?tab=due",
-        });
-      }
-      if (overview.insurance.documents_required_count > 0) {
-        reminderItems.push({
-          id: "insurance-docs",
-          title: "살림북 · 보험 청구 서류 확인",
-          body: `서류 보완이 필요한 보험 청구가 ${overview.insurance.documents_required_count}건 있어요.`,
-          triggerAtMillis: nextMorningKstMillis(5),
-          route: "/insurance",
-        });
-      }
-    }
-    const fingerprint = JSON.stringify({
-      enabled: remindersEnabled,
-      items: reminderItems.map((i) => [i.id, i.body]),
-    });
-    if (lastReminderFingerprint.current !== fingerprint) {
-      lastReminderFingerprint.current = fingerprint;
-      void nativeAuth.scheduleReminders(reminderItems);
-    }
   }, [overview, currentMonth]);
 
   if (overviewQuery.isLoading && !overview) {
@@ -276,12 +229,10 @@ export function HomePage() {
     });
   }
 
-  const trendPoints = (trendsQuery.data?.net_assets ?? [])
-    .filter((p) => p.net_assets_krw !== null && p.net_assets_krw !== undefined)
-    .map((p) => ({
-      label: p.month,
-      valueKrw: p.net_assets_krw!,
-    }));
+  const trendPoints = (trendsQuery.data?.net_assets ?? []).map((p) => ({
+    label: p.month,
+    valueKrw: p.net_assets_krw ?? null,
+  }));
 
   const GROUP_LABEL_KO: Record<string, string> = {
     accounts: "계좌",
@@ -336,8 +287,8 @@ export function HomePage() {
                   ? "우리 집 순자산"
                   : `${personLabel(people, ownerFilter === "joint" ? null : ownerFilter, ownerFilter === "joint" ? "joint" : "individual")} 순자산`}
               </span>
-              {holdings.oldest_basis_month && holdings.oldest_basis_month !== overview.month && (
-                <Badge tone="neutral">일부 {holdings.oldest_basis_month} 기준</Badge>
+              {filteredHoldings.oldestBasis && filteredHoldings.oldestBasis !== overview.month && (
+                <Badge tone="neutral">일부 {filteredHoldings.oldestBasis} 기준</Badge>
               )}
             </div>
             <p className="mt-1 text-3xl font-extrabold tracking-tight text-[var(--text)] tabular-nums sm:text-4xl">
@@ -377,6 +328,35 @@ export function HomePage() {
           </div>
         </div>
 
+        <details className="text-sm">
+          <summary className="cursor-pointer font-semibold text-[var(--accent-text)]">
+            순자산 계산 근거 · {filteredHoldings.items.length}건
+            {filteredHoldings.missing > 0 ? ` · 미입력 ${filteredHoldings.missing}건` : ""}
+          </summary>
+          <p className="mt-2 text-xs text-[var(--text-muted)]">
+            선택한 월말에 보유한 항목의 최근 입력값을 사용해요. 계좌는 연결 자산에 한 번만 반영해요.
+          </p>
+          <ul className="mt-2 divide-y divide-[var(--border)]">
+            {filteredHoldings.items.map((it) => (
+              <li key={it.asset_id} className="flex flex-wrap justify-between gap-2 py-2">
+                <span className="min-w-0 break-all">
+                  {it.name}
+                  <small className="block text-[var(--text-muted)]">
+                    {it.basis_month ?? "입력 전"} ·{" "}
+                    {it.amount_basis === "whole" && it.input_amount_krw != null
+                      ? `${formatKrw(it.input_amount_krw)} × 지분 ${it.household_share}`
+                      : "가계 보유액"}
+                    {it.stale ? " · 최근 확인 필요" : ""}
+                  </small>
+                </span>
+                <span className="tabular-nums">
+                  {it.included ? (it.kind === "liability" ? "차감 " : "포함 ") : "제외 "}
+                  {formatKrw(it.owned_amount_krw)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
         {/* Asset Category Mix Bar */}
         {ownerFilter === "all" && holdings.groups.length > 0 && (
           <ShareBar
@@ -390,7 +370,13 @@ export function HomePage() {
         )}
 
         {/* 12-Month Net Worth Interactive Chart */}
-        {trendPoints.length > 0 && (
+        {trendsQuery.isError && (
+          <ErrorBanner
+            message={errorMessageKo(trendsQuery.error)}
+            onRetry={() => void trendsQuery.refetch()}
+          />
+        )}
+        {trendPoints.some((pt) => pt.valueKrw !== null) && (
           <div className="border-t border-[var(--border)] pt-4">
             <TrendLineChart
               points={trendPoints}
@@ -409,18 +395,22 @@ export function HomePage() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <CalendarCheck2 className="h-4.5 w-4.5 text-[var(--accent)]" />
-                <h2 className="text-base font-bold text-[var(--text)]">이번 달 지출 계획 & 여유</h2>
+                <h2 className="text-base font-bold text-[var(--text)]">
+                  {month === currentMonth ? "이번 달" : formatMonthKo(month)} 지출 계획 & 여유
+                </h2>
               </div>
               <Link
                 to="/living?tab=calendar"
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-text)] hover:underline"
               >
-                납부 캘린더 <ArrowRight className="h-3.5 w-3.5" />
+                납부 일정 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
 
             <div>
-              <p className="text-xs text-[var(--text-muted)]">저축·이체 포함 월 예상 여유</p>
+              <p className="text-xs text-[var(--text-muted)]">
+                현재 예상 수입 - {plan.as_of} 기준 지출·대출·저축
+              </p>
               <p
                 className={`mt-0.5 text-2xl font-extrabold tabular-nums ${
                   marginAfterBig < 0n ? "text-[var(--danger)]" : "text-[var(--accent-text)]"
@@ -430,6 +420,25 @@ export function HomePage() {
               </p>
             </div>
 
+            <details className="text-xs text-[var(--text-muted)]">
+              <summary className="cursor-pointer font-medium text-[var(--accent-text)]">
+                월 예상 여유 계산 근거
+              </summary>
+              <p className="mt-2 leading-5">
+                현재 예상 수입 {formatKrw(plan.expected_income_known_krw)}에서 소비{" "}
+                {formatKrw(plan.spending_known_krw)}, 대출 {formatKrw(plan.loan_known_krw)},
+                저축·이체 {formatKrw(plan.transfer_known_krw)}를 차감해요. 제외한 계획은{" "}
+                {formatKrw(plan.excluded_known_krw)}예요.
+              </p>
+            </details>
+            {(plan.expected_income_unknown_count > 0 ||
+              plan.planned_unknown_count > 0 ||
+              plan.unconverted_count > 0) && (
+              <p className="text-xs text-[var(--text-secondary)]">
+                일부 금액만 반영했어요. 수입 미정 {plan.expected_income_unknown_count}건 · 지출 미정{" "}
+                {plan.planned_unknown_count}건 · 월 환산 불가 {plan.unconverted_count}건
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs">
               <div className="sb-card-subtle p-3">
                 <p className="text-[var(--text-muted)]">예상 수입</p>
@@ -473,11 +482,9 @@ export function HomePage() {
 
           {todayTasks.length === 0 ? (
             <div className="sb-card-subtle flex flex-col items-center justify-center py-8 text-center">
-              <p className="text-sm font-semibold text-[var(--text)]">
-                지금 급하게 챙길 일이 없어요
-              </p>
+              <p className="text-sm font-semibold text-[var(--text)]">오늘은 확인할 일이 없어요</p>
               <p className="mt-1 text-xs text-[var(--text-muted)]">
-                소모품 교체·보험 서류·월말 잔액 모두 깔끔하게 관리되고 있어요.
+                소모품 교체, 보험 서류, 월말 잔액을 기준으로 확인했어요.
               </p>
             </div>
           ) : (

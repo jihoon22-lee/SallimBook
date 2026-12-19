@@ -1,3 +1,4 @@
+import { canWrite, writeAttempts } from "./writePolicy";
 import { Capacitor } from "@capacitor/core";
 import { createApiClient } from "@sallimbook/api-client";
 import type { components } from "@sallimbook/api-client";
@@ -182,7 +183,45 @@ async function extractRequestPayload(
  * - On Android: routes EVERY /api/v1/* request through the parallel SallimBookAuth.apiRequest proxy.
  * - On Web: uses standard fetch with automatic X-CSRF-Token injection & 1x CSRF retry.
  */
+export function requireOnlineWrite() {
+  if (!canWrite()) throw new ApiError(0, "OFFLINE_READ_ONLY");
+}
+
 export const unifiedFetch: typeof fetch = async (input, init) => {
+  const req = input instanceof Request ? input : null;
+  const method = (init?.method ?? req?.method ?? "GET").toUpperCase();
+  if (["GET", "HEAD", "OPTIONS"].includes(method)) return sendRequest(input, init);
+  const path = normalizePath(input);
+  if (!path.startsWith("/api/v1/auth/")) requireOnlineWrite();
+  const headers = new Headers(req?.headers);
+  new Headers(init?.headers).forEach((v, k) => headers.set(k, v));
+  const key = headers.get("Idempotency-Key");
+  if (!key) return sendRequest(input, init);
+
+  const attempt = writeAttempts.begin(method + " " + path, key);
+  if (!attempt) throw new ApiError(409, "OPERATION_IN_PROGRESS");
+  headers.set("Idempotency-Key", attempt.key);
+  try {
+    const response = await sendRequest(input, { ...init, headers });
+    if (
+      response.ok &&
+      response.status !== 204 &&
+      response.headers.get("content-type")?.includes("json")
+    ) {
+      // A connection can also drop after the response headers arrived.
+      await response.clone().json();
+    }
+    const uncertain =
+      response.status >= 500 || response.status === 408 || (attempt.retry && !response.ok);
+    attempt.finish(uncertain ? "uncertain" : "settled");
+    return response;
+  } catch (error) {
+    attempt.finish("uncertain");
+    throw error;
+  }
+};
+
+const sendRequest: typeof fetch = async (input, init) => {
   if (isNativeAuth()) {
     const payload = await extractRequestPayload(input, init);
     if (!payload.headers["X-SallimBook-People"] && !payload.headers["x-sallimbook-people"]) {
@@ -562,6 +601,12 @@ function formatFieldErrors(fields: ApiFieldError[]): string {
 export function errorMessageKo(error: unknown): string {
   const err = toApiError(error);
   switch (err.code) {
+    case "OFFLINE_READ_ONLY":
+      return "오프라인에서는 조회만 가능해요. 연결한 뒤 다시 저장해 주세요.";
+    case "IDEMPOTENCY_CONFLICT":
+      return "이전 저장 결과를 먼저 확인해 주세요. 다른 내용은 새 입력으로 시작해 주세요.";
+    case "OPERATION_IN_PROGRESS":
+      return "이전 요청을 처리하고 있어요. 잠시 후 확인해 주세요.";
     case "NETWORK_UNAVAILABLE":
       return "네트워크 연결을 확인해 주세요.";
     case "UNAUTHENTICATED":

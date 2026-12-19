@@ -35,12 +35,10 @@ export function AnnualReportPage() {
 
   const report = query.data;
   const netChangeBig = parseKrwBigInt(report?.net_assets_change_krw);
-  const netPoints = (report?.months ?? [])
-    .filter((m) => m.net_assets_krw !== null && m.net_assets_krw !== undefined)
-    .map((m) => ({
-      label: m.month,
-      valueKrw: m.net_assets_krw!,
-    }));
+  const netPoints = (report?.months ?? []).map((m) => ({
+    label: m.month,
+    valueKrw: m.net_assets_krw ?? null,
+  }));
 
   const flowItems = (report?.months ?? []).map((m) => ({
     label: m.month,
