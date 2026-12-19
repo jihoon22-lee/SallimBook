@@ -259,7 +259,22 @@ def failure_stage(classname, method, problem):
     return failure_details(classname, method, problem).get("stage")
 
 
-def save_instrumentation(label, expected, source, destination, *, checkpoint=None):
+def home_probe(fields):
+    """Reuse the assertion's strict allowlist for the fixture's three public diagnostics."""
+    if len(fields) != 3:
+        return {}
+    probe = ET.Element(
+        "failure",
+        stage="AUTHENTICATED_HOME", reason="ASSERTION", pre="----", post="----",
+        flow="---", status="NOT_CHECKED", tap="-----", tap_status="NOT_CHECKED",
+        home=fields[0], care=fields[1], native_care=fields[2],
+    )
+    return failure_details(ONBOARDING_CLASS, ONBOARDING_METHOD, probe)
+
+
+def save_instrumentation(
+    label, expected, source, destination, *, checkpoint=None, home=None, traffic=None
+):
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
     suite = ET.Element("testsuite", name=label)
@@ -291,7 +306,14 @@ def save_instrumentation(label, expected, source, destination, *, checkpoint=Non
                     counts[counter] += 1
                     reason = "Device runner reported " + tag + "; raw diagnostics withheld"
                     node = ET.SubElement(case, tag, message=reason)
-                    node.attrib.update(failure_details(classname, name, original.find(tag)))
+                    details = failure_details(classname, name, original.find(tag))
+                    if (
+                        not details and home and checkpoint == "AUTHENTICATED_HOME"
+                        and classname == ONBOARDING_CLASS and name == ONBOARDING_METHOD
+                        and tag in {"failure", "error"}
+                    ):
+                        details = home_probe(home)
+                    node.attrib.update(details)
     for name, count in counts.items():
         suite.set(name, str(count))
     if (
@@ -300,6 +322,8 @@ def save_instrumentation(label, expected, source, destination, *, checkpoint=Non
         and checkpoint in ONBOARDING_STAGES
     ):
         suite.set("last_entered", checkpoint)
+        if traffic and re.fullmatch(r"[0-3]{8}", traffic):
+            suite.set("dashboard_requests", traffic)
     target = destination / f"{label}.xml"
     with target.open("xb") as stream:
         ET.ElementTree(suite).write(stream, encoding="utf-8", xml_declaration=True)

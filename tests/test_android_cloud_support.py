@@ -26,6 +26,7 @@ from scripts.android_cloud_results import (
     ONBOARDING_STATUSES,
     failure_details,
     failure_stage,
+    home_probe,
     save_instrumentation,
 )
 
@@ -50,7 +51,7 @@ class CloudFixtureHttpTests(unittest.IsolatedAsyncioTestCase):
                 isinstance(target, ast.Name) and target.id == "IDENTITY" for target in node.targets
             )
         )
-        namespace = {}
+        namespace = {"home_probe": home_probe}
         exec(
             compile(ast.Module(body=[identity, wrapper], type_ignores=[]), str(source), "exec"),
             namespace,
@@ -277,6 +278,12 @@ class CloudSupportTests(unittest.TestCase):
             self.assertNotIn("secret", content)
             self.assertNotIn("system-out", content)
             self.assertIn('failures="1"', content)
+
+    def test_fallback_never_emits_unknown_home_indicators(self):
+        self.assertEqual(home_probe(["1111000111", "NONE", "OK"])["home"], "1111000111")
+        for values in (["1", "NONE", "OK"], ["1111000111", "OTHER", "OK", "extra"],
+                       ["1111000111", "NONE", "free text"], ["1111000111", "unexpected", "OK"]):
+            self.assertEqual(home_probe(values), {})
 
     def test_preserves_no_checkpoint_for_other_suites_or_unrecognized_stages(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -287,6 +287,9 @@ jobs:
               checkpoint = suite.get('last_entered')
               if label == 'onboarding' and checkpoint in ONBOARDING_STAGES:
                   clean.set('last_entered', checkpoint)
+                  counts_seen = suite.get('dashboard_requests', '')
+                  if re.fullmatch(r'[0-3]{8}', counts_seen):
+                      clean.set('dashboard_requests', counts_seen)
               for case in cases:
                   name, classname = case.get('name', ''), case.get('classname', '')
                   if not re.fullmatch(r'[A-Za-z0-9_]+', name) or not re.fullmatch(r'[A-Za-z0-9_.$]+', classname):

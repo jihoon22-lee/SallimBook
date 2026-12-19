@@ -134,11 +134,13 @@ class AndroidCloudOnboardingTest {
 
     // The test runner and the disposable HTTPS fixture share only fixed stage names.
     // No cookie, WebView request, field, view hierarchy or exception is transmitted.
-    private fun checkpoint(stage: CloudStage) {
+    private fun checkpoint(stage: CloudStage, failure: WebFailure? = null) {
         val origin = BuildConfig.SALLIMBOOK_API_ORIGIN
         if (stage == CloudStage.FINISH_MAIN || !origin.matches(Regex("https://127[.]0[.]0[.]1:[0-9]{1,5}"))) return
         try {
-            val url = java.net.URL(origin + "/sallimbook_cloud_stage/" + stage.name)
+            val flags = if (failure != null && stage == CloudStage.AUTHENTICATED_HOME)
+                "/" + failure.home + "/" + failure.care + "/" + failure.nativeCare else ""
+            val url = java.net.URL(origin + "/sallimbook_cloud_stage/" + stage.name + flags)
             val request = url.openConnection(java.net.Proxy.NO_PROXY) as javax.net.ssl.HttpsURLConnection
             try {
                 request.connectTimeout = 1500
@@ -158,6 +160,7 @@ class AndroidCloudOnboardingTest {
         checkpoint(stage)
         try { return action() }
         catch (error: Throwable) {
+            if (error is WebFailure) checkpoint(stage, error)
             val detail = error as? InteractionFailure
             val outcome = error as? FlowFailure
             val code = detail?.reason ?: if (outcome != null || error is WebFailure) CloudReason.ASSERTION else reason(error)

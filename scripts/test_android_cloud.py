@@ -30,6 +30,7 @@ from android_cloud_results import (
     EXISTING_TEST_CLASSES,
     EXPECTED_INSTRUMENTATION,
     ONBOARDING_STAGES,
+    home_probe,
     save_instrumentation,
 )
 from dotenv import dotenv_values
@@ -57,6 +58,8 @@ def instrument(label, expected, arguments, env, *, probe=None):
                 Path(temporary) / "results",
                 os.environ["SALLIMBOOK_CLOUD_RESULT_DIRECTORY"],
                 checkpoint=probe.last_entered if probe is not None else None,
+                home=probe.home if probe is not None else None,
+                traffic=probe.traffic() if probe is not None else None,
             )
 
 
@@ -104,20 +107,32 @@ class SyntheticIdentityProxy:
         self.app = app
         self.stages = stages
         self.last_entered = None
+        self.home = None
+        # Total and successful requests, both capped at three. No URLs, bodies,
+        # headers, parameter values or user-provided text leave this process.
+        self.counts = {path: [0, 0] for path in (
+            "/api/v1/me", "/api/v1/household-overview",
+            "/api/v1/household/people", "/api/v1/household-trends",
+        )}
+
+    def traffic(self):
+        return "".join(str(min(n, 3)) for pair in self.counts.values() for n in pair)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
             prefix = "/sallimbook_cloud_stage/"
             path = scope.get("path", "")
             if path.startswith(prefix):
-                stage = path[len(prefix):]
+                stage, *flags = path[len(prefix):].split("/")
                 accepted = (
                     scope.get("method") == "POST"
                     and not scope.get("query_string")
                     and stage in self.stages
+                    and (not flags or (stage == "AUTHENTICATED_HOME" and home_probe(flags)))
                 )
                 if accepted:
                     self.last_entered = stage
+                    self.home = flags
                 await send({"type": "http.response.start", "status": 204 if accepted else 404})
                 await send({"type": "http.response.body", "body": b""})
                 return
@@ -133,6 +148,10 @@ class SyntheticIdentityProxy:
                 # connection, without changing production transport or timeouts.
                 async def send_closed(message):
                     if message["type"] == "http.response.start":
+                        if path in self.counts:
+                            self.counts[path][0] += 1
+                            if message.get("status") == 200:
+                                self.counts[path][1] += 1
                         message = dict(message)
                         message["headers"] = [
                             (key, value)
