@@ -118,8 +118,8 @@
       "git_sha1": "5bc23db06e66495a7ad1ac1285a840c5d6014459"
     },
     "docs/native-bridge-contract.md": {
-      "sha256": "8cddfc5cf7dc9fe5a05133c8de4126f7eec3ef1f1e9e1eddca9aba8ce795bd46",
-      "git_sha1": "d9c153201bdb270a2aba6b6528ab161ef4d6272e"
+      "sha256": "7376ba1dec491f000e939621570ffb24fbb2f6acb0b8ea93b5c9a1233fc31885",
+      "git_sha1": "1ee6ee0f90573f6723638d6ebf27ea126c05589e"
     },
     "docs/README.md": {
       "sha256": "adcb0539a873fe53bd7635eff8c0730333fd7bbfc2d65470b3774c6f840819fb",
@@ -226,8 +226,8 @@
       "git_sha1": "a0fd17c419450e649c476748e96032b2e312c17e"
     },
     "docs/testing/android-ci.md": {
-      "sha256": "885f3a63ca8e22e9d5c9945c047e5c0c4755cfbcf3aff293fbc77267b7f6b757",
-      "git_sha1": "5c11b66a53ee42b08e35f0ba76bb0c6290b498ca"
+      "sha256": "8a32bfb97c13ef2529c67cd7d215e605f742e6bf9b91285cbbeb4677a595e053",
+      "git_sha1": "f392f73d1b7deea626321b9c58ca6529c9427d57"
     },
     "docs/testing/threat-model-review.md": {
       "sha256": "ec1b8f051ad2ea05cdc78623b85dfa8d8649ff9785f603906e2b71e6bd79a35e",

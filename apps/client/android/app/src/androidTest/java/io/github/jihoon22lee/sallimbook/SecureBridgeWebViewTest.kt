@@ -4,6 +4,8 @@ import android.webkit.JavascriptInterface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
+import com.getcapacitor.plugin.CapacitorCookies
+import com.getcapacitor.plugin.CapacitorHttp
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -38,6 +40,23 @@ class SecureBridgeWebViewTest {
         // A second navigation must not erase the remembered failure.
         view.loadUrl("https://localhost/settings")
         assertFalse(view.activate())
+        assertNull(view.url)
+    }
+
+    @Test fun disabledCoreHooksDoNotPreventBundledNavigation() = onWebView { view ->
+        view.addJavascriptInterface(CapacitorCookies(), "CapacitorCookiesAndroidInterface")
+        view.addJavascriptInterface(CapacitorHttp(), "CapacitorHttpAndroidInterface")
+        view.loadUrl("https://localhost/")
+        assertTrue(view.activate())
+        assertTrue(view.isBoundaryReady)
+        view.stopLoading()
+    }
+
+    @Test fun optionalHookNameDoesNotExcuseAnUnknownObject() = onWebView { view ->
+        view.addJavascriptInterface(LegacyInterface(), "CapacitorHttpAndroidInterface")
+        view.loadUrl("https://localhost/")
+        assertFalse(view.activate())
+        assertFalse(view.isBoundaryReady)
         assertNull(view.url)
     }
 

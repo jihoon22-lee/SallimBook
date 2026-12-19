@@ -9,7 +9,7 @@ from pathlib import Path
 # workflow's evidence step both read this table; update it when a native test is added or
 # removed, and nowhere else.
 EXISTING_TEST_CLASSES = ("SecureBridgeWebViewTest", "NativeRoutePolicyTest")
-EXPECTED_INSTRUMENTATION = {"existing": 8, "onboarding": 1}
+EXPECTED_INSTRUMENTATION = {"existing": 10, "onboarding": 1}
 
 # Only the test-owned fixed stage can cross the diagnostic boundary. Never copy
 # raw exception text, stack traces, view snapshots, credentials or dynamic labels.
@@ -21,7 +21,10 @@ ONBOARDING_STAGES = frozenset(
         "EMPTY_SESSION",
         "MAIN_LAUNCH",
         "PREDICATE_ASSET",
+        "INITIAL_ACTIVITY",
+        "INITIAL_BRIDGE",
         "INITIAL_SIGNED_OUT",
+        "NO_LEGACY_HOOKS",
         "INITIAL_DOCUMENT",
         "ANONYMOUS_REJECTED",
         "SETUP_AVAILABLE",

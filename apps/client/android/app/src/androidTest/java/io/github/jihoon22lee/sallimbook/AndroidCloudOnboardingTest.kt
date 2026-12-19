@@ -52,7 +52,8 @@ class AndroidCloudOnboardingTest {
 
     // Public fixed labels only. Never attach Throwable, view hierarchy, ID or input to failure.
     private enum class CloudStage {
-        FIXTURE_ORIGIN, EMPTY_SESSION, MAIN_LAUNCH, PREDICATE_ASSET, INITIAL_SIGNED_OUT, INITIAL_DOCUMENT,
+        FIXTURE_ORIGIN, EMPTY_SESSION, MAIN_LAUNCH, PREDICATE_ASSET, INITIAL_ACTIVITY, INITIAL_BRIDGE,
+        INITIAL_SIGNED_OUT, INITIAL_DOCUMENT, NO_LEGACY_HOOKS,
         ANONYMOUS_REJECTED, SETUP_AVAILABLE, OPEN_CANCEL_FORM, CANCEL_FORM, CANCEL_SCROLL, CANCEL_CLICK,
         CANCEL_RETURN, SECOND_SETUP_AVAILABLE,
         CANCELLED_SESSION_EMPTY, OPEN_SETUP_FORM, SUBMIT_EMPTY, INVALID_INPUT,
@@ -521,16 +522,23 @@ class AndroidCloudOnboardingTest {
             val setup = at(CloudStage.PREDICATE_ASSET) {
                 instrumentation.context.assets.open("sallimbook_cloud_setup.js").bufferedReader().use { it.readText() }
             }
+            at(CloudStage.INITIAL_ACTIVITY) {
+                awaitState("foreground main activity") { resumed() === main && main.hasWindowFocus() }
+            }
+            at(CloudStage.INITIAL_BRIDGE) { assertTrue(main.secureBridgeReady) }
             at(CloudStage.INITIAL_SIGNED_OUT) {
-                awaitState("v2 starts signed out with optional app lock disabled") {
-                    resumed() === main && main.hasWindowFocus() && main.secureBridgeReady &&
-                        !AppLockController.get(context).enabled && !AppLockController.get(context).locked &&
-                        !NativeAuthSession.get(context).hasLocalSession()
-                }
+                assertFalse(AppLockController.get(context).enabled)
+                assertFalse(AppLockController.get(context).locked)
+                assertFalse(NativeAuthSession.get(context).hasLocalSession())
             }
             at(CloudStage.INITIAL_DOCUMENT) {
                 awaitWebState("bundled native login", main,
                     "Boolean(document.readyState === 'complete' && location.pathname === '/login')")
+            }
+            at(CloudStage.NO_LEGACY_HOOKS) {
+                assertTrue(evaluateBoolean(main,
+                    "typeof window.CapacitorHttpAndroidInterface === 'undefined' && " +
+                    "typeof window.CapacitorCookiesAndroidInterface === 'undefined'"))
             }
             at(CloudStage.ANONYMOUS_REJECTED) { assertFalse(evaluateBoolean(main, authenticatedHome)) }
             fun awaitSetup() = awaitWebState("React onboarding", main, "($setup)(false)")

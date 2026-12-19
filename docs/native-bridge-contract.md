@@ -4,6 +4,8 @@
 
 ## 1. 설계 원칙
 
+SallimBook은 출처와 최상위 프레임을 검증하는 WebMessageListener만 사용합니다. Capacitor 8은 HTTP·쿠키 덮어쓰기가 꺼져 있어도 두 선택 기능의 JS 인터페이스 등록을 요청합니다. 고정된 각 플러그인 클래스와 이름이 모두 일치할 때는 이를 설치하지 않고 계속 시작합니다. `androidBridge` 레거시 대체 경로 또는 그 밖의 등록 요청이 있으면 로드를 중단합니다. 계측 시험은 두 선택 기능이 실제 WebView에 노출되지 않았는지도 확인합니다.
+
 - **단일 제네릭 프록시**: 도메인별 네이티브 스키마 이중 검증과 전용 네이티브 폼 화면을 제거하고, 모든 업무 API는 `apiRequest` 한 경로로 통과합니다.
 - **병렬 실행 & 단일 토큰 갱신**: `NativeAuthSession`은 6-스레드 풀(`Executors.newFixedThreadPool(6)`)로 최대 16개 동시 호출을 처리하며, `401` 시 `refreshLock` mutex로 refresh token을 1회만 회전시킨 뒤 요청을 자동 재시도합니다.
 - **엄격한 경계 정책 ([ApiBoundaryPolicy.kt](../apps/client/android/app/src/main/java/io/github/jihoon22lee/sallimbook/auth/ApiBoundaryPolicy.kt))**:

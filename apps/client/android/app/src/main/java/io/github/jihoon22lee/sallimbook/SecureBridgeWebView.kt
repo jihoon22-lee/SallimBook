@@ -2,6 +2,8 @@ package io.github.jihoon22lee.sallimbook
 
 import android.content.Context
 import com.getcapacitor.CapacitorWebView
+import com.getcapacitor.plugin.CapacitorCookies
+import com.getcapacitor.plugin.CapacitorHttp
 import java.net.URI
 
 /** Keeps Capacitor's source-aware message listener, but never installs its legacy fallback.
@@ -16,8 +18,16 @@ internal class SecureBridgeWebView(context: Context) : CapacitorWebView(context,
         private set
 
     override fun addJavascriptInterface(instance: Any, name: String) {
-        // This WebView uses only the origin-aware WebMessageListener. A fallback
-        // or a third-party interface must never be installed, even temporarily.
+        // Capacitor 8 registers two optional hooks on every startup, even when
+        // native cookie and HTTP patching are disabled. Do not install either.
+        // The bundled JS checks for their absence and retains browser defaults.
+        if (name == "CapacitorCookiesAndroidInterface" &&
+            instance.javaClass == CapacitorCookies::class.java) return
+        if (name == "CapacitorHttpAndroidInterface" &&
+            instance.javaClass == CapacitorHttp::class.java) return
+
+        // A failed origin-aware listener falls back to androidBridge. Block
+        // navigation on that fallback or any other unexpected interface.
         legacyAttempted = true
         isBoundaryReady = false
         stopLoading()
