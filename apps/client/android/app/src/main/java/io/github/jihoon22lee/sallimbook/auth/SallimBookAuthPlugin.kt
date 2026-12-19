@@ -60,7 +60,7 @@ class SallimBookAuthPlugin : Plugin() {
     private var uiCall: PluginCall? = null
     private var uiMode: String? = null
     private var uiOutcome: AuthOutcome? = null
-    private var lastUiLaunch = Long.MIN_VALUE
+    private var lastUiLaunch: Long? = null
     private val auth get() = NativeAuthSession.get(context)
     private val appLock get() = AppLockController.get(context)
     private var lockEventPending = true
@@ -536,7 +536,7 @@ class SallimBookAuthPlugin : Plugin() {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return }
         if (appLock.locked && !allowLocked) { failure(call, AuthCode.APP_LOCKED); return }
         val now = SystemClock.elapsedRealtime()
-        if (uiCall != null || !auth.available || now - lastUiLaunch < 250) {
+        if (uiCall != null || !auth.available || !AuthPolicy.mayLaunchUi(lastUiLaunch, now)) {
             failure(call, AuthCode.AUTH_UNAVAILABLE); return
         }
         val component = when (mode) {

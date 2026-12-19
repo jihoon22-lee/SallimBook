@@ -28,6 +28,11 @@ internal object AuthPolicy {
     // camelCase, an uppercase run before a capitalised word (IDToken), and letter/digit edges.
     private val wordBoundary = Regex("(?<=\\p{Ll})(?=\\p{Lu})|(?<=\\p{Lu})(?=\\p{Lu}\\p{Ll})|(?<=\\p{L})(?=\\p{N})|(?<=\\p{N})(?=\\p{L})")
 
+    // elapsedRealtime starts at zero. Subtracting a sentinel such as Long.MIN_VALUE
+    // overflows on the first tap, blocking every authentication screen.
+    fun mayLaunchUi(lastLaunch: Long?, now: Long): Boolean =
+        lastLaunch == null || (now >= lastLaunch && now - lastLaunch >= 250L)
+
     fun apiOrigin(value: String): String? = try {
         if (value.isEmpty() || value.length > 512 || value.any { it.isWhitespace() || it.code < 32 } ||
             '%' in value || '\\' in value) null

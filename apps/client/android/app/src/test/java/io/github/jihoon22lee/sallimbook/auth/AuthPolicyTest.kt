@@ -6,6 +6,15 @@ import org.junit.Test
 class AuthPolicyTest {
     private val uuid = "00000000-0000-4000-8000-000000000001"
 
+    @Test fun firstUiActionIsAllowedAndOnlyRepeatedTapsAreDebounced() {
+        assertTrue(AuthPolicy.mayLaunchUi(null, 0L))
+        assertTrue(AuthPolicy.mayLaunchUi(null, 86_400_000L))
+        assertFalse(AuthPolicy.mayLaunchUi(86_400_000L, 86_400_000L))
+        assertFalse(AuthPolicy.mayLaunchUi(86_400_000L, 86_400_249L))
+        assertTrue(AuthPolicy.mayLaunchUi(86_400_000L, 86_400_250L))
+        assertFalse(AuthPolicy.mayLaunchUi(1L, 0L))
+    }
+
     @Test fun apiOriginRequiresExplicitHttpsWithoutOtherUrlParts() {
         for (origin in listOf("https://synthetic.invalid", "https://synthetic.invalid:8443")) {
             assertEquals(origin, AuthPolicy.apiOrigin(origin))
