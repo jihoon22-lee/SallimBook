@@ -227,8 +227,6 @@ jobs:
           run_install: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @sallimbook/client exec playwright install --with-deps chromium
-      - name: Exercise desktop and Android-sized UI flows with isolated synthetic accounts
-        run: pnpm --filter @sallimbook/client exec playwright test --workers=1 --trace off --reporter=line
       - name: Exercise the production client against FastAPI and PostgreSQL
         run: |
           pnpm build

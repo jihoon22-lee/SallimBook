@@ -33,6 +33,16 @@ class MainBranchRuns(unittest.TestCase):
         self.assertNotIn("github.ref", expression)
 
 
+class BrowserContracts(unittest.TestCase):
+    def test_each_browser_suite_runs_once_on_its_own_fixture(self):
+        smoke = job(CI, "web-smoke")
+        integration = job(CI, "api-migration-rows")
+        self.assertIn("pnpm test:web", smoke)
+        self.assertIn("services/api/tests/browser_contract.py", integration)
+        self.assertEqual(len(re.findall(r"pnpm test:web\b|playwright test\b", CI)), 1)
+        self.assertEqual(CI.count("services/api/tests/browser_contract.py"), 1)
+
+
 class AndroidInstrumentationRuns(unittest.TestCase):
     def test_runs_queue_in_one_group_and_never_cancel_a_running_job(self):
         group = re.search(
