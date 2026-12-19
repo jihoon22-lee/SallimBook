@@ -254,8 +254,8 @@
       "git_sha1": "e2b41f404a8878db15437f5df304f2525ce048bc"
     },
     "docs/testing/household-review.md": {
-      "sha256": "b44c65db8ed31d1c2068923f41edec98cec2b0e256f302215ed7f0d4690605e8",
-      "git_sha1": "e44125c4011d13242dd413c09422bfcddf274c31"
+      "sha256": "adcf128b23da448eead3ebdb2c2c8f131c172cf919cef55d9240d87ff1fe0735",
+      "git_sha1": "015bfc901bd25c2ad2f762a0e676ef4e4eb376cd"
     }
   }
 }
