@@ -26,7 +26,6 @@ from scripts.android_cloud_results import (
     ONBOARDING_STATUSES,
     failure_details,
     failure_stage,
-    last_onboarding_stage,
     save_instrumentation,
 )
 
@@ -57,6 +56,30 @@ class CloudFixtureHttpTests(unittest.IsolatedAsyncioTestCase):
             namespace,
         )
         return namespace["SyntheticIdentityProxy"], namespace["IDENTITY"]
+
+    async def test_checkpoint_is_an_allowlisted_name_in_the_test_proxy_only(self):
+        proxy, _ = self.proxy_type()
+        fixture = proxy(None, ONBOARDING_STAGES)
+        codes = []
+
+        async def respond(message):
+            if message["type"] == "http.response.start":
+                codes.append(message["status"])
+
+        for method, stage, query in [
+            ("POST", "MAIN_LAUNCH", b""),
+            ("POST", "MAIN_LAUNCH/invalid", b""),
+            ("GET", "INITIAL_BRIDGE", b""),
+            ("POST", "INITIAL_BRIDGE", b"extra"),
+        ]:
+            await fixture(
+                {"type": "http", "method": method, "query_string": query,
+                 "path": "/sallimbook_cloud_stage/" + stage},
+                None,
+                respond,
+            )
+        self.assertEqual(codes, [204, 404, 404, 404])
+        self.assertEqual(fixture.last_entered, "MAIN_LAUNCH")
 
     async def test_http1_response_closes_connection_without_changing_payload_or_identity_checks(
         self,
@@ -255,18 +278,7 @@ class CloudSupportTests(unittest.TestCase):
             self.assertNotIn("system-out", content)
             self.assertIn('failures="1"', content)
 
-    def test_crash_checkpoint_accepts_only_this_avd_run_and_fixed_steps(self):
-        self.assertEqual(
-            last_onboarding_stage("FIXTURE_ORIGIN\nMAIN_LAUNCH\n"), "MAIN_LAUNCH"
-        )
-        for value in (
-            "",
-            "MAIN_LAUNCH",
-            "FIXTURE_ORIGIN\nFIXTURE_ORIGIN",
-            "FIXTURE_ORIGIN\nMAIN_LAUNCH: synthetic",
-            "FIXTURE_ORIGIN\nunknown",
-        ):
-            self.assertIsNone(last_onboarding_stage(value))
+    def test_preserves_no_checkpoint_for_other_suites_or_unrecognized_stages(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.write_case(root, status='<failure message="withheld"/>')

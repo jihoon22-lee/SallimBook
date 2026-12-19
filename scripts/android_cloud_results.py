@@ -259,20 +259,6 @@ def failure_stage(classname, method, problem):
     return failure_details(classname, method, problem).get("stage")
 
 
-def last_onboarding_stage(lines):
-    """Accept only a run starting at the fixture and containing exact enum names."""
-    entries = lines.splitlines()
-    if (
-        not entries
-        or entries[0] != "FIXTURE_ORIGIN"
-        or entries.count("FIXTURE_ORIGIN") != 1
-    ):
-        return None
-    if not all(entry in ONBOARDING_STAGES for entry in entries):
-        return None
-    return entries[-1]
-
-
 def save_instrumentation(label, expected, source, destination, *, checkpoint=None):
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)

@@ -122,10 +122,40 @@ class AndroidCloudOnboardingTest {
         }
         return CloudReason.UNKNOWN
     }
+    // An assertion from a UI callback must return to the runner for redaction.
+    // Throwing on the application's main looper instead can kill the whole test process.
+    private fun onUi(block: () -> Unit) {
+        var failure: Throwable? = null
+        instrumentation.runOnMainSync {
+            try { block() } catch (error: Throwable) { failure = error }
+        }
+        failure?.let { throw it }
+    }
+
+    // The test runner and the disposable HTTPS fixture share only fixed stage names.
+    // No cookie, WebView request, field, view hierarchy or exception is transmitted.
+    private fun checkpoint(stage: CloudStage) {
+        val origin = BuildConfig.SALLIMBOOK_API_ORIGIN
+        if (stage == CloudStage.FINISH_MAIN || !origin.matches(Regex("https://127[.]0[.]0[.]1:[0-9]{1,5}"))) return
+        try {
+            val url = java.net.URL(origin + "/sallimbook_cloud_stage/" + stage.name)
+            val request = url.openConnection(java.net.Proxy.NO_PROXY) as javax.net.ssl.HttpsURLConnection
+            try {
+                request.connectTimeout = 1500
+                request.readTimeout = 1500
+                request.instanceFollowRedirects = false
+                request.useCaches = false
+                request.requestMethod = "POST"
+                request.setFixedLengthStreamingMode(0)
+                request.doOutput = true
+                request.outputStream.close()
+                request.responseCode
+            } finally { request.disconnect() }
+        } catch (_: Exception) { /* The diagnostic cannot replace the test result. */ }
+    }
+
     private fun <T> at(stage: CloudStage, action: () -> T): T {
-        // Test APK only. Preserve the last entered stage even if Android terminates
-        // the process before the JUnit listener receives our sanitized assertion.
-        if (stage != CloudStage.FINISH_MAIN) android.util.Log.i("SallimBookStage", stage.name)
+        checkpoint(stage)
         try { return action() }
         catch (error: Throwable) {
             val detail = error as? InteractionFailure
@@ -147,7 +177,7 @@ class AndroidCloudOnboardingTest {
         val deadline = SystemClock.elapsedRealtime() + 30_000
         while (SystemClock.elapsedRealtime() < deadline) {
             var ready = false
-            instrumentation.runOnMainSync { ready = condition() }
+            onUi { ready = condition() }
             if (ready) return
             SystemClock.sleep(100)
         }
@@ -190,7 +220,7 @@ class AndroidCloudOnboardingTest {
     private fun controlState(owner: Activity, view: View): ControlState? {
         var state: ControlState? = null
         try {
-            instrumentation.runOnMainSync {
+            onUi {
                 state = ControlState(resumed() === owner && owner.hasWindowFocus(),
                     view.isAttachedToWindow && view.rootView === owner.window.decorView,
                     ScrollToAction().constraints.matches(view), isDisplayingAtLeast(90).matches(view))
@@ -227,7 +257,7 @@ class AndroidCloudOnboardingTest {
         var stableSince = 0L
         var quietFrames = 0
         lateinit var callback: Choreographer.FrameCallback
-        instrumentation.runOnMainSync {
+        onUi {
             val choreographer = Choreographer.getInstance()
             callback = Choreographer.FrameCallback {
                 val now = SystemClock.elapsedRealtime()
@@ -265,7 +295,7 @@ class AndroidCloudOnboardingTest {
             if (!completed.await(10, TimeUnit.SECONDS))
                 throw InteractionFailure(CloudReason.SCROLL_NOT_SETTLED, before, controlState(owner, view))
         } finally {
-            instrumentation.runOnMainSync { Choreographer.getInstance().removeFrameCallback(callback) }
+            onUi { Choreographer.getInstance().removeFrameCallback(callback) }
         }
         if (!settled) throw InteractionFailure(CloudReason.SCROLL_NOT_SETTLED, before, controlState(owner, view))
         checkControl(before, controlState(owner, view))
@@ -277,7 +307,7 @@ class AndroidCloudOnboardingTest {
         val before = controlState(owner, view)
         checkControl(before, before)
         var scroll: ScrollView? = null
-        instrumentation.runOnMainSync {
+        onUi {
             var ancestor = view.parent
             while (ancestor is View) {
                 if (ancestor is ScrollView) { scroll = ancestor; break }
@@ -292,7 +322,7 @@ class AndroidCloudOnboardingTest {
             checkControl(before, state)
             if (state!!.displayed) return
             var above = false
-            instrumentation.runOnMainSync {
+            onUi {
                 val control = IntArray(2); val viewport = IntArray(2)
                 view.getLocationOnScreen(control); container.getLocationOnScreen(viewport)
                 above = control[1] < viewport[1] + container.paddingTop
@@ -314,7 +344,7 @@ class AndroidCloudOnboardingTest {
     private fun fill(owner: Activity, caption: String, value: String) {
         val captionView = readyControl(owner, caption)
         var field: View? = null
-        instrumentation.runOnMainSync { field = owner.findViewById(captionView.labelFor) }
+        onUi { field = owner.findViewById(captionView.labelFor) }
         assertTrue(field != null)
         scrollIntoView(owner, field!!)
         interaction(owner, field!!) { target(owner, field!!).perform(replaceText(value), closeSoftKeyboard()) }
@@ -326,7 +356,7 @@ class AndroidCloudOnboardingTest {
     }
     private fun assertFields(owner: Activity, expectedPassword: String, includePassword: Boolean, includeConfirmation: Boolean) {
         var preserved = false
-        instrumentation.runOnMainSync {
+        onUi {
             preserved = field(owner, "표시 이름").text.toString() == "Synthetic Android Owner" &&
                 (!includePassword || field(owner, "새 비밀번호 · 15~128자").text.contentEquals(expectedPassword)) &&
                 (!includeConfirmation || field(owner, "새 비밀번호 확인").text.contentEquals(expectedPassword))
@@ -336,7 +366,7 @@ class AndroidCloudOnboardingTest {
     }
     private fun assertInputPolicy(owner: Activity) {
         var valid = false
-        instrumentation.runOnMainSync {
+        onUi {
             val source = field(owner, "새 비밀번호 · 15~128자").text
             val secret = CharArray(source.length).also { source.getChars(0, source.length, it, 0) }
             try {
@@ -377,7 +407,7 @@ class AndroidCloudOnboardingTest {
             override fun afterTextChanged(s: Editable?) { updated = true }
         }
         val focus = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus -> if (!hasFocus) focusLost = true }
-        instrumentation.runOnMainSync {
+        onUi {
             name = field(owner, "표시 이름")
             password = field(owner, "새 비밀번호 · 15~128자")
             confirmation = field(owner, "새 비밀번호 확인")
@@ -388,7 +418,7 @@ class AndroidCloudOnboardingTest {
         }
         try { action() }
         finally {
-            instrumentation.runOnMainSync {
+            onUi {
                 try {
                     tapState = TapState(listOf(name.text.toString() == "Synthetic Android Owner",
                         password.text.isEmpty(), confirmation.text.isEmpty(), updated, focusLost)
@@ -403,7 +433,7 @@ class AndroidCloudOnboardingTest {
     }
     private fun flowState(main: MainActivity, form: Activity): FlowFailure {
         var result: FlowFailure? = null
-        instrumentation.runOnMainSync {
+        onUi {
             val bits = listOf(NativeAuthSession.get(context).hasLocalSession(),
                 !AppLockController.get(context).locked, resumed() === main)
                 .joinToString("") { if (it) "1" else "0" }
@@ -422,7 +452,7 @@ class AndroidCloudOnboardingTest {
     private fun evaluateBoolean(main: MainActivity, script: String): Boolean {
         val latch = CountDownLatch(1)
         var value = false
-        instrumentation.runOnMainSync {
+        onUi {
             main.findViewById<WebView>(com.getcapacitor.android.R.id.webview).evaluateJavascript(script) {
                 value = it == "true"
                 latch.countDown()
@@ -437,7 +467,7 @@ class AndroidCloudOnboardingTest {
         var bits = "----------"
         return try {
             val script = instrumentation.context.assets.open("sallimbook_cloud_home_state.js").bufferedReader().use { it.readText() }
-            instrumentation.runOnMainSync {
+            onUi {
                 try {
                     main.findViewById<WebView>(com.getcapacitor.android.R.id.webview)?.evaluateJavascript(script) { result ->
                         if (result != null && Regex("\"[01]{10}\"").matches(result)) bits = result.substring(1, 11)
@@ -456,7 +486,7 @@ class AndroidCloudOnboardingTest {
         return try {
             val script = instrumentation.context.assets.open("sallimbook_cloud_care_error.js").bufferedReader().use { it.readText() }
             val allowed = setOf("NONE", "NETWORK", "FORBIDDEN", "VALIDATION", "NATIVE_UNAVAILABLE", "REQUEST_FAILED", "CONFLICT", "CANCELLED", "OTHER")
-            instrumentation.runOnMainSync {
+            onUi {
                 main.findViewById<WebView>(com.getcapacitor.android.R.id.webview)?.evaluateJavascript(script) {
                     val candidate = it?.removeSurrounding("\"")
                     if (candidate in allowed) result = candidate!!
@@ -583,7 +613,7 @@ class AndroidCloudOnboardingTest {
             at(CloudStage.PRESUBMIT_POLICY) { assertInputPolicy(form) }
             at(CloudStage.PRESUBMIT_READY) {
                 var ready = false
-                instrumentation.runOnMainSync {
+                onUi {
                     ready = resumed() === form && form.hasWindowFocus() && !form.isFinishing && !form.isDestroyed &&
                         !form.getSystemService(KeyguardManager::class.java).isDeviceLocked &&
                         !NativeAuthSession.get(context).hasLocalSession()
@@ -604,7 +634,7 @@ class AndroidCloudOnboardingTest {
             at(CloudStage.BRIDGE_READY) { assertTrue(main.secureBridgeReady) }
             at(CloudStage.AUTHENTICATED_HOME) { awaitWebState("authenticated home API data", main, authenticatedHome, diagnose = true) }
         } finally {
-            at(CloudStage.FINISH_MAIN) { instrumentation.runOnMainSync { main.finish() } }
+            at(CloudStage.FINISH_MAIN) { onUi { main.finish() } }
         }
     }
 }

@@ -29,7 +29,7 @@ from android_cloud_process import CloudCommandError, checked, interrupt_cleanup
 from android_cloud_results import (
     EXISTING_TEST_CLASSES,
     EXPECTED_INSTRUMENTATION,
-    last_onboarding_stage,
+    ONBOARDING_STAGES,
     save_instrumentation,
 )
 from dotenv import dotenv_values
@@ -44,50 +44,19 @@ ANDROID = ROOT / "apps/client/android"
 IDENTITY = b"synthetic-android@example.invalid"
 
 
-def instrument(label, expected, arguments, env):
-    # A new result directory prevents a failed Gradle invocation from recycling
-    # previous PASS XML. Raw XML/logcat/HTML stays private and is removed afterward.
-    with tempfile.TemporaryDirectory(
-        prefix="sallimbook-android-instrumentation-"
-    ) as temporary:
+def instrument(label, expected, arguments, env, *, probe=None):
+    # Raw instrumentation artifacts stay in this directory and are removed afterward.
+    with tempfile.TemporaryDirectory(prefix="sallimbook-android-instrumentation-") as temporary:
         env = {**env, "ORG_GRADLE_PROJECT_sallimbookCloudResults": temporary}
-        checkpoint = None
         try:
             checked(arguments, env=env, label="Android instrumentation", timeout=900)
-        except CloudCommandError:
-            if label == "onboarding":
-                try:
-                    lines = checked(
-                        [
-                            *owned_adb(),
-                            "logcat",
-                            "-b",
-                            "main",
-                            "-d",
-                            "-v",
-                            "raw",
-                            "-s",
-                            "SallimBookStage:I",
-                            "*:S",
-                        ],
-                        label="Test-only checkpoint",
-                        timeout=15,
-                        capture=True,
-                    )
-                    # Logcat can prefix a new buffer with this literal separator.
-                    checkpoint = last_onboarding_stage(
-                        lines.removeprefix("--------- beginning of main\n")
-                    )
-                except (RuntimeError, OSError, UnicodeError):
-                    pass  # Diagnostics never turn a failure into a pass.
-            raise
         finally:
             save_instrumentation(
                 label,
                 expected,
                 Path(temporary) / "results",
                 os.environ["SALLIMBOOK_CLOUD_RESULT_DIRECTORY"],
-                checkpoint=checkpoint,
+                checkpoint=probe.last_entered if probe is not None else None,
             )
 
 
@@ -131,11 +100,27 @@ def existing_instrumentation():
 class SyntheticIdentityProxy:
     """Loopback test identity and explicit HTTP/1 connection lifetime."""
 
-    def __init__(self, app):
+    def __init__(self, app, stages=()):
         self.app = app
+        self.stages = stages
+        self.last_entered = None
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
+            prefix = "/sallimbook_cloud_stage/"
+            path = scope.get("path", "")
+            if path.startswith(prefix):
+                stage = path[len(prefix):]
+                accepted = (
+                    scope.get("method") == "POST"
+                    and not scope.get("query_string")
+                    and stage in self.stages
+                )
+                if accepted:
+                    self.last_entered = stage
+                await send({"type": "http.response.start", "status": 204 if accepted else 404})
+                await send({"type": "http.response.body", "body": b""})
+                return
             scope = dict(scope)
             scope["headers"] = [
                 (key, value)
@@ -253,9 +238,10 @@ def run_fixture(url, host_only, build_only=False):
                     yield
 
                 app.router.lifespan_context = lifespan
+                probe = SyntheticIdentityProxy(app, ONBOARDING_STAGES)
                 server = uvicorn.Server(
                     uvicorn.Config(
-                        SyntheticIdentityProxy(app),
+                        probe,
                         ssl_keyfile=str(key),
                         ssl_certfile=str(cert),
                         access_log=False,
@@ -329,7 +315,7 @@ def run_fixture(url, host_only, build_only=False):
                         checked(gradle, env=env, label="Fixture APK build", timeout=900)
                     else:
                         expected = EXPECTED_INSTRUMENTATION["onboarding"]
-                        instrument("onboarding", expected, gradle, env)
+                        instrument("onboarding", expected, gradle, env, probe=probe)
                     if build_only:
                         # Same opt-in overlay property, but no test origin in the
                         # normal release. Inspect this APK's resources/all DEX.
