@@ -114,8 +114,8 @@
       "git_sha1": "8d85b0041b74f1df30d634b0e550a5003979f692"
     },
     "docs/requirements-traceability.md": {
-      "sha256": "9ddf32036c075f826544393ece6d8fa28ffaf33a79bb290ca80982c1473914b6",
-      "git_sha1": "5bc23db06e66495a7ad1ac1285a840c5d6014459"
+      "sha256": "78983555b3c780cb344d563cbdaf7541d1b9f24f42f0d58014a14ca41da8c6f6",
+      "git_sha1": "ca146931d52fd1fb26612fe2bf942eb43b92ddf8"
     },
     "docs/native-bridge-contract.md": {
       "sha256": "bd0443f033844549ddcbe99ce7e4c33d8d7f6b60472999e5319f710aaa4fda86",
