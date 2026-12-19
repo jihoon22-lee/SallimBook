@@ -4,7 +4,7 @@ import re
 import unittest
 from pathlib import Path
 
-from scripts.android_cloud_results import EXPECTED_INSTRUMENTATION
+from scripts.android_cloud_results import EXISTING_TEST_CLASSES, EXPECTED_INSTRUMENTATION
 
 ROOT = Path(__file__).resolve().parents[1]
 CI = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -45,6 +45,23 @@ class AndroidInstrumentationRuns(unittest.TestCase):
         self.assertEqual(group.group(2), "false")
         # A draft pull request skips the job, so it must not hold the group at workflow level.
         self.assertNotRegex(INSTRUMENTATION, re.compile(r"^concurrency:", re.M))
+
+    def test_selected_instrumentation_matches_the_current_android_test_sources(self):
+        folder = ROOT / "apps/client/android/app/src/androidTest/java/io/github/jihoon22lee/sallimbook"
+        classes = {
+            "existing": EXISTING_TEST_CLASSES,
+            "onboarding": ("AndroidCloudOnboardingTest",),
+        }
+        selected = [name for group in classes.values() for name in group]
+        self.assertCountEqual(selected, [p.stem for p in folder.glob("*Test.kt")])
+        for suite, names in classes.items():
+            count = sum(
+                len(re.findall(r"^\s*@Test\b", (folder / (name + ".kt")).read_text(), re.M))
+                for name in names
+            )
+            self.assertEqual(count, EXPECTED_INSTRUMENTATION[suite])
+        self.assertIn("total_skips == 0", INSTRUMENTATION)
+        self.assertIn("EXISTING_TEST_CLASSES", (ROOT / "scripts/test_android_cloud.py").read_text())
 
     def test_expected_counts_have_a_single_source(self):
         self.assertEqual(set(EXPECTED_INSTRUMENTATION), {"existing", "onboarding"})
@@ -99,10 +116,28 @@ class OperationsChecks(unittest.TestCase):
         self.assertIn('"$GITHUB_EVENT_NAME" != pull_request', gate)
         self.assertIn("fetch-depth: 2", text)
 
+    def test_verification_respects_one_way_schema_and_uses_the_built_client(self):
+        migrations = re.findall(
+            r"alembic -c services/api/alembic.ini ((?:up|down)grade \w+)",
+            job(CI, "api-postgres"),
+        )
+        self.assertEqual(migrations, [
+            "upgrade 0028_dashboard_inputs", "downgrade base", "upgrade head",
+            "downgrade 0029_v2_overhaul", "upgrade head",
+        ])
+        browser = job(CI, "api-migration-rows")
+        self.assertLess(browser.index("pnpm build"), browser.index("services/api/tests/browser_contract.py"))
+
     def test_migration_row_job_runs_exactly_the_migration_tests_and_checks_they_ran(self):
         text = job(CI, "api-migration-rows")
         nodes = re.findall(r'"(services/api/tests/[^"]+::[^"]+)"', text)
-        self.assertEqual(len(nodes), 3)
+        self.assertCountEqual([node.split("::")[-1] for node in nodes], [
+            "test_upgrade_normalizes_stale_manual_override_rows",
+            "test_downgrade_refuses_revoked_rule_versions",
+            "test_replacement_cleared_before_0016_cancels_without_restoring_override",
+            "test_upgrade_and_rollback_preserve_ready_pdf_and_pending_image",
+        ])
+        self.assertIn(f"'tests': {len(nodes)}, 'failures': 0, 'errors': 0, 'skipped': 0", text)
         for node in nodes:
             path, *rest = node.split("::")
             source = (ROOT / path).read_text()

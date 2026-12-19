@@ -19,7 +19,7 @@
 | 문서 | 설명 |
 |---|---|
 | [아키텍처](architecture.md) | 모듈형 단일 API, 4-컨테이너 운영, 통합 `unifiedFetch` 구조 |
-| [DB 모델](data-model.md) | PostgreSQL 18 스키마, 제약조건, `0029_v2_overhaul` 기준 |
+| [DB 모델](data-model.md) | PostgreSQL 18 스키마, 제약조건, `0030_document_reservation` 기준 |
 | [API 계약](api-contract.md) | REST API 엔드포인트, 멱등성·충돌(409), OpenAPI 생성 흐름 |
 | [네이티브 브리지 계약](native-bridge-contract.md) | Android `SallimBookAuth` 제네릭 `apiRequest` 및 네이티브 기능 계약 |
 | [화면 명세](screen-specifications.md) | 5-탭 IA, 원스톱 사건 워크스페이스, 연간 리포트, 전체 검색 |
@@ -32,6 +32,7 @@
 | [보안·인증](security-authentication.md) | 인증, 서버 AES-256-GCM 필드 암호화, 선택형 앱 잠금, 오프라인 캐시 경계 |
 | [위협 모델 리뷰](testing/threat-model-review.md) | v2 실용적 가계 보안 모델 및 신뢰 경계 정리 |
 | [테스트·인수 기준](testing-and-acceptance.md) | 계산 검증 예제 및 계층별 테스트 기준 |
+| [가계 기록 정확성 및 성능 검증](testing/household-review.md) | v2.1.1 코드 리뷰, 개선 전후 측정과 재현 방법 |
 | [Android CI 안내](testing/android-ci.md) | Android 빌드·테스트 CI 구성 |
 | [개발 환경](development-environment.md) | 도구 버전, 로컬 포트, 의존성 관리 |
 | [배포·백업·운영 설계](deployment-backup-operations.md) | 격리 배포, 백업·복원, APK 서명 정책 |

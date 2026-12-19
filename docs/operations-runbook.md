@@ -224,10 +224,12 @@ WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·
 
 새 API 이미지의 `REQUIRED_SCHEMA_REVISION`(`services/api/src/sallimbook/core/database.py`)이 운영 DB와 다를 때 사용한다. 예: 0.1.6(165d46b, `0014_vault`) → `0018_install_device`. API는 시작할 때 마이그레이션하지 않는다. 스키마가 다르면 `/api/v1/ready`가 503이라 api가 healthy가 되지 못하고, web은 api를 기다리므로 사설 사이트가 멈춘다. 아래 명령은 운영자가 실행한다.
 
-**순서 원칙: 서버 먼저 → 확인 → 두 폰 즉시 업데이트.** 그 사이에는 확인 외에 두 폰의 앱과 웹을 쓰지 않는다.
+**서버와 웹을 먼저 갱신하고, 점검 후 두 폰을 즉시 업데이트한다.** 그 사이에는 확인 외에 두 폰의 앱과 웹을 쓰지 않는다.
+
+- v2.1.1에서 `0030_document_reservation`을 적용하는 경우 이전 앱은 기존 월 수정에 필요한 `revision_id`와 납부 취소에 필요한 `check_id`·`If-Match`를 보내지 않는다. 새 API는 두 요청을 거절한다. 전환 전에 결과가 불분명한 저장을 확인하고 열어 둔 웹 탭도 갱신한다. 두 사용자가 같은 작성본을 수정할 때 뒤의 저장이 409가 되는지, 납부 체크 생성·해제가 모두 되는지 합성 데이터로 미리 확인한다.
 - 0.1.6까지의 APK는 응답에 필드가 추가되면 거부한다. 서버만 올라간 동안 이전 APK의 보험 사건 목록·사건 선택·청구 상세, 설정의 기기 목록과 카드 보관함 화면(기기 목록을 읽는다)이 실패한다.
 - APK를 먼저 설치하지 않는다. 새 APK와 이전 서버도 같은 이유로 서로 거부하고, APK는 데이터(Keystore·보관함 등록) 손실 없이 내릴 수 없다.
-- 서버가 추가한 응답 필드를 허용·제거하는 APK부터는 이 제약이 다음 릴리스에서 사라진다([브리지 계약 §2](native-bridge-contract.md#응답-호환-서버가-추가한-응답-필드)). 응답 필드를 **제거**하거나 의미를 바꾸는 변경에는 여전히 이 절차가 필요하다.
+- [v2 브리지](native-bridge-contract.md)는 API 응답을 공통 React 클라이언트에 전달한다. 요청의 필수값이 달라지거나 응답 필드를 제거·변경할 때는 웹과 APK를 함께 점검한다.
 
 준비(점검 시간 전):
 
@@ -259,12 +261,13 @@ WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·
 이후:
 
 12. 위 배포 2~5단계로 자동화를 전환한다(새 운영 checkout·state, install 전에 기존 수동 health drop-in 정리와 `systemctl --user daemon-reload`). 새 schedule의 `install`까지 끝난 뒤 **`wrg services autostart-on compose-sallimbook-prod` → `ops.schedule activate`** 순서로 재개한다. backup·restore-check 타이머도 유지하고 새 설정의 백업·격리 복원·health를 검증한다. 끝으로 `wrg services status compose-sallimbook-prod`가 **자동 실행 켜짐, active, 시작 절차 (active)**이며 오류가 없는지 확인한다.
-13. 앱의 고정 납부 화면 "예정 회차 생성"을 **오늘부터** 이전에 생성해 둔 가장 먼 달까지 다시 실행한다(요청당 366일, 규칙 100개 이내). 0015는 예외가 풀린 회차의 `manual_override`를 실제 예외 여부로 정규화한다. 재생성은 그중 오늘 이후의 납부 기록 없는 회차를 현재 규칙으로 다시 맞춘다. 오늘 이전 회차는 다시 계산하지 않는다.
+13. 이전 버전에서 0015를 처음 적용하는 경우에만 앱의 고정 납부 화면 "예정 회차 생성"을 **오늘부터** 이전에 생성해 둔 가장 먼 달까지 다시 실행한다(요청당 366일, 규칙 100개 이내). 0015는 예외가 풀린 회차의 `manual_override`를 실제 예외 여부로 정규화한다. 재생성은 그중 오늘 이후의 납부 기록 없는 회차를 현재 규칙으로 다시 맞춘다. 오늘 이전 회차는 다시 계산하지 않는다.
 
 **되돌리기 — 11단계(폰 업데이트) 전까지만.** 그 뒤에는 되돌리지 않고 앞으로 고친다.
 
 1. 점검 5단계에서 끈 WRG 자동 실행과 예약을 계속 꺼 둔다. 이미 다시 켰다면 먼저 `wrg services autostart-off compose-sallimbook-prod`를 성공시킨 뒤 점검 5단계의 `systemctl --user disable --now`로 startup·모든 예약을 멈춘다. 그다음 `docker compose -f NEW/compose.json stop web api inspector scanner`를 실행한다.
-2. DB를 **새** 이미지의 스크립트로 내린다(이전 이미지에는 0015 이후 스크립트가 없다). 위 9단계 명령의 `upgrade head`를 `downgrade 0014_vault`(이전 릴리스의 revision)로 바꿔 실행한다.
+2. 신규 기록이 없는 점검 시간에 **새 이미지의 스크립트**로 직전 릴리스의 확인된 revision까지 내린다. 직전 DB가 `0029_v2_overhaul`이고 새 DB가 `0030_document_reservation`이면 위 9단계의 `upgrade head`를 `downgrade 0029_v2_overhaul`로 바꾼다. 이전 API도 함께 복구해야 한다. 기존 PDF와 이미지의 열람을 확인하고 크기가 달라지는 신규 이미지 업로드는 수정 버전을 재적용할 때까지 중단한다. `0029`는 단방향이므로 그 아래로 내리지 않는다.
+   - 다음 0015~0018 사항은 과거 0014에서 0018까지의 변경에만 해당한다.
    - 0018 downgrade는 기기 행의 설치 key 해시와 마지막 설치 세션 열을 지운다. 폰을 업데이트하기 전에는 새 APK가 보낸 설치 key가 없어 잃는 값이 없다.
    - 0017 downgrade는 규칙 이력 보호 트리거를 0015 본문으로 되돌린다. 데이터는 바뀌지 않는다.
    - 0016 downgrade는 교체 기록의 새 두 열을 지운다. 점검 시간에는 새 기능 기록이 없어 잃는 값이 없다.
@@ -284,10 +287,10 @@ WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·
 리허설: `python3 -m ops.test_upgrade --old-image OLD_API_IMAGE --new-image NEW_API_IMAGE`는 새 `sallimbook-ops-smoke-*` Compose 프로젝트(호스트 포트·노드·실제 키 없음)에서 위 순서를 실제로 수행하고 그 프로젝트만 지운다.
 - 이전 릴리스: 자신의 `deploy.py` 렌더·마이그레이션·역할 준비, HTTP API로 합성 데이터(건너뛴/해제한 회차, 교체 기록) 입력, 자신의 `ops.backup create`로 완료 receipt까지 확인.
 - 새 이미지: preflight와 같은 schema 검사(`upgrade-required`) → 9단계의 명령 그대로 마이그레이션 → `current` → 기동·health.
-- 되돌리기: `downgrade 0014_vault` → 전체 public 테이블의 행 수와 내용 해시(새 열 제외)가 업그레이드 전과 같음 → 이전 릴리스 healthy.
+- 리허설에서는 직전 DB의 revision까지 되돌린 뒤 전체 public 테이블의 행 수와 내용 해시(새 열 제외)를 비교하고 이전 릴리스의 정상 기동을 확인한다.
 - 다시 업그레이드 → 회차 재생성으로 해제한 회차의 `manual_override=false`를 확인.
 
-2026-10-24에는 165d46b → 18c724e(`0018_install_device`) 이미지로 업그레이드·0014 되돌리기·재업그레이드와 5개 회차 재생성을 통과했다. 비교 해시는 0015/0016/0018에서 추가한 열을 제외하며, 제외 목록을 SQL에 함께 반영한다.
+2026-10-24에는 165d46b → 18c724e(`0018_install_device`) 이미지로 업그레이드·`downgrade 0014_vault`·재업그레이드와 5개 회차 재생성을 통과했다. 비교 해시는 0015/0016/0018에서 추가한 열을 제외하며, 제외 목록을 SQL에 함께 반영한다.
 
 자동화(systemd)·web/node·실제 백업 복원(`ops.test_recovery`)·실제 APK 업데이트는 이 리허설에 포함하지 않는다. 2026-10-21에 165d46b 이미지 → 이 절차를 추가한 커밋의 이미지로 통과했다(커밋과 출력은 해당 PR 기록).
 

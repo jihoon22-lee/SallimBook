@@ -8,7 +8,8 @@ from pathlib import Path
 # Exact testcase count each instrumentation suite must report. The fixture runner and the
 # workflow's evidence step both read this table; update it when a native test is added or
 # removed, and nowhere else.
-EXPECTED_INSTRUMENTATION = {"existing": 19, "onboarding": 1}
+EXISTING_TEST_CLASSES = ("SecureBridgeWebViewTest", "NativeRoutePolicyTest")
+EXPECTED_INSTRUMENTATION = {"existing": 8, "onboarding": 1}
 
 # Only the test-owned fixed stage can cross the diagnostic boundary. Never copy
 # raw exception text, stack traces, view snapshots, credentials or dynamic labels.
@@ -20,7 +21,7 @@ ONBOARDING_STAGES = frozenset(
         "EMPTY_SESSION",
         "MAIN_LAUNCH",
         "PREDICATE_ASSET",
-        "INITIAL_CURTAIN",
+        "INITIAL_SIGNED_OUT",
         "INITIAL_DOCUMENT",
         "ANONYMOUS_REJECTED",
         "SETUP_AVAILABLE",
@@ -286,11 +287,6 @@ def save_instrumentation(label, expected, source, destination):
                 if original.find(tag) is not None:
                     counts[counter] += 1
                     reason = "Device runner reported " + tag + "; raw diagnostics withheld"
-                    if tag == "skipped" and name.startswith("ownerFlagCannot"):
-                        reason = (
-                            "Requires API 33+, enrolled strong biometric and "
-                            "clean synthetic Keystore namespace"
-                        )
                     node = ET.SubElement(case, tag, message=reason)
                     node.attrib.update(failure_details(classname, name, original.find(tag)))
     for name, count in counts.items():
@@ -301,6 +297,6 @@ def save_instrumentation(label, expected, source, destination):
     print(json.dumps({"suite": label, **counts}), flush=True)
     if counts["tests"] != expected or counts["failures"] or counts["errors"]:
         raise RuntimeError("Instrumentation count or outcome failed; inspect sanitized XML")
-    if label == "onboarding" and counts["skipped"]:
-        raise RuntimeError("Onboarding was skipped, not passed")
+    if counts["skipped"]:
+        raise RuntimeError("A required instrumentation test was skipped")
     return counts

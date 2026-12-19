@@ -71,6 +71,7 @@ pnpm build                     # 프로덕션 Vite 빌드
 pnpm test:api                  # FastAPI 단위 테스트
 pnpm test:database             # PG18 일회용 DB(18745) 마이그레이션 + 전체 통합 테스트 + alembic check
 pnpm test:web                  # Playwright E2E (Desktop Chrome + Pixel 7 모바일)
+pnpm test:unit                 # 금액·커서·캐시·입력 재시도 단위 시험
 pnpm test:docs                 # 문서 링크/매니페스트 검증 + 운영·도구 unittest
 
 # Android 빌드 & 단위 테스트
@@ -90,11 +91,12 @@ pnpm android:build             # Vite 빌드 + Capacitor sync + Debug APK + Kotl
 | [아키텍처](docs/architecture.md) | 전체 시스템 구성, 4-컨테이너 배포, 통합 브리지 구조 |
 | [제품 요구사항](docs/product-requirements.md) | 필수 기능 범위 및 요구사항 목록(R-01~R-22) |
 | [도메인·계산 규칙](docs/domain-and-calculation-rules.md) | 순자산·월간 비교·대출 원리금·보험 정산·재고 계산 규칙 |
-| [DB 모델](docs/data-model.md) | 테이블, 관계, `0029_v2_overhaul` 스키마 기준 |
+| [DB 모델](docs/data-model.md) | 테이블, 관계, `0030_document_reservation` 스키마 기준 |
 | [API 계약](docs/api-contract.md) | REST API 엔드포인트, 오류 코드, OpenAPI 생성 규칙 |
 | [화면 명세](docs/screen-specifications.md) | 5-탭 IA 및 핵심 사용자 흐름 |
 | [디자인 시스템](docs/design-system.md) | Tailwind v4 토큰, 라이트/다크 팔레트, 컴포넌트 규칙 |
 | [보안·인증](docs/security-authentication.md) | 인증, 서버 필드 암호화, 선택형 앱 잠금, 오프라인 캐시 경계 |
 | [네이티브 브리지 계약](docs/native-bridge-contract.md) | Android `SallimBookAuth` 플러그인 인터페이스 및 보안 경계 |
 | [운영·백업 런북](docs/operations-runbook.md) | 격리 배포, 암호화 백업·복원, 마이그레이션·롤백 절차 |
+| [v2.1.1 코드 리뷰 후속 검증](docs/testing/household-review.md) | 재현한 오류와 수정 근거, 성능 비교, 출시 전 검증 범위 |
 | [전체 문서 목차](docs/README.md) | 모든 설계 문서와 ADR 안내 |

@@ -142,16 +142,17 @@ jobs:
           printf '%s\n' \
             "SALLIMBOOK_DATABASE_URL=postgresql+psycopg://sallimbook_ci:sallimbook_ci_only@127.0.0.1:$SALLIMBOOK_CI_PG_PORT/sallimbook_ci_test" \
             "SALLIMBOOK_TEST_DATABASE_URL=postgresql+psycopg://sallimbook_ci:sallimbook_ci_only@127.0.0.1:$SALLIMBOOK_CI_PG_PORT/sallimbook_ci_test" >> "$GITHUB_ENV"
-      - name: Apply database migrations
-        run: uv run --project services/api alembic -c services/api/alembic.ini upgrade head
+      - name: Test reversible migrations on both sides of the forward-only 0029 boundary
+        run: |
+          uv run --project services/api alembic -c services/api/alembic.ini upgrade 0028_dashboard_inputs
+          uv run --project services/api alembic -c services/api/alembic.ini downgrade base
+          uv run --project services/api alembic -c services/api/alembic.ini upgrade head
+          uv run --project services/api alembic -c services/api/alembic.ini downgrade 0029_v2_overhaul
+          uv run --project services/api alembic -c services/api/alembic.ini upgrade head
       - name: Run API and PostgreSQL constraint tests
         run: uv run --project services/api pytest services/api/tests
       - name: Check model and migration agreement
         run: uv run --project services/api alembic -c services/api/alembic.ini check
-      - name: Verify migrations can be reversed and reapplied
-        run: |
-          uv run --project services/api alembic -c services/api/alembic.ini downgrade base
-          uv run --project services/api alembic -c services/api/alembic.ini upgrade head
 
   api-migration-rows:
     name: Migrations over rows left by earlier schema revisions
@@ -192,16 +193,16 @@ jobs:
           printf '%s\n' \
             "SALLIMBOOK_DATABASE_URL=postgresql+psycopg://sallimbook_ci:sallimbook_ci_only@127.0.0.1:$SALLIMBOOK_CI_PG_PORT/sallimbook_ci_test" \
             "SALLIMBOOK_TEST_DATABASE_URL=postgresql+psycopg://sallimbook_ci:sallimbook_ci_only@127.0.0.1:$SALLIMBOOK_CI_PG_PORT/sallimbook_ci_test" >> "$GITHUB_ENV"
-      # Each test migrates a fresh schema to head, seeds synthetic rows through the API, steps
-      # back to the 0014_vault state (or just before 0016), writes the rows an older release
-      # leaves behind, upgrades to head and asserts what the upgrade kept, changed or refused.
+      # The first three isolated fixtures start at 0028. Test existing documents
+      # from 0029 separately, without reverse migration across that boundary.
       - name: Upgrade rows written at the previous schema revisions
         run: |
           uv run --project services/api pytest -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/upgrade.xml" \
             "services/api/tests/test_recurring.py::TestRecurringDatabase::test_upgrade_normalizes_stale_manual_override_rows" \
             "services/api/tests/test_recurring.py::TestRecurringDatabase::test_downgrade_refuses_revoked_rule_versions" \
-            "services/api/tests/test_homecare_database.py::test_replacement_cleared_before_0016_cancels_without_restoring_override"
-      - name: Require all three upgrade tests to have run, not skipped
+            "services/api/tests/test_homecare_database.py::test_replacement_cleared_before_0016_cancels_without_restoring_override" \
+            "services/api/tests/test_document_uploads.py::test_upgrade_and_rollback_preserve_ready_pdf_and_pending_image"
+      - name: Require all four upgrade tests to have run, not skipped
         run: |
           python3 - <<'PY'
           import os, xml.etree.ElementTree as ET
@@ -209,13 +210,27 @@ jobs:
           suite = root if root.tag == 'testsuite' else root[0]
           counts = {key: int(suite.get(key)) for key in ('tests', 'failures', 'errors', 'skipped')}
           print(counts)
-          if counts != {'tests': 3, 'failures': 0, 'errors': 0, 'skipped': 0}:
+          if counts != {'tests': 4, 'failures': 0, 'errors': 0, 'skipped': 0}:
               raise SystemExit('The seeded upgrade tests did not all run and pass')
           PY
       - name: Apply the migrations to a fresh database and check model agreement
         run: |
           uv run --project services/api alembic -c services/api/alembic.ini upgrade head
           uv run --project services/api alembic -c services/api/alembic.ini check
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.18.0"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: "9.15.9"
+          run_install: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @sallimbook/client exec playwright install --with-deps chromium
+      - name: Exercise the production client against FastAPI and PostgreSQL
+        run: |
+          pnpm build
+          uv run --project services/api pytest -q --assert=plain -p no:cacheprovider services/api/tests/browser_contract.py
 
   ops-images:
     name: Operations images build (not published)
@@ -328,4 +343,5 @@ jobs:
       # JVM policies and APK compilation do not establish physical-device security.
       # The debug APK remains on this disposable runner; no signing secrets or uploads.
       - run: uv run --no-project pnpm android:build
+      - run: cd apps/client/android && ./gradlew --no-daemon :app:lintDebug :app:compileDebugAndroidTestKotlin
       - run: uv run --no-project python scripts/test_android_runtime_config.py

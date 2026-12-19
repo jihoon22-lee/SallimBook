@@ -50,3 +50,11 @@
 | `scheduleReminders({ items })` | `AlarmManager` 기반 소모품 교체·보험 서류 로컬 알림 예약(`BOOT_COMPLETED` 재등록, 빈 목록 시 자동 취소) |
 | `updateWidgetData({ netWorth, margin, dueSummary, updatedLabel })` | 4x2 홈 화면 위젯([SallimWidgetProvider.kt](../apps/client/android/app/src/main/java/io/github/jihoon22lee/sallimbook/widget/SallimWidgetProvider.kt)) 갱신 (다크 모드·금액 숨김 토글 지원) |
 | `addListener("deepLink", cb)` | 로컬 알림 탭 시 앱 내부 경로(`/homecare`, `/insurance` 등) 이동 전달 |
+
+### 매일 알림과 세션
+
+알림은 사용자가 직접 켠 기기에서 최근 조회한 가계 현황을 바탕으로 예약한다. 소모품 교체는 서울 09시, 보험 서류 보완은 09시 5분을 기준으로 한다. 백그라운드에서 서버를 자동 조회하지 않는다. 알림 본문은 건별 진료·계좌 정보 없이 최근 확인한 내역을 안내한다.
+
+수신 시 예약 ID와 예정 시각이 현재 예약과 모두 일치하면 다음 알림을 예약한다. 늦거나 중복된 전달, 해제된 예약은 다시 만들지 않는다. 재부팅·앱 교체·시각 변경 시 남아 있는 항목을 복구한다. 세션이 없거나 알림 권한이 꺼져 있으면 예약하지 않는다. 사용자가 끄거나 로그아웃하면 예약과 표시를 지운다. 전화기의 절전 상태에 따라 실제 도착 시각은 달라질 수 있다.
+
+JVM에서는 윤년을 포함한 7일간의 다음 시각, 중복 전달, 해제와 재부팅 복구를 계산해 검증한다. 실기기 인수에서는 권한 부여·철회, 앱 종료 후 수신, 절전, 재부팅, 로그아웃, 위젯과 알림 탭 이동을 따로 검증한다.

@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import sys
 import tempfile
@@ -148,6 +149,43 @@ class CloudFixtureHttpTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CloudSupportTests(unittest.TestCase):
+    def test_temporary_debug_overlay_handles_permission_only_and_existing_application(self):
+        source = Path(__file__).resolve().parents[1] / "scripts/test_android_cloud.py"
+        definition = next(
+            node for node in ast.parse(source.read_text()).body
+            if isinstance(node, ast.FunctionDef) and node.name == "debug_resources"
+        )
+        android = "{http://schemas.android.com/apk/res/android}"
+        for initial in ("", '<application android:label="Synthetic"/>'):
+            with self.subTest(initial=initial), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                manifest = root / "app/src/debug/AndroidManifest.xml"
+                manifest.parent.mkdir(parents=True)
+                original = (
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+                    '<uses-permission android:name="android.permission.USE_BIOMETRIC"/>'
+                    + initial + "</manifest>"
+                )
+                manifest.write_text(original)
+                cert = root / "fixture.pem"
+                cert.write_bytes(b"synthetic-public-test-certificate")
+                scope = {"ANDROID": root, "ET": ET, "shutil": shutil}
+                exec(compile(ast.Module(body=[definition], type_ignores=[]), str(source), "exec"), scope)
+                output = scope["debug_resources"](root, cert)
+                self.assertEqual(manifest.read_text(), original)
+                overlay = ET.parse(output / "AndroidManifest.xml")
+                self.assertEqual(len(overlay.findall("application")), 1)
+                app = overlay.find("application")
+                self.assertEqual(app.get(android + "networkSecurityConfig"), "@xml/sallimbook_cloud_network")
+                if initial:
+                    self.assertEqual(app.get(android + "label"), "Synthetic")
+                self.assertIsNotNone(overlay.find("uses-permission"))
+                config = ET.parse(output / "res/xml/sallimbook_cloud_network.xml")
+                self.assertEqual(config.find("base-config").get("cleartextTrafficPermitted"), "false")
+                anchors = config.find("debug-overrides/trust-anchors/certificates")
+                self.assertEqual(anchors.get("src"), "@raw/sallimbook_cloud_ca")
+                self.assertEqual((output / "res/raw/sallimbook_cloud_ca.pem").read_bytes(), cert.read_bytes())
+
     def test_group_cleanup_waits_for_children_after_leader_exits(self):
         leader = MagicMock(pid=12345)
         leader.poll.return_value = 0
@@ -689,20 +727,21 @@ class CloudSupportTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Duplicate"):
                 save_instrumentation("existing", 2, root, root / "safe")
 
-    def test_skipped_test_is_preserved_and_skipped_onboarding_fails(self):
+    def test_skipped_test_is_preserved_and_fails_both_required_suites(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.write_case(
                 root,
                 status='<skipped message="synthetic-sensitive"/>',
-                name="ownerFlagCannotUseKeystoreCipherWithoutActualBiometricAuthorization",
+                name="unexpectedLegacyNameAlsoFailsClosed",
             )
             with contextlib.redirect_stdout(io.StringIO()):
-                counts = save_instrumentation("existing", 1, root, root / "safe")
-                with self.assertRaisesRegex(RuntimeError, "skipped"):
-                    save_instrumentation("onboarding", 1, root, root / "safe")
-            self.assertEqual(counts["skipped"], 1)
-            self.assertNotIn("synthetic-sensitive", (root / "safe/existing.xml").read_text())
+                for suite in ("existing", "onboarding"):
+                    with self.assertRaisesRegex(RuntimeError, "skipped"):
+                        save_instrumentation(suite, 1, root, root / "safe")
+                    saved = (root / "safe" / (suite + ".xml")).read_text()
+                    self.assertIn('skipped="1"', saved)
+                    self.assertNotIn("synthetic-sensitive", saved)
 
 
 if __name__ == "__main__":

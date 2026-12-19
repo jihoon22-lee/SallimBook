@@ -11,6 +11,10 @@
 - **낙관적 잠금 & 멱등성**:
   - 수정/삭제/취소 요청은 `If-Match: "<version>"`을 전달하며, 충돌 시 `409 Conflict` (`VERSION_CONFLICT`)를 반환합니다.
   - 금전 이벤트·재고 이동·배치 저장 등 중복 방지가 필요한 쓰기 요청은 `Idempotency-Key` 헤더를 요구합니다.
+  - 새 클라이언트는 자산, 계좌, 카드, 보험계약, 보험 사건, 가전, 소모품의 최초 등록에도 키를 보낸다. 이 일곱 경로는 이전 앱 호환을 위해 키 없는 등록을 허용한다. 이 경우 재송신 보호가 없다.
+  - 같은 사용자·연산·키로 같은 내용을 다시 보내면 같은 원본을 참조한다. 내용이 다르거나 등록한 원본의 버전이 이미 바뀌었다면 409로 거절한다. 번호 필드는 키를 사용해 구분하며 재시도 기록에 평문이나 응답 전체를 넣지 않는다.
+  - 웹과 Android는 전송 결과가 불명확한 키를 현재 앱 세션의 메모리에만 보존한다. 같은 경로의 동시 전송을 막고 사용자가 재시도할 때 키를 재사용한다. 앱 종료·세션 전환 후에는 기존 기록을 먼저 확인한다. 오프라인에서 쓰기를 예약하지 않는다.
+  - 여러 페이지가 있는 목록은 `next_cursor`가 사라질 때까지 읽는다. 페이지 일부가 빠지거나 커서가 반복되면 정상 합계로 표시하지 않는다.
 - **오류 응답 형식**: `{ "error": { "code": "...", "message": "...", "fields"?: [...] } }` (422 검증 오류 시 안전하게 필드명 목록을 반환합니다.)
 
 ---
@@ -26,8 +30,10 @@
 
 ### 대시보드 · 검색 · 연간 리포트
 - `GET /api/v1/household-overview?month=YYYY-MM` — 홈 통합 현황(보유 자산·소유자 정보·투자·지출 여유·보험·가전/소모품 알림·최근 활동)
-- `GET /api/v1/household-trends?to=YYYY-MM&months=12` — 12개월 순자산 및 계획 흐름 추이
-- `GET /api/v1/search?q=...&limit=25` — 자산·계좌·카드·지출 계획·보험 계약/사건·가전·소모품 통합 검색
+- `GET /api/v1/household-trends?to=YYYY-MM&months=12` — 12개월 순자산 및 계획 흐름 추이. 자산 추이에는 `ownership_kind` 또는 `owner_member_id` 필터를 적용한다. 지출 계획은 가계 전체 기준을 유지한다.
+- 홈의 월 여유는 현재 예상 수입에서 선택월 지출을 뺀 값이다. `plan.as_of`는 이번 달이면 서울 기준 오늘, 다른 달이면 해당 월말이다. 소비·대출·자산 이동과 미정·환산 불가·제외 금액을 구분한다.
+- 인증이 끝난 일반 GET 조회는 하나의 PostgreSQL 읽기 전용 반복 읽기 트랜잭션에서 처리한다. 세션 갱신과 별도 쓰기가 필요한 경로는 명시적으로 분리한다.
+- `GET /api/v1/search?q=...` — 자산·계좌·카드·지출 계획·보험 계약/사건·가전·소모품 통합 검색. 가계별로 범위를 제한한 뒤 종류마다 최대 8건을 반환한다. `total`은 반환 항목 수다.
 - `GET /api/v1/reports/annual?year=YYYY` — 연간 순자산 변화, 수입·상여, 카드 연회비, 의료비·보험 회수율, 월별/소유자별 집계
 
 ### 자산 · 계좌 · 월말 업데이트 · 비교
@@ -36,6 +42,11 @@
 - `GET /api/v1/asset-months/{month}`, **`PUT /api/v1/asset-months/{month}/batch-values`** (초안 자동 생성·일괄 잔액 저장·선택 마감), `POST /api/v1/asset-months/{month}/{confirm,reopen}`
 - **`GET /api/v1/household-comparison?from=YYYY-MM&to=YYYY-MM`** — 미확정 달 포함 실시간 월간 순자산 비교
 
+- `PATCH /api/v1/accounts/{account_id}`에 연결 자산을 함께 수정할 때는 계좌의 `If-Match`와 `asset`의 `version`, 이름, 소유자, 합계 포함 여부를 보낸다. 한쪽 버전이 다르면 두 변경 모두 409로 거절한다.
+- 월 최초 작성 시에는 버전과 작성본 ID를 생략한다. 기존 월을 일괄 수정할 때는 조회한 `revision_id`와 `If-Match`를 함께 보낸다. 확정 월은 이력을 남긴 새 작성본으로 정정한다. 버전 숫자가 같아도 이전 작성본 요청은 409다.
+- 한 자산당 `input_amount_krw` 또는 `verify_carried=true` 중 하나만 지정한다. 명시한 `null`은 미입력, `"0"`은 확인한 0원이다. 이월 확인은 미확인 이월액에만 적용한다. `confirm=true`를 보내도 응답 `state`가 `confirmed`일 때만 마감한 것이다.
+- 작성 대상은 그 달에 보유한 기간이 있는 자산이다. 홈·추이·실시간 비교는 각 월말의 보유 여부와 그때까지 확인한 최근 값을 사용한다. 양쪽 모두 보유했지만 한쪽 금액을 모르는 항목은 순자산 기여 증감도 `null`이다.
+
 ### 지출 계획 · 납부 캘린더 · 수입 · 카드
 - `GET / POST /api/v1/expense-plans`, `GET / PATCH / DELETE /api/v1/expense-plans/{plan_id}`
 - **`GET /api/v1/expense-plans/calendar?month=YYYY-MM`** — 월별 자동 납부 캘린더
@@ -43,18 +54,29 @@
 - `GET / POST /api/v1/income`, `GET / POST /api/v1/income-planning/expected`, `GET / POST /api/v1/income-planning/bonuses`
 - `GET / POST /api/v1/cards`, `PUT / DELETE /api/v1/cards/{card_id}/stored-details`, `POST /api/v1/cards/{card_id}/stored-details/reveal`
 
+- `GET /api/v1/income/summary?month=YYYY-MM`은 목록 크기와 무관하게 실제 수입을 합산한다. `GET /api/v1/expense-plan-summary?as_of=YYYY-MM-DD`는 기준일에 유효한 계획을 월 환산한다.
+- 납부 체크의 POST와 DELETE는 모두 `Idempotency-Key`를 요구한다. 최초 체크는 일정에 존재하는 월만 허용한다. 수정 시 본문의 `check_id`, 해제 시 쿼리의 `month`와 `check_id`, 두 경우 모두 `If-Match`에 달력의 `check_version`을 사용한다. 같은 달에 지우고 다시 만든 체크에는 예전 취소 요청이 적용되지 않는다.
+- `GET /api/v1/{accounts,cards}/{resource_id}/payment-links` 응답의 `plan_count`와 `active_card_count`로 연결 상태를 확인한다. `POST /api/v1/expense-plan-payment-switch/preview`에서 변경 영향과 제한을 확인한 뒤 `POST /api/v1/expense-plan-payment-switch/{plan_id}`에 동일 조건, `preview_digest`, 버전과 멱등키를 보낸다.
+
 ### 보험 · 의료 사건
 - `GET / POST /api/v1/insurance/policies`, `POST /api/v1/insurance/policies/{policy_id}/reveal`, `/coverages`, `/premium-links`
 - `GET / POST /api/v1/insurance/cases`, `GET /api/v1/insurance/cases/{case_id}/summary`, `/nodes`
 - **`POST /api/v1/insurance/cases/{case_id}/quick-visit`** — 병원 진료 + 약국 노드와 양쪽 의료비를 한 번에 생성
 - `GET / POST /api/v1/insurance/medical-expenses`, `GET / POST /api/v1/insurance/claims`, `GET / POST /api/v1/insurance/payouts`
 
+- `GET /api/v1/insurance/cases/{case_id}/workspace`는 사건·정산과 진료 노드·비용·청구·지급의 첫 페이지를 함께 반환한다. 각 목록의 나머지는 기존 개별 API로 이어서 조회한다. 사건 목록의 `follow_up`은 청구 미연결, 서류 보완, 접수·심사, 결정액과 지급액의 차이, 반환액을 구분한다.
+- 청구 생성에도 새 클라이언트는 멱등키를 보낸다. 지급·정정 등의 금전 이벤트는 원본을 가리키는 ID와 버전을 반환한다. 배분·명세 확인에는 해당 상세 조회를 사용한다.
+- 사건별 지급은 `case_amount_krw`로 해당 사건 배분액을 표시하고 원입금과 구분한다. 청구 없는 수령도 실손·정액으로 배분할 수 있다. 상세 정정 전에 원본의 명세, 영수증 참조, 부담액과 결제수단을 읽어 유지한다.
+- `POST /api/v1/insurance/medical-expenses/{resource_id}/refunds`는 비용 환불, `POST /api/v1/insurance/payouts/{resource_id}/returns`는 보험사 반환이다. 서로 다른 사건에 배분한 지급은 반환 대상 배분을 지정한다. 보험료 연결은 `/insurance/policies/{policy_id}/premium-links`에서 관리한다.
+
 ### 가전 · 소모품 · 첨부 문서 · 내보내기 · 활동
-- `GET /api/v1/homecare/status`, `GET /api/v1/homecare/purchase-plan`
+- `GET /api/v1/homecare/status`, `GET /api/v1/homecare/purchase-plan?through=YYYY-MM-DD`. 화면은 서울 오늘로부터 90일 뒤까지 양 끝을 포함한다. `shortage_quantity`는 실물 부족량, `additional_quantity`는 주문·예정 수량 반영 후 추가할 수량이다.
+- 교체 취소는 `POST /api/v1/appliance-consumables/{link_id}/replacements/{replacement_id}/cancel`을 사용한다. 재고 이동의 `id`와 교체의 `replacement_id`는 서로 다르다.
 - `GET / POST /api/v1/appliances`, `GET / POST /api/v1/consumables`, `POST /api/v1/consumables/{id}/stock-movements`
 - `GET / POST /api/v1/appliance-consumables`, `POST /api/v1/appliance-consumables/{id}/replacements`, `POST .../cancel`
 - `GET / POST /api/v1/consumable-orders`, `POST /api/v1/consumable-orders/{id}/{submit,receive,cancel}`
 - `GET / POST /api/v1/documents`, `PUT /api/v1/documents/{id}/content` (PDF 50 MiB / 이미지 15 MiB), `GET /api/v1/documents/{id}/download`, `POST /api/v1/documents/{id}/delete`
+- 첨부 요청의 바이트 수와 SHA-256은 업로드 원본 기준이다. 이미지 저장 완료 뒤 조회하는 `size_bytes`와 `checksum_sha256`은 메타데이터를 제거하고 재인코딩한 파일 기준이다. PDF는 원본 값이 유지된다. 용량 예약과 저장 완료 규칙은 [DB 모델](data-model.md)에 정리했다.
 - `POST /api/v1/exports` (JSON/CSV/ZIP), `GET /api/v1/activity-events`, `GET /api/v1/audit-events`
 
 > v1의 `/api/v1/vault/*` 엔드포인트는 v2에서 제거되었습니다.

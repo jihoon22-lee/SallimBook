@@ -4,8 +4,11 @@
 실기기 전용 생체인증·위젯 검증은 로컬 실기기 인수 절차에서 별도로 확인한다.
 
 [Android instrumentation workflow](../../.github/workflows/android-instrumentation.yml)는
-`ubuntu-24.04` x64 GitHub 호스팅 VM 한 대에서 API 36 AVD를 만들고 기존 네이티브 12개와 실제
-HTTPS 온보딩 1개를 실행한다. 기존 `.github/workflows/ci.yml`의 JVM/컴파일 job과는 별도다.
+`ubuntu-24.04` x64 GitHub 호스팅 VM 한 대에서 API 36 AVD를 만들고 WebView·API 경로 시험과 실제 HTTPS 온보딩을 실행한다. 일반 CI의 JVM·컴파일 검사와 별도다.
+
+v2의 계측 클래스는 `SecureBridgeWebViewTest`, `NativeRoutePolicyTest`, `AndroidCloudOnboardingTest`이다. 삭제된 v1 보관함·이미지 전용 클래스는 실행 목록에 두지 않는다. 카드 정보와 이미지에 대한 서버 검증, 실제 기기에서의 개인정보 보호 인수는 여전히 필요하다. [CI 설정 시험](../../tests/test_ci_workflows.py)은 지정한 Kotlin 클래스와 시험 수가 소스와 일치하는지 확인한다.
+
+새 설치에서는 선택형 앱 잠금이 꺼져 있고 세션이 없다. 로그인 화면에서 홈을 볼 수 없는지 확인한 뒤, React의 처음 시작하기 링크와 가계 시작하기 버튼으로 네이티브 가입 화면을 연다. 첫 취소 뒤에는 여전히 세션이 없어야 한다. 유효한 가입 후에는 순자산, 현재 예상 수입, 지출 계획과 여유, 오늘 챙길 일과 최근 활동이 보이고 오류가 없어야 한다. [브라우저 시험](../../apps/client/tests/v2-overhaul.spec.ts)은 같은 시험용 JS를 모의 브리지와 React에서 검증한다. 실제 네이티브 화면과 HTTPS 가계 생성은 별도 계측이 필요하다.
 
 ## 실행 조건과 자원
 
@@ -48,7 +51,7 @@ Android의 x86_64 VM 가속은 호스트 CPU와 맞는 시스템 이미지 및 L
 | Gradle | 저장소 wrapper 8.14.3 및 `distributionSha256Sum` |
 | Android command-line tools | build 15859902 및 기존 설치기의 SHA-256 |
 | Android platform / build-tools | API 36 revision 2 / 36.0.0 |
-| platform-tools / emulator | 37.0.1 / 37.2.13, build 16740729 |
+| platform-tools / emulator | 37.0.3 / 37.3.10, build 16970787 |
 | AVD system image | `system-images;android-36;google_apis;x86_64`, revision 7 |
 | PostgreSQL | 기존 합성 Compose의 18.6-bookworm 및 이미지 digest |
 | artifact action | upload-artifact 7.0.2, `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
@@ -103,11 +106,9 @@ workflow의 `always()` 정리는 이 일회용 VM의 `db-test` 컨테이너와 �
 - `existing.xml`과 `onboarding.xml`이 정해진 건수와 정확히 같고, 중복 testcase 없음, failure/error 없음. 건수의 단일 출처는
   `scripts/android_cloud_results.py`의 `EXPECTED_INSTRUMENTATION`이다. 시험 실행기와 workflow의 증거 step이 모두 이 표를 읽으므로
   네이티브 시험을 더하거나 뺄 때 이 표만 고친다. 아래 날짜별 기록의 건수는 그 시점의 값이다.
-- 생체 인증 미등록 AVD에서 `ownerFlagCannotUseKeystoreCipherWithoutActualBiometricAuthorization`
-  한 건의 skip만 별도로 허용한다. 다른 skip, 온보딩 skip, 누락된 XML/시험은 실패다.
+- v2 필수 시험은 양쪽 모두 생략을 허용하지 않는다. 시험 누락이나 생략이 있으면 실패한다.
 
-모든 건이 통과하면 `PASS`, 알려진 생체 한계가 있으면 `PARTIAL_DEVICE`이며 skip 한 건은 통과로 세지 않고
-`tests=N, passed=N-1, skipped=1`처럼 표시한다. 이를 N개 통과나 실제 생체 인증 인수 완료로 바꾸지 않는다.
+모든 건이 통과하면 `PASS`다. 아래의 `PARTIAL_DEVICE`는 과거 버전의 실행 기록에만 해당한다.
 시험 실패는 timeout 증가나 skip 추가로 숨기지 않는다. 하드웨어 Keystore·생체 등록/무효화·화면 보안·
 두 Galaxy 기기·정식 업데이트 인수는 별도로 남는다.
 
@@ -412,3 +413,7 @@ WP14에서 `NativeDocumentImageDeviceTest.ultraHdrGainmapIsNotUploaded`(API 34 �
 정확히 **19개**를 요구한다. 가입 1개와 생체인증 조건부 skip 하나만 허용하는 규칙은 그대로다.
 
 2026-10-31: emulator 37.2.13의 revision, archive size와 SHA-1을 [Google SDK 저장소](https://dl.google.com/android/repository/repository2-3.xml)와 대조해 고정했다. 이전 실행 증거는 당시 버전을 유지한다.
+
+### 2026-12-20 · v2.1.2 준비
+
+호스팅 시험의 SDK 사전 검사가 실패해 [Google의 안정 채널 메타데이터](https://dl.google.com/android/repository/repository2-3.xml)를 다시 확인했다. Linux platform-tools 37.0.3과 emulator 37.3.10의 배포 파일을 읽어 크기와 게시된 SHA-1을 각각 대조한 뒤 버전을 고정했다. API 36 플랫폼, 빌드 도구 및 시스템 이미지는 유지했다. 이 검사는 실제 부팅과 계측 결과와 구분한다.

@@ -26,7 +26,11 @@ import uvicorn
 from alembic import command
 from alembic.config import Config
 from android_cloud_process import CloudCommandError, checked, interrupt_cleanup
-from android_cloud_results import EXPECTED_INSTRUMENTATION, save_instrumentation
+from android_cloud_results import (
+    EXISTING_TEST_CLASSES,
+    EXPECTED_INSTRUMENTATION,
+    save_instrumentation,
+)
 from dotenv import dotenv_values
 from sallimbook.config import Settings
 from sallimbook.core.database import make_engine
@@ -83,12 +87,9 @@ def existing_instrumentation():
             "--no-daemon",
             "--max-workers=1",
             ":app:connectedDebugAndroidTest",
-            (
-                "-Pandroid.testInstrumentationRunnerArguments.class="
-                "io.github.jihoon22lee.sallimbook.SecureBridgeWebViewTest,"
-                "io.github.jihoon22lee.sallimbook.NativeVaultCvcAcceptanceTest,"
-                "io.github.jihoon22lee.sallimbook.NativeRoutePolicyTest,"
-                "io.github.jihoon22lee.sallimbook.NativeDocumentImageDeviceTest"
+            "-Pandroid.testInstrumentationRunnerArguments.class="
+            + ",".join(
+                "io.github.jihoon22lee.sallimbook." + name for name in EXISTING_TEST_CLASSES
             ),
         ],
         env,
@@ -134,7 +135,12 @@ def debug_resources(private, cert):
     (directory / "res/xml").mkdir()
     shutil.copyfile(cert, directory / "res/raw/sallimbook_cloud_ca.pem")
     manifest = ET.parse(ANDROID / "app/src/debug/AndroidManifest.xml")
-    manifest.getroot().find("application").set(
+    # The v2 debug manifest can consist solely of permissions. Add the
+    # application node only to the temporary overlay used for this fixture.
+    application = manifest.getroot().find("application")
+    if application is None:
+        application = ET.SubElement(manifest.getroot(), "application")
+    application.set(
         "{http://schemas.android.com/apk/res/android}networkSecurityConfig",
         "@xml/sallimbook_cloud_network",
     )
@@ -193,6 +199,7 @@ def run_fixture(url, host_only, build_only=False):
                 timeout=30,
             )
             key.chmod(0o600)
+            resources = debug_resources(private, cert)
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1", 0))
                 port = listener.getsockname()[1]
@@ -255,7 +262,6 @@ def run_fixture(url, host_only, build_only=False):
                         raise RuntimeError("TLS accepted the wrong hostname")
                 except ssl.SSLCertVerificationError:
                     print("PASS: wrong TLS hostname rejected", flush=True)
-                resources = debug_resources(private, cert)
                 if not host_only:
                     if not build_only:
                         adb = owned_adb()
@@ -354,7 +360,7 @@ def main():
     )
     mode.add_argument(
         "--existing-only", action="store_true",
-        help="Run the 15 security and route-policy instrumented tests only",
+        help="Run only the WebView and API route instrumentation suites",
     )
     args = parser.parse_args()
     if not (args.host_only or args.build_only) and not os.environ.get(
