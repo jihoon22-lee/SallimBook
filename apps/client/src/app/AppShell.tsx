@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { apiCall, apiClient } from "../platform/api";
+import { overviewOptions } from "../shared/overviewQuery";
 import { isNativeAuth, nativeAuth } from "../platform/nativeAuth";
 import { isRemindersOptedIn, subscribeReminders } from "../platform/navigation";
 import { reminderItems } from "../platform/reminders";
@@ -98,12 +98,7 @@ function useDailyReminders(online: boolean) {
   const optedIn = useSyncExternalStore(subscribeReminders, isRemindersOptedIn);
   const enabled = online && isNativeAuth() && optedIn;
   const month = currentMonthSeoul();
-  const summary = useQuery({
-    enabled,
-    queryKey: ["overview", month],
-    queryFn: () =>
-      apiCall(() => apiClient.GET("/api/v1/household-overview", { params: { query: { month } } })),
-  });
+  const summary = useQuery({ ...overviewOptions(month), enabled });
   useEffect(() => {
     if (enabled && summary.data && !summary.isFetching && summary.isSuccess) {
       void nativeAuth.scheduleReminders(reminderItems(summary.data)).catch(() => {

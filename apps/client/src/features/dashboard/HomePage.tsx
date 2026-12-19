@@ -1,3 +1,4 @@
+import { overviewOptions } from "../../shared/overviewQuery";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -68,17 +69,8 @@ export function HomePage() {
   const currentMonth = currentMonthSeoul();
   const trendsTo = month > currentMonth ? currentMonth : month;
 
+  const overviewQuery = useQuery(overviewOptions(month));
   const { data: people } = useHouseholdPeople();
-
-  const overviewQuery = useQuery({
-    queryKey: ["overview", month],
-    queryFn: () =>
-      apiCall(() =>
-        apiClient.GET("/api/v1/household-overview", {
-          params: { query: { month } },
-        }),
-      ),
-  });
 
   const trendsQuery = useQuery({
     queryKey:

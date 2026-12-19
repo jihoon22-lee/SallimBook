@@ -1,3 +1,4 @@
+import { overviewOptions } from "../../shared/overviewQuery";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import type { components } from "@sallimbook/api-client";
@@ -121,11 +122,7 @@ export function DataReviewPage() {
   const month = currentMonthSeoul();
   const through = addDaysIso(today, 90);
   // Only mount these existing household queries when a member opens the review.
-  const overview = useQuery({
-    queryKey: ["overview", month],
-    queryFn: () =>
-      apiCall(() => apiClient.GET("/api/v1/household-overview", { params: { query: { month } } })),
-  });
+  const overview = useQuery(overviewOptions(month));
   const accounts = useQuery({
     queryKey: ["accounts"],
     queryFn: () =>

@@ -29,12 +29,14 @@ SallimBook은 출처와 최상위 프레임을 검증하는 WebMessageListener�
 ### 인증 · 온보딩 · 패스키
 | 메서드 | 용도 |
 |---|---|
-| `getSession()` / `getSetupStatus()` | 네이티브 세션(`hasLocalSession` 포함) 및 초기 가계 설정 가능 여부 조회 |
+| `getSession()` / `getSetupStatus()` | 기기 인증 모듈 사용 가능 여부와 로컬 세션 존재 여부만 확인, 초기 가계 설정 가능 여부 조회 |
 | `createHousehold()` / `connectHousehold()` / `createConnectionCode()` | 최초 가계 생성 및 8자리 배우자 연결 코드 흐름 |
 | `login()` / `loginWithPasskey()` / `logout()` | 비밀번호·패스키 로그인 및 로그아웃(로컬 토큰·위젯·알림 즉시 파기) |
 | `reauthenticate()` / `changePassword()` / `revokeOtherDevices()` | 재인증, 비밀번호 변경, 다른 기기 세션 일괄 해제 |
 | `acceptInvitation()` / `createInvitation()` / `createInvitationWithPasskey()` | 초대 코드 수락 및 생성 |
 | `registerPasskey()` / `revokePasskey()` / `revokeDeviceWithPasskey()` | Android Credential Manager 패스키 관리 |
+
+앱 시작 시 잠금 해제 여부를 먼저 확인한다. `getSession()`의 `{ available, hasLocalSession }`은 로컬 상태이며 인증 성공으로 취급하지 않는다. 로컬 세션이 있으면 공통 API 클라이언트가 `GET /api/v1/me`를 한 번 요청해 계정을 확인한 뒤 홈을 불러온다. 네트워크가 끊긴 경우에만 기존 읽기 전용 캐시를 사용할 수 있다. 잠금 확인 실패, 세션 없음, 인증 거부에는 캐시를 열지 않는다.
 
 ### 선택형 앱 잠금 (기본 OFF)
 | 메서드 / 이벤트 | 용도 |

@@ -35,7 +35,7 @@ import {
   Smartphone,
   LogOut,
 } from "lucide-react";
-import { Badge } from "../../shared/Skeleton";
+import { Badge, ErrorBanner } from "../../shared/Skeleton";
 import { APP_VERSION_LABEL } from "./settingsLabels";
 import { BottomSheet } from "../../shared/BottomSheet";
 import { EditPersonSheet, ChangePasswordSheet, RevokeOtherDevicesSheet } from "./SettingsSheets";
@@ -46,7 +46,9 @@ export function SettingsPage() {
   const { member, appLock, updateAppLock, lockNow, registerPasskey, runWithReauth, logout } =
     useAuth();
   const { mode, setMode } = useTheme();
-  const { data: people } = useHouseholdPeople();
+  const peopleQuery = useHouseholdPeople();
+  const people = peopleQuery.data;
+  const [lockBusy, setLockBusy] = useState(false);
 
   const [addPersonOpen, setAddPersonOpen] = useState(false);
   const [editingPerson, setEditingPerson] = useState<
@@ -86,7 +88,20 @@ export function SettingsPage() {
   });
 
   const activeLoginMembers = (people ?? []).filter((p) => p.active && p.relation === "member");
-  const canGenerateSpouseCode = member?.role === "owner" && activeLoginMembers.length < 2;
+  const canGenerateSpouseCode =
+    member?.role === "owner" && peopleQuery.isSuccess && activeLoginMembers.length === 1;
+
+  const handleLockAction = async (action: () => Promise<unknown>) => {
+    if (lockBusy) return;
+    setLockBusy(true);
+    try {
+      await action();
+    } catch (err) {
+      toast({ message: errorMessageKo(err), tone: "error" });
+    } finally {
+      setLockBusy(false);
+    }
+  };
 
   const addPersonMutation = useWriteMutation({
     mutationFn: () =>
@@ -201,7 +216,7 @@ export function SettingsPage() {
 
   const handleRegisterPasskey = async () => {
     try {
-      const ok = await runWithReauth(() => registerPasskey(`${member?.display_name ?? "내"} 기기`));
+      const ok = await registerPasskey(`${member?.display_name ?? "내"} 기기`);
       if (ok) {
         toast("패스키를 등록했어요.");
         void qc.invalidateQueries({ queryKey: ["security", "passkeys"] });
@@ -319,6 +334,12 @@ export function SettingsPage() {
           자녀·부모님 명의를 추가하면 계좌, 자산, 카드, 보험, 지출 계획에서 바로 선택해 필터링할 수
           있어요. (부모님 자산은 기본 별도 관리)
         </p>
+        {peopleQuery.isError && (
+          <ErrorBanner
+            message="가족 구성원을 불러오지 못했어요."
+            onRetry={() => void peopleQuery.refetch()}
+          />
+        )}
         <div className="divide-y divide-[var(--border)]/70">
           {(people ?? [])
             .filter((p) => p.active)
@@ -389,7 +410,11 @@ export function SettingsPage() {
               type="checkbox"
               aria-label="생체 앱 잠금 사용"
               checked={Boolean(appLock?.enabled)}
-              onChange={(e) => void updateAppLock(e.target.checked, appLock?.graceMillis ?? 60_000)}
+              disabled={lockBusy}
+              onChange={(e) => {
+                const enabled = e.currentTarget.checked;
+                void handleLockAction(() => updateAppLock(enabled, appLock?.graceMillis ?? 60_000));
+              }}
               className="h-5 w-5 accent-[var(--accent)]"
             />
           </div>
@@ -401,7 +426,8 @@ export function SettingsPage() {
                   <button
                     key={ms}
                     type="button"
-                    onClick={() => void updateAppLock(true, ms)}
+                    disabled={lockBusy}
+                    onClick={() => void handleLockAction(() => updateAppLock(true, ms))}
                     className={`rounded-xl px-3 py-1.5 text-xs font-semibold ${
                       appLock.graceMillis === ms
                         ? "bg-[var(--accent)] text-white"
@@ -414,7 +440,8 @@ export function SettingsPage() {
               </div>
               <button
                 type="button"
-                onClick={() => void lockNow()}
+                disabled={lockBusy}
+                onClick={() => void handleLockAction(lockNow)}
                 className="sb-btn-secondary !min-h-8 text-xs"
               >
                 <Lock className="h-3.5 w-3.5" /> 지금 잠그기
@@ -493,6 +520,12 @@ export function SettingsPage() {
           </div>
         )}
 
+        {passkeysQuery.isError && (
+          <ErrorBanner
+            message="등록된 패스키를 불러오지 못했어요."
+            onRetry={() => void passkeysQuery.refetch()}
+          />
+        )}
         {/* Registered Passkeys */}
         {(passkeysQuery.data?.items ?? []).length > 0 && (
           <div className="space-y-2 border-t border-[var(--border)] pt-3">
@@ -523,6 +556,12 @@ export function SettingsPage() {
           </div>
         )}
 
+        {devicesQuery.isError && (
+          <ErrorBanner
+            message="로그인된 기기를 불러오지 못했어요."
+            onRetry={() => void devicesQuery.refetch()}
+          />
+        )}
         {/* Active Devices */}
         {(devicesQuery.data?.items ?? []).filter((d) => d.login_state === "active").length > 0 && (
           <div className="space-y-2 border-t border-[var(--border)] pt-3">

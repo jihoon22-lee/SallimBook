@@ -25,7 +25,10 @@ import { isNativeAuth, nativeAuth } from "../../platform/nativeAuth";
 import type { NativeAppLockState } from "../../platform/nativeAuth";
 import { loadOfflineMember, saveOfflineMember } from "../../platform/offlineCache";
 import { createPasskey, getPasskey } from "../../platform/webauthn";
-import { hydrateOfflineCache, resetAllClientCaches } from "../../app/queryClient";
+import { hydrateOfflineCache, queryClient, resetAllClientCaches } from "../../app/queryClient";
+import { currentMonthSeoul } from "../../shared/format";
+import { overviewOptions } from "../../shared/overviewQuery";
+import { useToast } from "../../shared/ToastProvider";
 import { BottomSheet } from "../../shared/BottomSheet";
 
 export type Member = components["schemas"]["MemberResponse"];
@@ -76,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     stateRef.current = state;
   }, [state]);
   const mounted = useRef(true);
+  const { toast } = useToast();
   const restoreFlight = useRef<Promise<void> | null>(null);
 
   // Web password reauthentication prompt state
@@ -148,8 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [requestWebReauth],
   );
 
-  const tryOfflineFallback = useCallback(async (locked: boolean): Promise<boolean> => {
-    if (locked) return false;
+  const tryOfflineFallback = useCallback(async (): Promise<boolean> => {
     const cached = await loadOfflineMember();
     if (!cached || !mounted.current) return false;
     setCachedSession(true);
@@ -167,16 +170,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (restoreFlight.current) return restoreFlight.current;
 
     const task = (async () => {
-      let lockedNow = false;
+      // A native cache must never be shown before both the lock and local session are known.
+      let cacheAllowed = !isNativeAuth();
       try {
         if (isNativeAuth()) {
-          const lockState = await nativeAuth.getAppLock().catch(() => null);
+          const lockState = await nativeAuth.getAppLock();
           if (!mounted.current) return;
-          if (lockState) {
-            setAppLock(lockState);
-            lockedNow = lockState.locked;
-          }
-          if (lockState?.locked) {
+          setAppLock(lockState);
+          if (lockState.locked) {
             if (stateRef.current.status !== "authenticated") {
               setState({ status: "locked" });
             }
@@ -188,13 +189,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setState({ status: "native-unavailable" });
             return;
           }
-          if (!session.authenticated) {
-            if (session.hasLocalSession && (await tryOfflineFallback(false))) {
-              return;
-            }
+          if (!session.hasLocalSession) {
             setState({ status: "signed-out" });
             return;
           }
+          cacheAllowed = true;
         }
 
         const currentMember = await apiCall(() => apiClient.GET("/api/v1/me"));
@@ -203,6 +202,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // CSRF is issued lazily by the common adapter on the first write.
         await prepareMember(currentMember);
         if (!mounted.current) return;
+        // Only start the first home request after the session and household
+        // cache are verified. HomePage shares this query, including in flight.
+        if (
+          stateRef.current.status === "loading" &&
+          window.location.pathname === "/" &&
+          navigator.onLine
+        ) {
+          void queryClient.prefetchQuery(overviewOptions(currentMonthSeoul()));
+        }
         setState({ status: "authenticated", member: currentMember, offline: false });
       } catch (err) {
         if (!mounted.current) return;
@@ -216,7 +224,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           await resetAllClientCaches();
           if (mounted.current) setState({ status: "signed-out" });
         } else if (failure.code === "NETWORK_UNAVAILABLE" || failure.status === 0) {
-          if (await tryOfflineFallback(lockedNow)) return;
+          if (
+            cacheAllowed &&
+            failure.code === "NETWORK_UNAVAILABLE" &&
+            (await tryOfflineFallback())
+          )
+            return;
           setState({ status: "error", error: failure });
         } else {
           setState({ status: "error", error: failure });
@@ -367,22 +380,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     try {
       if (isNativeAuth()) {
-        await nativeAuth.logout();
-        setRemindersOptedIn(false);
+        const { serverRevoked } = await nativeAuth.logout();
+        if (!serverRevoked) {
+          toast({
+            message: "이 기기에서 로그아웃했어요. 서버의 세션 종료는 확인하지 못했어요.",
+            tone: "error",
+          });
+        }
       } else {
-        await apiCall(() => apiClient.POST("/api/v1/auth/web/logout")).catch(() => {});
+        await apiCall(() => apiClient.POST("/api/v1/auth/web/logout"));
+      }
+    } catch (err) {
+      if (toApiError(err).status !== 401) {
+        toast({
+          message: "로그아웃을 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.",
+          tone: "error",
+          durationMs: 8000,
+        });
       }
     } finally {
+      if (isNativeAuth()) setRemindersOptedIn(false);
       setWebCsrfToken(null);
       await resetAllClientCaches();
       setState({ status: "signed-out" });
     }
-  }, []);
+  }, [toast]);
 
   const registerPasskey = useCallback(
     async (label: string) => {
       if (isNativeAuth()) {
-        const res = await nativeAuth.registerPasskey();
+        const res = await runWithReauth(() => nativeAuth.registerPasskey());
         return res.status === "registered";
       }
       return runWithReauth(async () => {

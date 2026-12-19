@@ -372,31 +372,11 @@ internal class NativeAuthSession(private val app: SallimBookApplication) {
     }
 
     fun getSession(gate: ForegroundRequest, callback: (AuthOutcome) -> Unit) = execute(gate, callback) {
-        if (!available) return@execute AuthOutcome.success(
-            mapOf("available" to false, "authenticated" to false, "hasLocalSession" to false),
+        // Only report local availability. React verifies the session once through
+        // the shared /me client, with the normal refresh and revocation policy.
+        AuthOutcome.success(
+            mapOf("available" to available, "hasLocalSession" to (available && hasLocalSession())),
         )
-        if (accessState == null && !store.hasRefresh()) {
-            return@execute AuthOutcome.success(
-                mapOf("available" to true, "authenticated" to false, "hasLocalSession" to false),
-            )
-        }
-        val response = withAccessRetry(
-            gate = gate,
-            isUnauthorized = { it.status == 401 },
-            onConfirmedUnauthorized = { clearLocal() },
-        ) { currentToken ->
-            http.send("GET", "/api/v1/me", gate, accessToken = currentToken)
-        }
-        if (response.status == 401) {
-            AuthOutcome.success(
-                mapOf("available" to true, "authenticated" to false, "hasLocalSession" to false),
-            )
-        } else if (response.status == 200) {
-            AuthPolicy.metadataBody("GET", "/api/v1/me", response.status, response.body)
-            AuthOutcome.success(
-                mapOf("available" to true, "authenticated" to true, "hasLocalSession" to true),
-            )
-        } else throw AuthFailure(AuthCode.ACCESS_DENIED)
     }
 
     fun getSetupStatus(gate: ForegroundRequest, callback: (AuthOutcome) -> Unit) {
