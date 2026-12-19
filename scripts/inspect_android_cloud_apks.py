@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN = (
     b"sallimbook_cloud_",
     b"AndroidCloudOnboardingTest",
+    b"SallimBookStage",
     b"CvcAcceptanceActivity",
     b"SecurityProofActivity",
     b"debugproof/",

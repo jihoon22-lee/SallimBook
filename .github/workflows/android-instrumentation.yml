@@ -258,7 +258,7 @@ jobs:
           python3 - <<'PY'
           import json, os, re, xml.etree.ElementTree as ET
           from pathlib import Path
-          from scripts.android_cloud_results import EXPECTED_INSTRUMENTATION, failure_details
+          from scripts.android_cloud_results import EXPECTED_INSTRUMENTATION, ONBOARDING_STAGES, failure_details
           output = Path(os.environ['RUNNER_TEMP']) / 'sallimbook-android-evidence'
           output.mkdir(mode=0o700, parents=True, exist_ok=True)
           probe = Path(os.environ['RUNNER_TEMP']) / 'sallimbook-android-probe'
@@ -282,7 +282,11 @@ jobs:
               counts = dict(tests=0, failures=0, errors=0, skipped=0)
               clean = ET.Element('testsuite', name=label)
               source = probe / 'tests' / (label + '.xml')
-              cases = list(ET.parse(source).getroot().iter('testcase')) if source.is_file() else []
+              suite = ET.parse(source).getroot() if source.is_file() else ET.Element('testsuite')
+              cases = list(suite.iter('testcase'))
+              checkpoint = suite.get('last_entered')
+              if label == 'onboarding' and checkpoint in ONBOARDING_STAGES:
+                  clean.set('last_entered', checkpoint)
               for case in cases:
                   name, classname = case.get('name', ''), case.get('classname', '')
                   if not re.fullmatch(r'[A-Za-z0-9_]+', name) or not re.fullmatch(r'[A-Za-z0-9_.$]+', classname):

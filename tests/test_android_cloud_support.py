@@ -26,6 +26,7 @@ from scripts.android_cloud_results import (
     ONBOARDING_STATUSES,
     failure_details,
     failure_stage,
+    last_onboarding_stage,
     save_instrumentation,
 )
 
@@ -253,6 +254,30 @@ class CloudSupportTests(unittest.TestCase):
             self.assertNotIn("secret", content)
             self.assertNotIn("system-out", content)
             self.assertIn('failures="1"', content)
+
+    def test_crash_checkpoint_accepts_only_this_avd_run_and_fixed_steps(self):
+        self.assertEqual(
+            last_onboarding_stage("FIXTURE_ORIGIN\nMAIN_LAUNCH\n"), "MAIN_LAUNCH"
+        )
+        for value in (
+            "",
+            "MAIN_LAUNCH",
+            "FIXTURE_ORIGIN\nFIXTURE_ORIGIN",
+            "FIXTURE_ORIGIN\nMAIN_LAUNCH: synthetic",
+            "FIXTURE_ORIGIN\nunknown",
+        ):
+            self.assertIsNone(last_onboarding_stage(value))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.write_case(root, status='<failure message="withheld"/>')
+            for suite, step in (("existing", "MAIN_LAUNCH"), ("onboarding", "unknown")):
+                with (
+                    contextlib.redirect_stdout(io.StringIO()),
+                    self.assertRaises(RuntimeError),
+                ):
+                    save_instrumentation(suite, 1, root, root / suite, checkpoint=step)
+                report = ET.parse(root / suite / f"{suite}.xml").getroot()
+                self.assertIsNone(report.get("last_entered"))
 
     def test_only_exact_public_onboarding_stage_survives_both_redaction_passes(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -123,6 +123,9 @@ class AndroidCloudOnboardingTest {
         return CloudReason.UNKNOWN
     }
     private fun <T> at(stage: CloudStage, action: () -> T): T {
+        // Test APK only. Preserve the last entered stage even if Android terminates
+        // the process before the JUnit listener receives our sanitized assertion.
+        if (stage != CloudStage.FINISH_MAIN) android.util.Log.i("SallimBookStage", stage.name)
         try { return action() }
         catch (error: Throwable) {
             val detail = error as? InteractionFailure
@@ -197,6 +200,9 @@ class AndroidCloudOnboardingTest {
     }
     private fun <T> interaction(owner: Activity, view: View, action: () -> T): T {
         val before = controlState(owner, view)
+        // Test APK only. Preserve the last entered stage even if Android terminates
+        // the process before the JUnit listener receives our sanitized assertion.
+        if (stage != CloudStage.FINISH_MAIN) android.util.Log.i("SallimBookStage", stage.name)
         try { return action() }
         catch (error: Throwable) { throw InteractionFailure(reason(error), before, controlState(owner, view)) }
     }

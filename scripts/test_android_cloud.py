@@ -29,6 +29,7 @@ from android_cloud_process import CloudCommandError, checked, interrupt_cleanup
 from android_cloud_results import (
     EXISTING_TEST_CLASSES,
     EXPECTED_INSTRUMENTATION,
+    last_onboarding_stage,
     save_instrumentation,
 )
 from dotenv import dotenv_values
@@ -46,16 +47,45 @@ IDENTITY = b"synthetic-android@example.invalid"
 def instrument(label, expected, arguments, env):
     # A new result directory prevents a failed Gradle invocation from recycling
     # previous PASS XML. Raw XML/logcat/HTML stays private and is removed afterward.
-    with tempfile.TemporaryDirectory(prefix="sallimbook-android-instrumentation-") as temporary:
+    with tempfile.TemporaryDirectory(
+        prefix="sallimbook-android-instrumentation-"
+    ) as temporary:
         env = {**env, "ORG_GRADLE_PROJECT_sallimbookCloudResults": temporary}
+        checkpoint = None
         try:
             checked(arguments, env=env, label="Android instrumentation", timeout=900)
+        except CloudCommandError:
+            if label == "onboarding":
+                try:
+                    lines = checked(
+                        [
+                            *owned_adb(),
+                            "logcat",
+                            "-d",
+                            "-v",
+                            "raw",
+                            "-s",
+                            "SallimBookStage:I",
+                            "*:S",
+                        ],
+                        label="Test-only checkpoint",
+                        timeout=15,
+                        capture=True,
+                    )
+                    # Logcat can prefix a new buffer with this literal separator.
+                    checkpoint = last_onboarding_stage(
+                        lines.removeprefix("--------- beginning of main\n")
+                    )
+                except (RuntimeError, OSError, UnicodeError):
+                    pass  # Diagnostics never turn a failure into a pass.
+            raise
         finally:
             save_instrumentation(
                 label,
                 expected,
                 Path(temporary) / "results",
                 os.environ["SALLIMBOOK_CLOUD_RESULT_DIRECTORY"],
+                checkpoint=checkpoint,
             )
 
 
