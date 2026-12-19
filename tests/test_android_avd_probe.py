@@ -24,7 +24,15 @@ class AvdProbeTests(unittest.TestCase):
                     "import sys, time\n"
                     "if '-accel-check' in sys.argv: print('KVM unavailable'); sys.exit(1)\n"
                     "if '-version' in sys.argv: print('synthetic emulator'); sys.exit(0)\n"
-                    "time.sleep(30)\n"
+                    "assert sys.argv[sys.argv.index('-gpu') + 1] == 'lavapipe'\n"
+                    "from pathlib import Path\n"
+                    "import os\n"
+                    "sentinel = Path(os.environ['ANDROID_AVD_HOME']) / 'synthetic-exit'\n"
+                    "limit = time.monotonic() + 30\n"
+                    "while not sentinel.exists() and time.monotonic() < limit: time.sleep(0.01)\n"
+                    "exit_code = int(sentinel.read_text())\n"
+                    "sentinel.unlink()\n"
+                    "os._exit(exit_code)\n"
                 ),
                 "cmdline-tools/test/bin/avdmanager": f"raise SystemExit({0 if create else 1})\n",
                 "platform-tools/adb": (
@@ -86,6 +94,34 @@ class AvdProbeTests(unittest.TestCase):
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(result["command_status"], "NOT_RUN")
         self.assertEqual(result["acceleration"]["exit_code"], 1)
+        self.assertTrue(result["emulator_alive_at_cleanup"])
+        self.assertNotIn("emulator_exit_code", result)
+
+    def test_emulator_lost_after_boot_cannot_be_a_successful_command(self):
+        for exit_code in (0, 139):
+            with self.subTest(exit_code=exit_code):
+                command = [
+                    sys.executable,
+                    "-c",
+                    (
+                        "import os, time\n"
+                        "from pathlib import Path\n"
+                        "root = Path(os.environ['ANDROID_AVD_HOME'])\n"
+                        f"(root / 'tmp').write_text({str(exit_code)!r})\n"
+                        "sentinel = root / 'synthetic-exit'\n"
+                        "(root / 'tmp').rename(sentinel)\n"
+                        "while sentinel.exists(): time.sleep(0.01)\n"
+                        "time.sleep(0.2)\n"
+                    ),
+                ]
+                code, result = self.exercise(command=command)
+                self.assertEqual(code, 2)
+                self.assertTrue(result["boot_completed"])
+                self.assertFalse(result["emulator_alive_at_cleanup"])
+                self.assertEqual(result["emulator_exit_code"], exit_code)
+                self.assertEqual(result["command_exit_code"], 0)
+                self.assertEqual(result["command_status"], "FAIL")
+                self.assertEqual(result["status"], "BLOCKED_ENV")
 
     def test_deadline_is_blocked_not_pass(self):
         code, result = self.exercise(boot=False)

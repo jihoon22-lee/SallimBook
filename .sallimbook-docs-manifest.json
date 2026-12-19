@@ -226,8 +226,8 @@
       "git_sha1": "a0fd17c419450e649c476748e96032b2e312c17e"
     },
     "docs/testing/android-ci.md": {
-      "sha256": "8a32bfb97c13ef2529c67cd7d215e605f742e6bf9b91285cbbeb4677a595e053",
-      "git_sha1": "f392f73d1b7deea626321b9c58ca6529c9427d57"
+      "sha256": "0d074cfaa977dd071a1b06cb883e72a46a7ed4706e4bfad92fcc13fdc8a754ff",
+      "git_sha1": "b4a1a73a8aa28d4965fa8df98d46c209322293ee"
     },
     "docs/testing/threat-model-review.md": {
       "sha256": "ec1b8f051ad2ea05cdc78623b85dfa8d8649ff9785f603906e2b71e6bd79a35e",

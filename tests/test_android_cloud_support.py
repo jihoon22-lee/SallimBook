@@ -74,8 +74,12 @@ class CloudFixtureHttpTests(unittest.IsolatedAsyncioTestCase):
             ("POST", "INITIAL_BRIDGE", b"extra"),
         ]:
             await fixture(
-                {"type": "http", "method": method, "query_string": query,
-                 "path": "/sallimbook_cloud_stage/" + stage},
+                {
+                    "type": "http",
+                    "method": method,
+                    "query_string": query,
+                    "path": "/sallimbook_cloud_stage/" + stage,
+                },
                 None,
                 respond,
             )
@@ -177,7 +181,8 @@ class CloudSupportTests(unittest.TestCase):
     def test_temporary_debug_overlay_handles_permission_only_and_existing_application(self):
         source = Path(__file__).resolve().parents[1] / "scripts/test_android_cloud.py"
         definition = next(
-            node for node in ast.parse(source.read_text()).body
+            node
+            for node in ast.parse(source.read_text()).body
             if isinstance(node, ast.FunctionDef) and node.name == "debug_resources"
         )
         android = "{http://schemas.android.com/apk/res/android}"
@@ -189,27 +194,37 @@ class CloudSupportTests(unittest.TestCase):
                 original = (
                     '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
                     '<uses-permission android:name="android.permission.USE_BIOMETRIC"/>'
-                    + initial + "</manifest>"
+                    + initial
+                    + "</manifest>"
                 )
                 manifest.write_text(original)
                 cert = root / "fixture.pem"
                 cert.write_bytes(b"synthetic-public-test-certificate")
                 scope = {"ANDROID": root, "ET": ET, "shutil": shutil}
-                exec(compile(ast.Module(body=[definition], type_ignores=[]), str(source), "exec"), scope)
+                exec(
+                    compile(ast.Module(body=[definition], type_ignores=[]), str(source), "exec"),
+                    scope,
+                )
                 output = scope["debug_resources"](root, cert)
                 self.assertEqual(manifest.read_text(), original)
                 overlay = ET.parse(output / "AndroidManifest.xml")
                 self.assertEqual(len(overlay.findall("application")), 1)
                 app = overlay.find("application")
-                self.assertEqual(app.get(android + "networkSecurityConfig"), "@xml/sallimbook_cloud_network")
+                self.assertEqual(
+                    app.get(android + "networkSecurityConfig"), "@xml/sallimbook_cloud_network"
+                )
                 if initial:
                     self.assertEqual(app.get(android + "label"), "Synthetic")
                 self.assertIsNotNone(overlay.find("uses-permission"))
                 config = ET.parse(output / "res/xml/sallimbook_cloud_network.xml")
-                self.assertEqual(config.find("base-config").get("cleartextTrafficPermitted"), "false")
+                self.assertEqual(
+                    config.find("base-config").get("cleartextTrafficPermitted"), "false"
+                )
                 anchors = config.find("debug-overrides/trust-anchors/certificates")
                 self.assertEqual(anchors.get("src"), "@raw/sallimbook_cloud_ca")
-                self.assertEqual((output / "res/raw/sallimbook_cloud_ca.pem").read_bytes(), cert.read_bytes())
+                self.assertEqual(
+                    (output / "res/raw/sallimbook_cloud_ca.pem").read_bytes(), cert.read_bytes()
+                )
 
     def test_group_cleanup_waits_for_children_after_leader_exits(self):
         leader = MagicMock(pid=12345)
@@ -281,8 +296,12 @@ class CloudSupportTests(unittest.TestCase):
 
     def test_fallback_never_emits_unknown_home_indicators(self):
         self.assertEqual(home_probe(["1111000111", "NONE", "OK"])["home"], "1111000111")
-        for values in (["1", "NONE", "OK"], ["1111000111", "OTHER", "OK", "extra"],
-                       ["1111000111", "NONE", "free text"], ["1111000111", "unexpected", "OK"]):
+        for values in (
+            ["1", "NONE", "OK"],
+            ["1111000111", "OTHER", "OK", "extra"],
+            ["1111000111", "NONE", "free text"],
+            ["1111000111", "unexpected", "OK"],
+        ):
             self.assertEqual(home_probe(values), {})
 
     def test_preserves_no_checkpoint_for_other_suites_or_unrecognized_stages(self):
@@ -421,7 +440,17 @@ class CloudSupportTests(unittest.TestCase):
             )
             problem.text = "synthetic-sensitive trace"
             ET.ElementTree(suite).write(source / "onboarding.xml")
-            (source.parent / "result.json").write_text("{}")
+            (source.parent / "result.json").write_text(
+                json.dumps(
+                    {
+                        "boot_completed": True,
+                        "emulator_stopped": True,
+                        "emulator_alive_at_cleanup": False,
+                        "emulator_exit_code": -11,
+                        "reason": "synthetic-sensitive",
+                    }
+                )
+            )
             environment = {
                 "RUNNER_TEMP": temporary,
                 "GITHUB_SHA": "0" * 40,
@@ -449,7 +478,11 @@ class CloudSupportTests(unittest.TestCase):
             self.assertIn('tap="11110"', safe)
             self.assertIn('tap_status="REQUEST_PENDING"', safe)
             self.assertIn('home="1111000111"', safe)
-            self.assertEqual(json.loads((output / "summary.json").read_text())["status"], "FAIL")
+            summary = json.loads((output / "summary.json").read_text())
+            self.assertEqual(summary["status"], "FAIL")
+            self.assertFalse(summary["emulator_alive_at_cleanup"])
+            self.assertEqual(summary["emulator_exit"], "SIGSEGV")
+            self.assertNotIn("synthetic-sensitive", json.dumps(summary))
 
     def test_reason_and_boolean_diagnostics_are_bounded_and_never_copy_dynamic_text(self):
         for reason in ONBOARDING_REASONS:
