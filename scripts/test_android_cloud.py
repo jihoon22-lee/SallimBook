@@ -61,6 +61,8 @@ def instrument(label, expected, arguments, env):
                         [
                             *owned_adb(),
                             "logcat",
+                            "-b",
+                            "main",
                             "-d",
                             "-v",
                             "raw",
