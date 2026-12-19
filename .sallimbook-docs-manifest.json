@@ -34,16 +34,16 @@
       "git_sha1": "ce260d3ff73739a414ffc2015c4570c638237d7b"
     },
     "CHANGELOG.md": {
-      "sha256": "f2b965849f4dc229f9c70148fd153be14fb6101563d4537774656d84e617cbaf",
-      "git_sha1": "f7b227b3c7ba8c200ebd85df1604000fc9c4dc51"
+      "sha256": "5dfdbef88f6a66355080f2fb196c1ffbf78ae5aafadf87f63ddb37844141d4d8",
+      "git_sha1": "7d57fade3462340999175b52965fd316d29e3de7"
     },
     "CONTRIBUTING.md": {
       "sha256": "acc150b1986b3760e780c8fe98ee4477603d718e0ccce5b6be6950b236b6f4db",
       "git_sha1": "e9a38f5ee6fed120d1a0d0ae69eb9e6084fcc510"
     },
     "README.md": {
-      "sha256": "8f890e0606b38843184e0ec12494447f2ff49be7bcaf16054b988658aa49ddb4",
-      "git_sha1": "7ea519a66189f171b85b363f8c40f0ef338bd6a0"
+      "sha256": "774d16a2e8df70e4b84d1e2b4b5ff2b5032e05dc71945d7cf5cd0fba312bc438",
+      "git_sha1": "896fe1d7120582c5329a7bd65e8f7cd49c63bc41"
     },
     "SECURITY.md": {
       "sha256": "2422e17adb037d5bd8474b5ec18d2905165e218c385ba20f4297d69d46ad019d",

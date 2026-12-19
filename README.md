@@ -3,7 +3,7 @@
 **부부가 함께 관리하는 우리 집 자산·지출·보험·생활 기록.**  
 Android 앱을 중심으로, PC 웹에서도 완전히 동일한 React 기반 화면과 데이터를 다룹니다.
 
-기준 버전: **v2.1.1** · 최근 개편: **2026-12** ([v2 전면 개편 ADR](docs/adr/v2-pragmatic-household-architecture.md))
+기준 버전 **v2.1.2** · 최근 개편: **2026-12** ([v2 전면 개편 ADR](docs/adr/v2-pragmatic-household-architecture.md))
 
 ---
 
