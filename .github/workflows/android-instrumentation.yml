@@ -202,6 +202,8 @@ jobs:
         timeout-minutes: 60
         run: |
           umask 077
+          # No emulator process memory in core files, even on an early exit.
+          ulimit -c 0
           # Keep raw emulator/Gradle diagnostics private on the disposable VM.
           uv run --no-project python scripts/probe_android_avd.py --sdk-root "$ANDROID_HOME" \
             --image 'system-images;android-36;google_apis;x86_64' \
@@ -265,15 +267,20 @@ jobs:
           raw = json.loads((probe / 'result.json').read_text()) if (probe / 'result.json').is_file() else {}
           summary = {'source_commit': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'],
                      'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'status': 'FAIL', 'suites': {}}
-          for name in ('boot_completed', 'emulator_stopped'):
+          for name in ('boot_completed', 'emulator_alive_at_cleanup', 'emulator_stopped'):
               summary[name] = raw.get(name) is True
+          # Fixed classifications only. Never copy a diagnostic or raw process output.
+          code = raw.get('emulator_exit_code')
+          if type(code) is int:
+              summary['emulator_exit'] = 'SIGSEGV' if code == -11 else 'EARLY_EXIT'
           summary['command_passed'] = raw.get('command_status') == 'PASS'
           summary['adb_stopped'] = raw.get('adb_stop_exit_code') == 0
           summary['kvm_acceleration'] = raw.get('acceleration', {}).get('exit_code') == 0
           summary['device_matches'] = raw.get('api') == '36' and raw.get('abi') == 'x86_64'
           summary['cleanup_verified'] = os.environ['SALLIMBOOK_CLEANUP_OUTCOME'] == 'success'
           summary['release_isolation_verified'] = os.environ['SALLIMBOOK_RELEASE_OUTCOME'] == 'success'
-          valid = all(summary[name] for name in ('boot_completed', 'emulator_stopped', 'command_passed',
+          valid = all(summary[name] for name in ('boot_completed', 'emulator_alive_at_cleanup',
+                                                'emulator_stopped', 'command_passed',
                                                 'adb_stopped', 'kvm_acceleration', 'device_matches',
                                                 'cleanup_verified', 'release_isolation_verified'))
           seen = set()

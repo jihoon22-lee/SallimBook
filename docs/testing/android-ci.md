@@ -31,8 +31,8 @@ GitHub는 Linux 호스팅 실행기의 Android 하드웨어 가속을 지원한�
 
 Android의 x86_64 VM 가속은 호스트 CPU와 맞는 시스템 이미지 및 Linux KVM을 요구한다.
 워크플로는 `/dev/kvm`에 **해당 일회용 실행 사용자만** ACL을 부여하고 KVM API 12 ioctl과 실제
-`emulator -accel-check`를 모두 확인한다. 가속이 없으면 설치/실행을 중단한다. GPU는 headless 소프트웨어
-렌더러를 사용하지만 CPU의 `--software` fallback을 허용하지 않는다.
+`emulator -accel-check`를 모두 확인한다. 가속이 없으면 설치/실행을 중단한다. 화면을 표시하지 않는 환경에서도 그래픽 처리는
+`-gpu lavapipe`로 수행한다. CPU의 `--software` fallback은 허용하지 않는다.
 [Android 하드웨어 가속 문서](https://developer.android.com/studio/run/emulator-acceleration).
 
 이 ACL 조작은 GitHub 호스팅 VM에만 적용한다. 현재 PC의 `/dev/kvm` 권한, WSL·Docker·Tailscale·사용자
@@ -102,6 +102,8 @@ workflow의 `always()` 정리는 이 일회용 VM의 `db-test` 컨테이너와 �
 실행기는 이번 실행의 XML만 수집한다. workflow는 다음 조건을 함께 검사한다.
 
 - 부팅 완료, 실제 API 36/x86_64, KVM 가속, 시험 명령 성공.
+- 시험 종료 직후 정리를 시작하기 전까지 에뮬레이터가 실행 중이어야 한다. 부팅 후 먼저 종료되면
+  시험 명령의 종료 코드가 0이어도 실패다. 정리 후 프로세스가 사라졌는지도 별도로 검사한다.
 - AVD/ADB 종료와 추가 정리 step 성공, unsigned release의 시험 marker 격리 검사 성공.
 - `existing.xml`과 `onboarding.xml`이 정해진 건수와 정확히 같고, 중복 testcase 없음, failure/error 없음. 건수의 단일 출처는
   `scripts/android_cloud_results.py`의 `EXPECTED_INSTRUMENTATION`이다. 시험 실행기와 workflow의 증거 step이 모두 이 표를 읽으므로
@@ -116,7 +118,7 @@ workflow의 `always()` 정리는 이 일회용 VM의 `db-test` 컨테이너와 �
 
 | 파일 | 보관 내용 |
 | --- | --- |
-| `summary.json` | 실제 소스/실행 ID, 검증 boolean, suite별 실제 pass/fail/skip 수 |
+| `summary.json` | 실제 소스/실행 ID, 검증 boolean, 조기 종료 시 고정 분류, suite별 실제 pass/fail/skip 수 |
 | `sdk.json` | 검토한 공개 SDK metadata, 설치 revision, emulator/ADB 파일 hash |
 | `apks.json` | APK hash·앱 식별·버전·공개 debug 서명 fingerprint·release 격리 결과 |
 | `existing.xml`, `onboarding.xml` | 공개 testcase 이름/class와 상태; 실패 원문은 고정 문구로 대체 |

@@ -160,8 +160,10 @@ def main():
                 "-no-audio",
                 "-no-snapshot",
                 "-no-boot-anim",
+                # The direct SwiftShader GLES path exited with SIGSEGV under
+                # the API 36 WebView workload. Keep the WebView and KVM enabled.
                 "-gpu",
-                "swiftshader",
+                "lavapipe",
                 "-memory",
                 "2048",
                 "-cores",
@@ -251,7 +253,17 @@ def main():
                     result["reason"] = "Command cleanup failed"
                     result["command_status"] = "FAIL"
                 result["command_stopped"] = child.poll() is not None
+            # A dead emulator and a successful shutdown both pass the check *after*
+            # stop_group(). Record liveness first, independently of the test process.
+            alive = process is not None and process.poll() is None
+            result["emulator_alive_at_cleanup"] = alive
             if process is not None:
+                if not alive:
+                    result["emulator_exit_code"] = process.returncode
+                    if result["boot_completed"]:
+                        result["status"] = "BLOCKED_ENV"
+                        result["reason"] = "Emulator exited after boot before cleanup"
+                        result["command_status"] = "FAIL"
                 try:
                     stop_group(process)
                 except OSError, subprocess.TimeoutExpired, CloudCommandError:
