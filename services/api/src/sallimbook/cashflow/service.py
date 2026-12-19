@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from operator import attrgetter
 from uuid import UUID
+from weakref import ref
 
 from pydantic import ValidationError
 from sqlalchemy import func, select
@@ -80,6 +81,20 @@ def lock_cash_household(session: Session, principal: Principal) -> None:
     Future medical/insurance/fixed-payment services acquire this before their own
     resource locks and create the subtype with the cash fact in one transaction.
     """
+    # A single command can create several cash facts. Only reuse a lock held
+    # by this exact transaction or savepoint. Rolling back to a savepoint can
+    # release a PostgreSQL row lock while the outer transaction stays open.
+    transaction = session.get_nested_transaction() or session.get_transaction()
+    previous = session.info.get("cash_household_lock")
+    if (
+        transaction is not None
+        and previous is not None
+        and previous[0]() is transaction
+        and previous[1] == principal.household_id
+    ):
+        if session.autoflush:
+            session.flush()
+        return
     if (
         session.scalar(
             select(Household.id).where(Household.id == principal.household_id).with_for_update()
@@ -87,6 +102,9 @@ def lock_cash_household(session: Session, principal: Principal) -> None:
         is None
     ):
         raise DomainError("NOT_FOUND", "요청한 가계를 찾을 수 없습니다.", 404)
+    transaction = session.get_nested_transaction() or session.get_transaction()
+    if transaction is not None:
+        session.info["cash_household_lock"] = (ref(transaction), principal.household_id)
 
 
 def _response(

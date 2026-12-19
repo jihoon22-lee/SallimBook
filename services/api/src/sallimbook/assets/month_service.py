@@ -916,8 +916,8 @@ def _latest_any_previous_values(
     return {row.asset_id: row for row in rows}
 
 
-def _write_batch(session, revision, changes):
-    """One conditional UPDATE for the locked revision. Keep the row version checks."""
+def _batch_statement():
+    """Build the statement once. All request data, including the timestamp, is bound per write."""
     table = AssetMonthValue.__table__
     names = (
         "id",
@@ -929,25 +929,42 @@ def _write_batch(session, revision, changes):
         "origin",
         "origin_revision_id",
     )
-    # A fixed-size prepared statement, including for all-NULL amount columns.
-    # All columns are transposed from the same rows, so unnest cannot pad a short array.
-    arrays = [
-        bindparam("updates_" + name, value=list(vector), type_=ARRAY(table.c[name].type))
-        for name, vector in zip(names, zip(*changes, strict=True), strict=True)
-    ]
+    arrays = [bindparam("updates_" + name, type_=ARRAY(table.c[name].type)) for name in names]
     incoming = func.unnest(*arrays).table_valued(*names).render_derived(name="incoming")
     assignments = {name: incoming.c[name] for name in names[2:]}
-    updated = session.scalars(
+    statement = (
         update(AssetMonthValue)
         .where(
-            table.c.household_id == revision.household_id,
-            table.c.revision_id == revision.id,
+            table.c.household_id == bindparam("target_household"),
+            table.c.revision_id == bindparam("target_revision"),
             table.c.id == incoming.c.id,
             table.c.version == incoming.c.version,
         )
-        .values(**assignments, version=table.c.version + 1, updated_at=utcnow())
+        .values(**assignments, version=table.c.version + 1, updated_at=bindparam("saved_at"))
         .returning(AssetMonthValue)
         .execution_options(synchronize_session=False, populate_existing=True)
+    )
+    return names, statement
+
+
+_BATCH_COLUMNS, _UPDATE_BATCH = _batch_statement()
+
+
+def _write_batch(session, revision, changes):
+    """One conditional UPDATE for the locked revision. Keep the row version checks."""
+    # All columns are transposed from the same rows, so unnest cannot pad a short array.
+    params = {
+        "updates_" + name: list(vector)
+        for name, vector in zip(_BATCH_COLUMNS, zip(*changes, strict=True), strict=True)
+    }
+    updated = session.scalars(
+        _UPDATE_BATCH,
+        {
+            **params,
+            "target_household": revision.household_id,
+            "target_revision": revision.id,
+            "saved_at": utcnow(),
+        },
     ).all()
     if len(updated) != len(changes):
         raise DomainError("VALUE_CONFLICT", "일부 잔액이 변경됐어요. 다시 확인해 주세요.", 409)

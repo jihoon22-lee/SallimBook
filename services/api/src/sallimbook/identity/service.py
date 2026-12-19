@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from argon2.low_level import Type
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import bindparam, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -288,6 +288,27 @@ def _active_identity(
     return row[0], row[1], row[2]
 
 
+# Reuse just the immutable query structure. Every request binds its own values
+# and reads fresh database fields without loading the user's password hash.
+_REQUEST_IDENTITY = _session_identity(
+    AuthSession.id,
+    AuthSession.user_id,
+    AuthSession.household_id,
+    AuthSession.device_id,
+    AuthSession.authenticated_at,
+    AuthSession.revoked_at,
+    AuthSession.expires_at,
+    AuthSession.last_seen_at,
+    AuthSession.access_expires_at,
+    AuthSession.csrf_hash,
+    HouseholdMember.id.label("member_id"),
+    HouseholdMember.role,
+).where(
+    AuthSession.session_hash == bindparam("request_hash"),
+    AuthSession.kind == bindparam("request_transport"),
+)
+
+
 def authenticate(
     session: Session,
     token: str,
@@ -299,26 +320,9 @@ def authenticate(
     if not _valid_token(token):
         raise _unauthenticated()
     started_here = not session.in_transaction()
-    # A normal request never needs the password hash or a full device/user
-    # object. Read the current fields even if this Session has cached entities.
     auth = session.execute(
-        _session_identity(
-            AuthSession.id,
-            AuthSession.user_id,
-            AuthSession.household_id,
-            AuthSession.device_id,
-            AuthSession.authenticated_at,
-            AuthSession.revoked_at,
-            AuthSession.expires_at,
-            AuthSession.last_seen_at,
-            AuthSession.access_expires_at,
-            AuthSession.csrf_hash,
-            HouseholdMember.id.label("member_id"),
-            HouseholdMember.role,
-        ).where(
-            AuthSession.session_hash == token_hash("session", token),
-            AuthSession.kind == transport,
-        )
+        _REQUEST_IDENTITY,
+        {"request_hash": token_hash("session", token), "request_transport": transport},
     ).one_or_none()
     now = utcnow()
     if (

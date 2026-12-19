@@ -47,18 +47,24 @@ def measure(db_engine):
     counts = 0
     observed = defaultdict(list)
 
-    def count_sql(*_args):
-        nonlocal counts
+    touches = 0
+
+    def count_sql(_conn, _cursor, _statement, _params, context, _many):
+        nonlocal counts, touches
         counts += 1
+        # last_seen_at slides independently once every 30s. Count it in the
+        # reported SQL total, but do not make the command budget clock-dependent.
+        if context.isupdate and context.compiled.statement.table.name == "auth_sessions":
+            touches += 1
 
     def capture(index, name, fn, *args, **kwargs):
-        before = counts
+        before, prior_touches = counts, touches
         start = time.perf_counter_ns()
         result = fn(*args, **kwargs)
         duration = time.perf_counter_ns() - start
         assert result.is_success, (name, result.status_code)
         if index >= WARMUP:
-            observed[name].append((duration, counts - before))
+            observed[name].append((duration, counts - before, touches - prior_touches))
         return result.json()
 
     event.listen(db_engine, "before_cursor_execute", count_sql)
@@ -70,12 +76,20 @@ def measure(db_engine):
     report = []
     for name, samples in observed.items():
         assert len(samples) == SAMPLES
-        durations = sorted(ns for ns, _ in samples)
-        sql = [n for _, n in samples]
-        if name == "month-save-60":
-            assert max(sql) <= 25
-        if name == "paid-check":
-            assert max(sql) <= 9
+        durations = sorted(ns for ns, _, _ in samples)
+        sql = [n for _, n, _ in samples]
+        budget = {
+            "month-save-60": 11,
+            "month-save-1": 11,
+            "income": 10,
+            "quick-visit": 19,
+            "replace": 13,
+            "paid-check": 9,
+        }
+        for _, count, refreshes in samples:
+            assert refreshes <= 1
+            if name in budget:
+                assert count - refreshes <= budget[name], (name, count, refreshes)
         report.append(
             {
                 "name": name,
@@ -84,6 +98,7 @@ def measure(db_engine):
                 "p95_ms": round(durations[ceil(SAMPLES * 0.95) - 1] / 1e6, 3),
                 "modal_sql": statistics.mode(sql),
                 "max_sql": max(sql),
+                "session_touches": sum(n for _, _, n in samples),
             }
         )
     print("\n" + json.dumps(report))

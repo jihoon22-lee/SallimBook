@@ -36,10 +36,52 @@ from sallimbook.core.errors import DomainError
 from sallimbook.core.http import install_http_contract
 from sallimbook.core.idempotency import IdempotencyRecord
 from sallimbook.core.types import MAX_KRW, month_start
+from sallimbook.identity.models import Household
 
 CATALOG = json.loads(
     (Path(__file__).resolve().parents[3] / "packages/test-fixtures/catalog.json").read_text()
 )
+
+
+def test_cash_lock_never_outlives_its_household_transaction_or_rolled_back_savepoint(db_engine):
+    owner = make_actor(db_engine).principal
+    other = make_actor(db_engine).principal
+    with Session(db_engine) as session, Session(db_engine) as competitor:
+        locks = []
+
+        @event.listens_for(session, "do_orm_execute")
+        def select_attempt(operation):
+            if operation.is_select:
+                locks.append(1)
+
+        def assert_held(actor):
+            with pytest.raises(DBAPIError) as result:
+                competitor.scalar(
+                    select(Household.id)
+                    .where(Household.id == actor.household_id)
+                    .with_for_update(nowait=True)
+                )
+            assert result.value.orig.sqlstate == "55P03"
+            competitor.rollback()
+
+        nested = session.begin_nested()
+        service.lock_cash_household(session, owner)
+        assert_held(owner)
+        nested.rollback()
+        service.lock_cash_household(session, owner)
+        service.lock_cash_household(session, owner)
+        assert_held(owner)
+        assert len(locks) == 2
+
+        service.lock_cash_household(session, other)
+        assert_held(other)
+        session.commit()
+        service.lock_cash_household(session, other)
+        assert_held(other)
+        session.rollback()
+        service.lock_cash_household(session, other)
+        assert_held(other)
+        assert len(locks) == 5
 
 
 def test_income_contract_requires_mutation_headers_and_describes_resource_headers():
