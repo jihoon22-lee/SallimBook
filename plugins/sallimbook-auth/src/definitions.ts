@@ -38,8 +38,8 @@ export type NativeAuthResult<T> = { ok: true; value: T } | { ok: false; code: Na
 
 export interface NativeSessionState {
   available: boolean;
-  authenticated: boolean;
-  hasLocalSession?: boolean;
+  /** Local presence only. An online session requires a successful GET /me. */
+  hasLocalSession: boolean;
 }
 
 export interface NativeAppLockState {

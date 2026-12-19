@@ -10,6 +10,7 @@ from zipfile import ZipFile
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from test_accounts import (
     NATIVE_ORIGIN,
@@ -48,6 +49,7 @@ from sallimbook.core.database import Base
 from sallimbook.documents import service as documents
 from sallimbook.documents.schemas import DocumentReason
 from sallimbook.exports import router as export_routes
+from sallimbook.exports import service as export_service
 from sallimbook.exports.archive import ArchiveBuilder, Budget, Limits
 from sallimbook.exports.catalog import PUBLIC_COLUMNS
 from sallimbook.exports.router import router
@@ -815,3 +817,111 @@ def test_income_planning_exports_exact_values_and_revision_json(export_app, acto
         assert "합성 월급" in html and "9,007,199,254,740,993원" in html
         assert "연결현금기록" in html and "3,000,000원" in html
         assert "1,000,000원" in html and "수령당시주식평가액" in html
+
+
+@pytest.mark.parametrize(
+    "code, status, label",
+    [
+        ("57014", 408, "EXPORT_TIMEOUT"),
+        ("55P03", 503, "EXPORT_BUSY"),
+        ("40P01", 503, "EXPORT_BUSY"),
+        ("40001", 409, "EXPORT_CONFLICT"),
+        ("XX000", 500, "INTERNAL_ERROR"),
+    ],
+)
+def test_preparation_failures_do_not_issue_partial_exports(
+    export_app, actors, db_engine, monkeypatch, code, status, label
+):
+    actor = actors[0]
+    closed = []
+    original = ArchiveBuilder.close
+
+    def close(builder):
+        original(builder)
+        closed.append(builder.buffer.closed)
+
+    def fail(builder, *args, **kwargs):
+        error = RuntimeError("synthetic database error")
+        error.sqlstate = code
+        raise DBAPIError(None, None, error, connection_invalidated=False)
+
+    monkeypatch.setattr(ArchiveBuilder, "close", close)
+    monkeypatch.setattr(ArchiveBuilder, "table", fail)
+    with TestClient(export_app) as client:
+        response = export(client, actor)
+        assert response.status_code == status
+        assert response.json()["error"]["code"] == label
+        assert "synthetic database error" not in response.text
+    assert closed == [True]
+    with Session(db_engine) as session:
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(AuditEvent)
+                .where(AuditEvent.entity_type == "user_export")
+            )
+            == 0
+        )
+
+
+@pytest.mark.parametrize("expire_on", (1, 2))
+def test_export_rechecks_issuance_deadline_and_rolls_back_audit(
+    export_app, actors, db_engine, monkeypatch, expire_on
+):
+    original = export_service._authorize
+
+    def authorize(*args):
+        grant, recheck, deadline = original(*args)
+        calls = 0
+
+        def at_issuance(**kwargs):
+            nonlocal calls
+            calls += 1
+            now = recheck(**kwargs)
+            return now if calls < expire_on else deadline + timedelta(days=1)
+
+        return grant, at_issuance, deadline
+
+    monkeypatch.setattr(export_service, "_authorize", authorize)
+    with TestClient(export_app) as client:
+        response = export(client, actors[0], formats=["json"])
+        assert response.status_code == 408
+        assert response.json()["error"]["code"] == "EXPORT_TIMEOUT"
+    with Session(db_engine) as session:
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(AuditEvent)
+                .where(AuditEvent.entity_type == "user_export")
+            )
+            == 0
+        )
+
+
+def test_export_enforces_attachment_count_total_size_and_snapshot_version(
+    export_app, actors, db_engine, monkeypatch
+):
+    actor = actors[0]
+    with TestClient(export_app) as client:
+        document = pending(client, actor)
+        assert upload(client, actor, document).status_code == 200
+        for limit in (Limits(documents=0), Limits(document_bytes=1)):
+            monkeypatch.setattr(export_routes, "Budget", lambda limits=limit: Budget(limits=limits))
+            response = export(client, actor, document_ids=[document["id"]])
+            assert response.status_code == 413
+            assert response.json()["error"]["code"] == "EXPORT_TOO_LARGE"
+
+        monkeypatch.setattr(export_routes, "Budget", Budget)
+        finish = ArchiveBuilder.finish
+
+        def change_version(builder):
+            artifact = finish(builder)
+            with Session(db_engine) as session, session.begin():
+                doc = session.get(export_service.Document, UUID(document["id"]))
+                doc.version += 1
+            return artifact
+
+        monkeypatch.setattr(ArchiveBuilder, "finish", change_version)
+        conflict = export(client, actor, document_ids=[document["id"]])
+        assert conflict.status_code == 409
+        assert conflict.json()["error"]["code"] == "EXPORT_DOCUMENT_CHANGED"

@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import sys
 import tempfile
@@ -25,6 +26,7 @@ from scripts.android_cloud_results import (
     ONBOARDING_STATUSES,
     failure_details,
     failure_stage,
+    home_probe,
     save_instrumentation,
 )
 
@@ -49,12 +51,36 @@ class CloudFixtureHttpTests(unittest.IsolatedAsyncioTestCase):
                 isinstance(target, ast.Name) and target.id == "IDENTITY" for target in node.targets
             )
         )
-        namespace = {}
+        namespace = {"home_probe": home_probe}
         exec(
             compile(ast.Module(body=[identity, wrapper], type_ignores=[]), str(source), "exec"),
             namespace,
         )
         return namespace["SyntheticIdentityProxy"], namespace["IDENTITY"]
+
+    async def test_checkpoint_is_an_allowlisted_name_in_the_test_proxy_only(self):
+        proxy, _ = self.proxy_type()
+        fixture = proxy(None, ONBOARDING_STAGES)
+        codes = []
+
+        async def respond(message):
+            if message["type"] == "http.response.start":
+                codes.append(message["status"])
+
+        for method, stage, query in [
+            ("POST", "MAIN_LAUNCH", b""),
+            ("POST", "MAIN_LAUNCH/invalid", b""),
+            ("GET", "INITIAL_BRIDGE", b""),
+            ("POST", "INITIAL_BRIDGE", b"extra"),
+        ]:
+            await fixture(
+                {"type": "http", "method": method, "query_string": query,
+                 "path": "/sallimbook_cloud_stage/" + stage},
+                None,
+                respond,
+            )
+        self.assertEqual(codes, [204, 404, 404, 404])
+        self.assertEqual(fixture.last_entered, "MAIN_LAUNCH")
 
     async def test_http1_response_closes_connection_without_changing_payload_or_identity_checks(
         self,
@@ -148,6 +174,43 @@ class CloudFixtureHttpTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CloudSupportTests(unittest.TestCase):
+    def test_temporary_debug_overlay_handles_permission_only_and_existing_application(self):
+        source = Path(__file__).resolve().parents[1] / "scripts/test_android_cloud.py"
+        definition = next(
+            node for node in ast.parse(source.read_text()).body
+            if isinstance(node, ast.FunctionDef) and node.name == "debug_resources"
+        )
+        android = "{http://schemas.android.com/apk/res/android}"
+        for initial in ("", '<application android:label="Synthetic"/>'):
+            with self.subTest(initial=initial), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                manifest = root / "app/src/debug/AndroidManifest.xml"
+                manifest.parent.mkdir(parents=True)
+                original = (
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+                    '<uses-permission android:name="android.permission.USE_BIOMETRIC"/>'
+                    + initial + "</manifest>"
+                )
+                manifest.write_text(original)
+                cert = root / "fixture.pem"
+                cert.write_bytes(b"synthetic-public-test-certificate")
+                scope = {"ANDROID": root, "ET": ET, "shutil": shutil}
+                exec(compile(ast.Module(body=[definition], type_ignores=[]), str(source), "exec"), scope)
+                output = scope["debug_resources"](root, cert)
+                self.assertEqual(manifest.read_text(), original)
+                overlay = ET.parse(output / "AndroidManifest.xml")
+                self.assertEqual(len(overlay.findall("application")), 1)
+                app = overlay.find("application")
+                self.assertEqual(app.get(android + "networkSecurityConfig"), "@xml/sallimbook_cloud_network")
+                if initial:
+                    self.assertEqual(app.get(android + "label"), "Synthetic")
+                self.assertIsNotNone(overlay.find("uses-permission"))
+                config = ET.parse(output / "res/xml/sallimbook_cloud_network.xml")
+                self.assertEqual(config.find("base-config").get("cleartextTrafficPermitted"), "false")
+                anchors = config.find("debug-overrides/trust-anchors/certificates")
+                self.assertEqual(anchors.get("src"), "@raw/sallimbook_cloud_ca")
+                self.assertEqual((output / "res/raw/sallimbook_cloud_ca.pem").read_bytes(), cert.read_bytes())
+
     def test_group_cleanup_waits_for_children_after_leader_exits(self):
         leader = MagicMock(pid=12345)
         leader.poll.return_value = 0
@@ -215,6 +278,25 @@ class CloudSupportTests(unittest.TestCase):
             self.assertNotIn("secret", content)
             self.assertNotIn("system-out", content)
             self.assertIn('failures="1"', content)
+
+    def test_fallback_never_emits_unknown_home_indicators(self):
+        self.assertEqual(home_probe(["1111000111", "NONE", "OK"])["home"], "1111000111")
+        for values in (["1", "NONE", "OK"], ["1111000111", "OTHER", "OK", "extra"],
+                       ["1111000111", "NONE", "free text"], ["1111000111", "unexpected", "OK"]):
+            self.assertEqual(home_probe(values), {})
+
+    def test_preserves_no_checkpoint_for_other_suites_or_unrecognized_stages(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.write_case(root, status='<failure message="withheld"/>')
+            for suite, step in (("existing", "MAIN_LAUNCH"), ("onboarding", "unknown")):
+                with (
+                    contextlib.redirect_stdout(io.StringIO()),
+                    self.assertRaises(RuntimeError),
+                ):
+                    save_instrumentation(suite, 1, root, root / suite, checkpoint=step)
+                report = ET.parse(root / suite / f"{suite}.xml").getroot()
+                self.assertIsNone(report.get("last_entered"))
 
     def test_only_exact_public_onboarding_stage_survives_both_redaction_passes(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -689,20 +771,21 @@ class CloudSupportTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Duplicate"):
                 save_instrumentation("existing", 2, root, root / "safe")
 
-    def test_skipped_test_is_preserved_and_skipped_onboarding_fails(self):
+    def test_skipped_test_is_preserved_and_fails_both_required_suites(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.write_case(
                 root,
                 status='<skipped message="synthetic-sensitive"/>',
-                name="ownerFlagCannotUseKeystoreCipherWithoutActualBiometricAuthorization",
+                name="unexpectedLegacyNameAlsoFailsClosed",
             )
             with contextlib.redirect_stdout(io.StringIO()):
-                counts = save_instrumentation("existing", 1, root, root / "safe")
-                with self.assertRaisesRegex(RuntimeError, "skipped"):
-                    save_instrumentation("onboarding", 1, root, root / "safe")
-            self.assertEqual(counts["skipped"], 1)
-            self.assertNotIn("synthetic-sensitive", (root / "safe/existing.xml").read_text())
+                for suite in ("existing", "onboarding"):
+                    with self.assertRaisesRegex(RuntimeError, "skipped"):
+                        save_instrumentation(suite, 1, root, root / "safe")
+                    saved = (root / "safe" / (suite + ".xml")).read_text()
+                    self.assertIn('skipped="1"', saved)
+                    self.assertNotIn("synthetic-sensitive", saved)
 
 
 if __name__ == "__main__":

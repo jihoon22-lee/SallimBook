@@ -1188,6 +1188,38 @@ class TestIdentityDatabase:
                 == 401
             )
 
+    def test_active_session_uses_one_projection_without_loading_password(self, db_engine, account):
+        from sqlalchemy import event
+
+        with Session(db_engine) as session:
+            logged_in = service.login(
+                session,
+                LoginRequest(
+                    login_name=account.login_name,
+                    password=account.password,
+                    device_label="합성 성능 시험",
+                ),
+                "synthetic-identity",
+                "native",
+            )
+        seen = []
+
+        def observe(connection, cursor, statement, parameters, context, many):
+            if statement.lstrip().lower().startswith("select"):
+                seen.append("password_hash" in statement.lower())
+
+        with Session(db_engine) as session:
+            event.listen(db_engine, "before_cursor_execute", observe)
+            try:
+                principal = service.authenticate(session, logged_in.token, "native")
+                assert not session.in_transaction()
+                assert principal.user_id == account.user_id
+                assert principal.household_id == account.household_id
+                assert principal.member_id == account.member_id
+                assert seen == [False]
+            finally:
+                event.remove(db_engine, "before_cursor_execute", observe)
+
     @pytest.mark.parametrize("revocation", ["user", "member", "device", "session"])
     def test_each_request_checks_active_identity(
         self, identity_app, db_engine, account, revocation

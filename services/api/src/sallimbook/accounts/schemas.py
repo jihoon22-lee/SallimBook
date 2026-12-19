@@ -14,7 +14,14 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from sallimbook.assets.schemas import AssetCreate, AssetResponse, DateOnly
+from sallimbook.assets.schemas import (
+    AssetCreate,
+    AssetName,
+    AssetResponse,
+    DateOnly,
+    InclusionStatus,
+    OwnershipKind,
+)
 from sallimbook.core.types import KrwString
 
 type AccountType = Literal[
@@ -86,7 +93,18 @@ class AccountCreate(AccountInput):
         return self
 
 
+class AccountAssetPatch(AccountInput):
+    """Only the linked asset's metadata is editable on the account sheet."""
+
+    version: int = Field(strict=True, ge=1, le=9223372036854775807)
+    name: AssetName
+    ownership_kind: OwnershipKind
+    owner_member_id: UUID | None
+    inclusion_status: InclusionStatus
+
+
 class AccountPatch(AccountInput):
+    asset: AccountAssetPatch | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     institution_name: InstitutionName | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     account_type: AccountType | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     account_number: AccountNumber | None = Field(default=None, repr=False)
@@ -105,7 +123,7 @@ class AccountPatch(AccountInput):
             and self.contributed_as_of is not None
         ):
             raise ValueError("A contribution date needs its amount")
-        for name in self.model_fields_set & {"institution_name", "account_type"}:
+        for name in self.model_fields_set & {"institution_name", "account_type", "asset"}:
             if getattr(self, name) is None:
                 raise ValueError("Required account metadata cannot be cleared")
         return self

@@ -5,11 +5,13 @@ from fastapi import APIRouter, Header, Query, Response
 
 from sallimbook.identity.dependencies import PrincipalDependency, SessionDependency
 from sallimbook.insurance import event_service as service
+from sallimbook.insurance import service as core_service
 from sallimbook.insurance.event_schemas import (
     AllocationHistoryResponse,
     AllocationLinkPatch,
     AllocationResponse,
     CaseSummaryResponse,
+    CaseWorkspaceResponse,
     ClaimCreate,
     ClaimHistoryResponse,
     ClaimListResponse,
@@ -490,6 +492,29 @@ def allocation_history(
     limit: Limit = 50,
 ):
     return service.allocation_history(session, principal, allocation_id, cursor=cursor, limit=limit)
+
+
+@router.get(
+    "/cases/{case_id}/workspace",
+    response_model=CaseWorkspaceResponse,
+    operation_id="insuranceCaseWorkspace",
+)
+def case_workspace(
+    case_id: UUID, principal: PrincipalDependency, session: SessionDependency, limit: Limit = 100
+):
+    """One read-only snapshot. Each cursor continues at its existing collection route."""
+    return CaseWorkspaceResponse(
+        case=core_service.get_case(session, principal, case_id),
+        summary=service.case_summary(session, principal, case_id),
+        nodes=core_service.list_nodes(session, principal, case_id, limit=limit),
+        expenses=service.list_expenses(
+            session, principal, case_id=case_id, state="active", limit=limit
+        ),
+        claims=service.list_claims(session, principal, case_id=case_id, limit=limit),
+        payouts=service.list_payouts(
+            session, principal, case_id=case_id, state="active", limit=limit
+        ),
+    )
 
 
 @router.get(

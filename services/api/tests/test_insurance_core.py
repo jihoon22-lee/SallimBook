@@ -103,7 +103,13 @@ def test_insurance_openapi_versions_and_list_privacy():
                 )
             if method == "post" and not path.endswith("/reveal"):
                 assert {"ETag", "Location"} <= operation["responses"]["201"]["headers"].keys()
-            assert not any(p["name"] == "Idempotency-Key" for p in operation.get("parameters", []))
+            keys = [p for p in operation.get("parameters", []) if p["name"] == "Idempotency-Key"]
+            # Metadata creates may replay a lost response. Reveal and other
+            # endpoints keep their existing authentication / version contracts.
+            retryable = method == "post" and path in {BASE + "/cases", BASE + "/policies"}
+            assert len(keys) == int(retryable)
+            if retryable:
+                assert keys[0]["in"] == "header" and not keys[0]["required"]
     models = schema["components"]["schemas"]
     assert (
         not {"policy_number", "policy_number_ciphertext", "number_nonce", "number_key_version"}

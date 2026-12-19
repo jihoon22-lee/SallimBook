@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
+import androidx.core.content.edit
 import io.github.jihoon22lee.sallimbook.MainActivity
 import io.github.jihoon22lee.sallimbook.R
 import io.github.jihoon22lee.sallimbook.auth.AppLockController
@@ -34,23 +35,23 @@ class SallimWidgetProvider : AppWidgetProvider() {
             updatedLabel: String,
         ) {
             val app = context.applicationContext
-            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString(KEY_NET_WORTH, netWorth.take(40))
-                .putString(KEY_MARGIN, margin.take(40))
-                .putString(KEY_DUE_SUMMARY, dueSummary.take(64))
-                .putString(KEY_UPDATED, updatedLabel.take(32))
-                .apply()
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+                putString(KEY_NET_WORTH, netWorth.take(40))
+                putString(KEY_MARGIN, margin.take(40))
+                putString(KEY_DUE_SUMMARY, dueSummary.take(64))
+                putString(KEY_UPDATED, updatedLabel.take(32))
+            }
             refreshAll(app)
         }
 
         fun clear(context: Context) {
             val app = context.applicationContext
-            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .remove(KEY_NET_WORTH)
-                .remove(KEY_MARGIN)
-                .remove(KEY_DUE_SUMMARY)
-                .remove(KEY_UPDATED)
-                .apply()
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+                remove(KEY_NET_WORTH)
+                remove(KEY_MARGIN)
+                remove(KEY_DUE_SUMMARY)
+                remove(KEY_UPDATED)
+            }
             refreshAll(app)
         }
 
@@ -61,7 +62,7 @@ class SallimWidgetProvider : AppWidgetProvider() {
             if (currentlyHidden && AppLockController.get(app).locked) {
                 return
             }
-            prefs.edit().putBoolean(KEY_HIDDEN, !currentlyHidden).apply()
+            prefs.edit { putBoolean(KEY_HIDDEN, !currentlyHidden) }
             refreshAll(app)
         }
 

@@ -14,8 +14,11 @@ GitHub Actions는 문서·도구(운영 도구 시험 포함), API lint/단위(`
 남긴 합성 행의 migration 검사(`api-migration-rows`), 운영 이미지 빌드(`ops-images`: `ops/Dockerfile.*`를 빌드하고 게시하지 않으며 실제 Caddy 경로와 2MB/55MB 본문 제한을 검사.
 API 이미지는 pull request가 그 입력을 바꿨을 때와 main push·수동 실행에서만 빌드),
 PC·모바일 viewport 웹 동작, Android 개발 빌드의 8개 job을 정의한다.
-`api-migration-rows`는 head에서 합성 행을 만든 뒤 이전 revision으로 내려 이전 릴리스가 남기는 행을 쓰고 다시 올리는(또는 내리기 거부를 확인하는)
-migration 시험 세 건을 이름으로 지정해 실행하고 skip이면 실패한다. 실제 이전 릴리스 이미지로 하는
+`0029`는 단방향 변경이다. 빈 DB의 왕복 시험은 `0028_dashboard_inputs`까지 올린 뒤 base로 내리고 다시 head까지 적용한다.
+`api-migration-rows`는 서로 격리한 `0028` DB를 사용해 이전 revision의 합성 행을 준비하고 마이그레이션 또는 거부 동작을 확인한다.
+기존 세 건에 `0029`의 저장 완료 PDF와 대기 중인 이미지를 보존하는 시험을 추가했다. 네 건 모두 실행되어 통과해야 한다. 빈 DB와 문서가 있는 DB에서 `0030` 적용, `0029` 복귀, 최신 버전 재적용도 확인한다. 이 job은 Vite 배포 빌드와 FastAPI·PostgreSQL을 연결하는
+`services/api/tests/browser_contract.py`도 명시적으로 실행한다. 데스크톱과 Pixel 7 크기의 Chromium에서 로그인 후 가계별 합성 데이터를 사용한다.
+Android job은 JVM 시험과 개발 APK 빌드, Lint, 계측 코드 컴파일을 실행한다. 실제 이전 릴리스 이미지로 하는
 업그레이드 리허설(`ops.test_upgrade`)은 이미지 두 개가 필요해 운영자가 직접 실행한다.
 main push의 CI는 취소되지 않고 새 push에 밀려 대기 중 취소되지도 않는다. pull request만 새 commit이 이전 실행을 취소한다.
 동일 PostgreSQL 이미지 digest와 frozen 의존성을 사용하며 저장소 비밀·서명키·실데이터를 주입하지 않는다.

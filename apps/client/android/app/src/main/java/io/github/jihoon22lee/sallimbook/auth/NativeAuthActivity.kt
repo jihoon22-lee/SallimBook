@@ -1,5 +1,7 @@
 package io.github.jihoon22lee.sallimbook.auth
 
+import io.github.jihoon22lee.sallimbook.R
+
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
@@ -217,7 +219,7 @@ class NativeAuthActivity : AppCompatActivity() {
             else {
                 invitationText?.text = code
                 submit.isEnabled = false
-                status.text = "받는 사람이 자신의 네이티브 초대 수락 화면에 직접 입력해 주세요.\n최대 30초 후 또는 화면에서 벗어나면 코드를 지웁니다."
+                status.setText(R.string.invite_display)
             }
             return
         }
@@ -345,7 +347,7 @@ class NativeAuthActivity : AppCompatActivity() {
                                 SystemClock.elapsedRealtime(), remaining)
                             submit.text = "초대 코드 보기"
                             submit.isEnabled = remaining > 0
-                            status.text = "초대 코드는 최대 30초 동안 이 화면에서 확인할 수 있어요."
+                            status.setText(R.string.invite_timeout)
                             handler.postDelayed(expireInvitation, remaining)
                             close.text = "닫기"
                         } else {

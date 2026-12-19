@@ -11,8 +11,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import io.github.jihoon22lee.sallimbook.MainActivity
 import io.github.jihoon22lee.sallimbook.R
+import io.github.jihoon22lee.sallimbook.auth.NativeAuthSession
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -44,73 +46,101 @@ internal object ReminderScheduler {
         manager.createNotificationChannel(channel)
     }
 
-    fun scheduleAll(context: Context, items: List<ReminderItem>): Int {
-        val app = context.applicationContext
-        ensureChannel(app)
-        val alarm = app.getSystemService(AlarmManager::class.java) ?: return 0
-        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun allowed(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
 
-        // Cancel previously scheduled reminders that are no longer pending.
-        val previous = prefs.getStringSet(KEY_IDS, emptySet()) ?: emptySet()
-        for (oldId in previous) {
-            val code = oldId.hashCode()
-            val intent = Intent(app, ReminderReceiver::class.java)
-            val pi = PendingIntent.getBroadcast(
-                app, code, intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-            )
-            if (pi != null) {
-                alarm.cancel(pi)
-                pi.cancel()
-            }
-        }
+    private fun persisted(app: Context): List<ReminderItem> {
+        val raw = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_PAYLOADS, null) ?: return emptyList()
+        return try { parseItems(JSONArray(raw)) } catch (_: Exception) { emptyList() }
+    }
 
-        val now = System.currentTimeMillis()
-        val kept = mutableSetOf<String>()
-        val persisted = JSONArray()
-        for (item in items.take(24)) {
-            if (item.triggerAtMillis <= now) continue
-            val code = item.id.hashCode()
-            val intent = Intent(app, ReminderReceiver::class.java).apply {
-                putExtra(ReminderReceiver.EXTRA_ID, code)
-                putExtra(ReminderReceiver.EXTRA_TITLE, item.title)
-                putExtra(ReminderReceiver.EXTRA_BODY, item.body)
-                if (!item.route.isNullOrBlank()) {
-                    putExtra(ReminderReceiver.EXTRA_ROUTE, item.route)
-                }
-            }
-            val pi = PendingIntent.getBroadcast(
-                app, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, item.triggerAtMillis, pi)
-            kept.add(item.id)
-            persisted.put(
+    private fun persist(app: Context, items: List<ReminderItem>) {
+        val payloads = JSONArray()
+        for (item in items) {
+            payloads.put(
                 JSONObject()
                     .put("id", item.id)
                     .put("title", item.title)
                     .put("body", item.body)
                     .put("triggerAtMillis", item.triggerAtMillis)
-                    .apply { if (!item.route.isNullOrBlank()) put("route", item.route) },
+                    .apply { if (item.route != null) put("route", item.route) },
             )
         }
-        prefs.edit()
-            .putStringSet(KEY_IDS, kept)
-            .putString(KEY_PAYLOADS, persisted.toString())
-            .apply()
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            putStringSet(KEY_IDS, items.map { it.id }.toSet())
+            putString(KEY_PAYLOADS, payloads.toString())
+        }
+    }
+
+    private fun arm(app: Context, alarm: AlarmManager, item: ReminderItem) {
+        val intent = Intent(app, ReminderReceiver::class.java).apply {
+            putExtra(ReminderReceiver.EXTRA_KEY, item.id)
+            putExtra(ReminderReceiver.EXTRA_AT, item.triggerAtMillis)
+        }
+        val pending = PendingIntent.getBroadcast(
+            app, item.id.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, item.triggerAtMillis, pending)
+    }
+
+    @Synchronized
+    fun scheduleAll(context: Context, items: List<ReminderItem>): Int {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val previous = prefs.getStringSet(KEY_IDS, emptySet()).orEmpty()
+        val alarm = app.getSystemService(AlarmManager::class.java)
+        if (items.isNotEmpty()) ensureChannel(app)
+        // A late bridge call or boot broadcast must not restore a signed-out user's reminders.
+        val kept = if (items.isNotEmpty() && alarm != null && allowed(app) &&
+            NativeAuthSession.get(app).hasLocalSession()
+        ) {
+            ReminderCadence.restore(items.distinctBy { it.id }.take(24), System.currentTimeMillis())
+        } else emptyList()
+        // Clear state even when the alarm service is unavailable, e.g. during logout.
+        persist(app, kept)
+        for (oldId in previous) {
+            val code = oldId.hashCode()
+            val pending = PendingIntent.getBroadcast(
+                app, code, Intent(app, ReminderReceiver::class.java),
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            )
+            if (pending != null) {
+                alarm?.cancel(pending)
+                pending.cancel()
+            }
+            if (kept.none { it.id == oldId }) {
+                app.getSystemService(NotificationManager::class.java)?.cancel(code)
+            }
+        }
+        if (alarm != null) kept.forEach { arm(app, alarm, it) }
         return kept.size
     }
 
+    @Synchronized
     fun restorePersisted(context: Context) {
         val app = context.applicationContext
-        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_PAYLOADS, null) ?: return
-        val items = try {
-            parseItems(JSONArray(raw))
-        } catch (_: Exception) {
-            emptyList()
+        scheduleAll(app, persisted(app))
+    }
+
+    @Synchronized
+    fun deliver(context: Context, id: String, scheduled: Long, notify: (ReminderItem) -> Unit) {
+        val app = context.applicationContext
+        if (!allowed(app) || !NativeAuthSession.get(app).hasLocalSession()) {
+            scheduleAll(app, emptyList())
+            return
         }
-        if (items.isNotEmpty()) {
-            scheduleAll(app, items)
-        }
+        val now = System.currentTimeMillis()
+        val items = persisted(app)
+        val due = ReminderCadence.due(items, id, scheduled, now) ?: return
+        val next = ReminderCadence.next(due, now)
+        // Leave the other alarm alone even when Doze delivers both at once.
+        persist(app, items.filterNot { it.id == id } + listOfNotNull(next))
+        if (next != null) app.getSystemService(AlarmManager::class.java)?.let { arm(app, it, next) }
+        notify(due)
     }
 
     fun sanitizeRoute(raw: String?): String? {
@@ -140,7 +170,7 @@ internal object ReminderScheduler {
 
 class ReminderBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+        if (intent.action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED)) {
             ReminderScheduler.restorePersisted(context)
         }
     }
@@ -148,23 +178,30 @@ class ReminderBootReceiver : BroadcastReceiver() {
 
 class ReminderReceiver : BroadcastReceiver() {
     companion object {
-        const val EXTRA_ID = "sallimbook.reminder.id"
-        const val EXTRA_TITLE = "sallimbook.reminder.title"
-        const val EXTRA_BODY = "sallimbook.reminder.body"
-        const val EXTRA_ROUTE = "sallimbook.reminder.route"
+        const val EXTRA_KEY = "sallimbook.reminder.key"
+        const val EXTRA_AT = "sallimbook.reminder.at"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        val key = intent.getStringExtra(EXTRA_KEY) ?: return
+        val scheduled = intent.getLongExtra(EXTRA_AT, 0)
+        try {
+            ReminderScheduler.deliver(context, key, scheduled) { show(context, it) }
+        } catch (_: SecurityException) {
+            ReminderScheduler.scheduleAll(context, emptyList())
+        }
+    }
+
+    private fun show(context: Context, item: ReminderItem) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
+            ReminderScheduler.scheduleAll(context, emptyList())
             return
         }
         ReminderScheduler.ensureChannel(context)
-        val id = intent.getIntExtra(EXTRA_ID, 1001)
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: "SallimBook 알림"
-        val body = intent.getStringExtra(EXTRA_BODY) ?: return
-        val route = ReminderScheduler.sanitizeRoute(intent.getStringExtra(EXTRA_ROUTE))
+        val id = item.id.hashCode()
+        val route = item.route
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             if (route != null) putExtra(MainActivity.EXTRA_DEEP_LINK_ROUTE, route)
@@ -174,8 +211,8 @@ class ReminderReceiver : BroadcastReceiver() {
         )
         val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
             .setSmallIcon(R.drawable.sallimbook_book)
-            .setContentTitle(title)
-            .setContentText(body)
+            .setContentTitle(item.title)
+            .setContentText(item.body)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setContentIntent(pi)

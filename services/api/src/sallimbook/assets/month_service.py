@@ -5,7 +5,8 @@ from decimal import Decimal
 from operator import attrgetter
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import bindparam, func, select, update
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 
 from sallimbook.assets.calculations import AssetValue, asset_totals, owned_valuation
@@ -202,10 +203,11 @@ def _response(
     *,
     cursor: UUID | None = None,
     limit: int = 50,
+    synchronized: tuple[list[AssetMonthValue], MonthTotals] | None = None,
 ) -> MonthResponse:
     if type(limit) is not int or not 1 <= limit <= 200:
         raise DomainError("INVALID_PAGE_SIZE", "조회 건수를 확인해 주세요.", 422)
-    rows = _values(session, revision)
+    rows = _values(session, revision) if synchronized is None else synchronized[0]
     shown, next_cursor = page_after(
         sorted(rows, key=value_order), cursor=cursor, limit=limit, key=attrgetter("asset_id")
     )
@@ -221,8 +223,9 @@ def _response(
         confirmed_at=revision.confirmed_at,
         confirmed_by_member_id=revision.confirmed_by_member_id,
         created_at=revision.created_at,
-        totals=_totals(rows),
-        scope_stale=revision.state != "confirmed"
+        totals=_totals(rows) if synchronized is None else synchronized[1],
+        scope_stale=synchronized is None
+        and revision.state != "confirmed"
         and _scope_stale(rows, _eligible_assets(session, principal, month)),
         values=[_value_response(row) for row in shown],
         next_cursor=next_cursor,
@@ -405,7 +408,7 @@ def _editable_revision(session: Session, principal: Principal, month: str):
     return record, revision
 
 
-def _require_revision(revision: AssetMonthRevision, requested: UUID) -> None:
+def _require_revision(revision: AssetMonthRevision, requested: UUID | None) -> None:
     if revision.id != requested:
         raise DomainError(
             "REVISION_CONFLICT", "다른 정정본이 열렸습니다. 현재 월 기록을 다시 불러와 주세요.", 409
@@ -913,6 +916,60 @@ def _latest_any_previous_values(
     return {row.asset_id: row for row in rows}
 
 
+def _batch_statement():
+    """Build the statement once. All request data, including the timestamp, is bound per write."""
+    table = AssetMonthValue.__table__
+    names = (
+        "id",
+        "version",
+        "input_amount_krw",
+        "owned_amount_krw",
+        "as_of_date",
+        "verification_state",
+        "origin",
+        "origin_revision_id",
+    )
+    arrays = [bindparam("updates_" + name, type_=ARRAY(table.c[name].type)) for name in names]
+    incoming = func.unnest(*arrays).table_valued(*names).render_derived(name="incoming")
+    assignments = {name: incoming.c[name] for name in names[2:]}
+    statement = (
+        update(AssetMonthValue)
+        .where(
+            table.c.household_id == bindparam("target_household"),
+            table.c.revision_id == bindparam("target_revision"),
+            table.c.id == incoming.c.id,
+            table.c.version == incoming.c.version,
+        )
+        .values(**assignments, version=table.c.version + 1, updated_at=bindparam("saved_at"))
+        .returning(AssetMonthValue)
+        .execution_options(synchronize_session=False, populate_existing=True)
+    )
+    return names, statement
+
+
+_BATCH_COLUMNS, _UPDATE_BATCH = _batch_statement()
+
+
+def _write_batch(session, revision, changes):
+    """One conditional UPDATE for the locked revision. Keep the row version checks."""
+    # All columns are transposed from the same rows, so unnest cannot pad a short array.
+    params = {
+        "updates_" + name: list(vector)
+        for name, vector in zip(_BATCH_COLUMNS, zip(*changes, strict=True), strict=True)
+    }
+    updated = session.scalars(
+        _UPDATE_BATCH,
+        {
+            **params,
+            "target_household": revision.household_id,
+            "target_revision": revision.id,
+            "saved_at": utcnow(),
+        },
+    ).all()
+    if len(updated) != len(changes):
+        raise DomainError("VALUE_CONFLICT", "일부 잔액이 변경됐어요. 다시 확인해 주세요.", 409)
+
+
 def batch_update_values(
     session: Session,
     principal: Principal,
@@ -928,7 +985,10 @@ def batch_update_values(
     if month_start(month) > month_start(seoul_month(utcnow())):
         raise DomainError("MONTH_IN_FUTURE", "아직 시작하지 않은 달은 기록할 수 없습니다.", 422)
 
+    saved: MonthResponse | None = None
+
     def _apply() -> IdempotentResult:
+        nonlocal saved
         record = session.scalar(
             select(AssetMonthRecord)
             .where(
@@ -939,6 +999,8 @@ def batch_update_values(
             .execution_options(populate_existing=True)
         )
         if record is None:
+            if if_match is not None or payload.revision_id is not None:
+                raise DomainError("REVISION_CONFLICT", "현재 월 기록을 다시 불러와 주세요.", 409)
             record = AssetMonthRecord(
                 household_id=principal.household_id, period_month=month_start(month)
             )
@@ -966,6 +1028,7 @@ def batch_update_values(
             revision = _revision(session, record, lock=True)
             if if_match is None:
                 raise DomainError("VERSION_REQUIRED", "수정할 버전을 지정해 주세요.", 400)
+            _require_revision(revision, payload.revision_id)
             require_version(revision, if_match)
             if revision.state == "confirmed":
                 previous = revision
@@ -1057,6 +1120,7 @@ def batch_update_values(
 
         default_date = payload.default_as_of_date or min(month_end(month), today)
         before = revision.version
+        changes = []
         for item in payload.items:
             value = existing.get(item.asset_id)
             if value is None:
@@ -1067,36 +1131,45 @@ def batch_update_values(
                     "INVALID_AS_OF_DATE", "선택 월 안의 실제 확인 날짜를 입력해 주세요.", 422
                 )
             if item.verify_carried:
-                if value.input_amount_krw is None:
+                if (
+                    value.verification_state != "carried_unconfirmed"
+                    or value.input_amount_krw is None
+                ):
                     raise DomainError(
                         "NO_CARRIED_VALUE",
                         "불러온 금액이 있을 때 전월 유지를 선택할 수 있습니다.",
                         422,
                     )
-                value.verification_state = "verified"
-                value.as_of_date = as_of
-            elif "input_amount_krw" in item.model_fields_set:
-                value.input_amount_krw = (
-                    None if item.input_amount_krw is None else Decimal(item.input_amount_krw)
-                )
-                value.origin, value.origin_revision_id = "manual", None
-                value.owned_amount_krw = (
+                amount, owned = value.input_amount_krw, value.owned_amount_krw
+                origin, source = value.origin, value.origin_revision_id
+            else:
+                amount = None if item.input_amount_krw is None else Decimal(item.input_amount_krw)
+                owned = (
                     None
-                    if value.input_amount_krw is None
+                    if amount is None
                     else owned_valuation(
-                        value.input_amount_krw,
-                        household_share=value.household_share,
-                        basis=value.amount_basis,
+                        amount, household_share=value.household_share, basis=value.amount_basis
                     )
                 )
-                value.verification_state = (
-                    "missing" if value.input_amount_krw is None else "verified"
+                origin, source = "manual", None
+            changes.append(
+                (
+                    value.id,
+                    value.version,
+                    amount,
+                    owned,
+                    None if amount is None else as_of,
+                    "missing" if amount is None else "verified",
+                    origin,
+                    source,
                 )
-                value.as_of_date = None if value.input_amount_krw is None else as_of
-
+            )
+        _write_batch(session, revision, changes)
+        # RETURNING refreshed the touched identities. The rest already belong to
+        # this locked revision and include the scope additions/removals above.
         revision.updated_at = utcnow()
         session.flush()
-        all_rows = _values(session, revision)
+        all_rows = list(existing.values())
         totals = _totals(all_rows)
         action = "update"
         if payload.confirm and not totals.provisional:
@@ -1116,6 +1189,9 @@ def batch_update_values(
             after_version=revision.version,
             changed_fields=("values", "state") if action == "confirm" else ("values",),
         )
+        saved = _response(
+            session, principal, record, revision, limit=200, synchronized=(all_rows, totals)
+        )
         return IdempotentResult(revision.id, "asset_month", revision.version, 200)
 
     result = run_idempotent(
@@ -1123,21 +1199,22 @@ def batch_update_values(
         principal,
         "asset_month.batch_update",
         idempotency_key,
-        {"month": month, "if_match": if_match, **payload.model_dump(mode="json")},
+        {
+            "month": month,
+            "if_match": if_match,
+            **payload.model_dump(mode="json", exclude_none=False),
+        },
         _apply,
     )
-    record = session.scalar(
-        select(AssetMonthRecord).where(
-            AssetMonthRecord.household_id == principal.household_id,
-            AssetMonthRecord.period_month == month_start(month),
-        )
-    )
-    revision = session.scalar(
-        select(AssetMonthRevision).where(
-            AssetMonthRevision.household_id == principal.household_id,
-            AssetMonthRevision.id == result.resource_id,
-        )
-    )
-    response = _response(session, principal, record, revision, limit=200)
+    if saved is None:
+        # A retry may arrive after the other member changed the same draft or
+        # reopened it. Never report a different version as the first submission.
+        record = _record(session, principal, month)
+        revision = _revision(session, record)
+        if revision.id != result.resource_id or revision.version != result.resource_version:
+            raise DomainError(
+                "REVISION_CONFLICT", "이후 월 기록이 변경됐어요. 최신 값을 확인해 주세요.", 409
+            )
+        saved = _response(session, principal, record, revision, limit=200)
     session.commit()
-    return response
+    return saved

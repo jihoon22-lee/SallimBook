@@ -26,7 +26,13 @@ import uvicorn
 from alembic import command
 from alembic.config import Config
 from android_cloud_process import CloudCommandError, checked, interrupt_cleanup
-from android_cloud_results import EXPECTED_INSTRUMENTATION, save_instrumentation
+from android_cloud_results import (
+    EXISTING_TEST_CLASSES,
+    EXPECTED_INSTRUMENTATION,
+    ONBOARDING_STAGES,
+    home_probe,
+    save_instrumentation,
+)
 from dotenv import dotenv_values
 from sallimbook.config import Settings
 from sallimbook.core.database import make_engine
@@ -39,9 +45,8 @@ ANDROID = ROOT / "apps/client/android"
 IDENTITY = b"synthetic-android@example.invalid"
 
 
-def instrument(label, expected, arguments, env):
-    # A new result directory prevents a failed Gradle invocation from recycling
-    # previous PASS XML. Raw XML/logcat/HTML stays private and is removed afterward.
+def instrument(label, expected, arguments, env, *, probe=None):
+    # Raw instrumentation artifacts stay in this directory and are removed afterward.
     with tempfile.TemporaryDirectory(prefix="sallimbook-android-instrumentation-") as temporary:
         env = {**env, "ORG_GRADLE_PROJECT_sallimbookCloudResults": temporary}
         try:
@@ -52,6 +57,9 @@ def instrument(label, expected, arguments, env):
                 expected,
                 Path(temporary) / "results",
                 os.environ["SALLIMBOOK_CLOUD_RESULT_DIRECTORY"],
+                checkpoint=probe.last_entered if probe is not None else None,
+                home=probe.home if probe is not None else None,
+                traffic=probe.traffic() if probe is not None else None,
             )
 
 
@@ -83,12 +91,9 @@ def existing_instrumentation():
             "--no-daemon",
             "--max-workers=1",
             ":app:connectedDebugAndroidTest",
-            (
-                "-Pandroid.testInstrumentationRunnerArguments.class="
-                "io.github.jihoon22lee.sallimbook.SecureBridgeWebViewTest,"
-                "io.github.jihoon22lee.sallimbook.NativeVaultCvcAcceptanceTest,"
-                "io.github.jihoon22lee.sallimbook.NativeRoutePolicyTest,"
-                "io.github.jihoon22lee.sallimbook.NativeDocumentImageDeviceTest"
+            "-Pandroid.testInstrumentationRunnerArguments.class="
+            + ",".join(
+                "io.github.jihoon22lee.sallimbook." + name for name in EXISTING_TEST_CLASSES
             ),
         ],
         env,
@@ -98,11 +103,39 @@ def existing_instrumentation():
 class SyntheticIdentityProxy:
     """Loopback test identity and explicit HTTP/1 connection lifetime."""
 
-    def __init__(self, app):
+    def __init__(self, app, stages=()):
         self.app = app
+        self.stages = stages
+        self.last_entered = None
+        self.home = None
+        # Total and successful requests, both capped at three. No URLs, bodies,
+        # headers, parameter values or user-provided text leave this process.
+        self.counts = {path: [0, 0] for path in (
+            "/api/v1/me", "/api/v1/household-overview",
+            "/api/v1/household/people", "/api/v1/household-trends",
+        )}
+
+    def traffic(self):
+        return "".join(str(min(n, 3)) for pair in self.counts.values() for n in pair)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
+            prefix = "/sallimbook_cloud_stage/"
+            path = scope.get("path", "")
+            if path.startswith(prefix):
+                stage, *flags = path[len(prefix):].split("/")
+                accepted = (
+                    scope.get("method") == "POST"
+                    and not scope.get("query_string")
+                    and stage in self.stages
+                    and (not flags or (stage == "AUTHENTICATED_HOME" and home_probe(flags)))
+                )
+                if accepted:
+                    self.last_entered = stage
+                    self.home = flags
+                await send({"type": "http.response.start", "status": 204 if accepted else 404})
+                await send({"type": "http.response.body", "body": b""})
+                return
             scope = dict(scope)
             scope["headers"] = [
                 (key, value)
@@ -115,6 +148,10 @@ class SyntheticIdentityProxy:
                 # connection, without changing production transport or timeouts.
                 async def send_closed(message):
                     if message["type"] == "http.response.start":
+                        if path in self.counts:
+                            self.counts[path][0] += 1
+                            if message.get("status") == 200:
+                                self.counts[path][1] += 1
                         message = dict(message)
                         message["headers"] = [
                             (key, value)
@@ -134,7 +171,12 @@ def debug_resources(private, cert):
     (directory / "res/xml").mkdir()
     shutil.copyfile(cert, directory / "res/raw/sallimbook_cloud_ca.pem")
     manifest = ET.parse(ANDROID / "app/src/debug/AndroidManifest.xml")
-    manifest.getroot().find("application").set(
+    # The v2 debug manifest can consist solely of permissions. Add the
+    # application node only to the temporary overlay used for this fixture.
+    application = manifest.getroot().find("application")
+    if application is None:
+        application = ET.SubElement(manifest.getroot(), "application")
+    application.set(
         "{http://schemas.android.com/apk/res/android}networkSecurityConfig",
         "@xml/sallimbook_cloud_network",
     )
@@ -193,6 +235,7 @@ def run_fixture(url, host_only, build_only=False):
                 timeout=30,
             )
             key.chmod(0o600)
+            resources = debug_resources(private, cert)
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1", 0))
                 port = listener.getsockname()[1]
@@ -214,9 +257,10 @@ def run_fixture(url, host_only, build_only=False):
                     yield
 
                 app.router.lifespan_context = lifespan
+                probe = SyntheticIdentityProxy(app, ONBOARDING_STAGES)
                 server = uvicorn.Server(
                     uvicorn.Config(
-                        SyntheticIdentityProxy(app),
+                        probe,
                         ssl_keyfile=str(key),
                         ssl_certfile=str(cert),
                         access_log=False,
@@ -255,7 +299,6 @@ def run_fixture(url, host_only, build_only=False):
                         raise RuntimeError("TLS accepted the wrong hostname")
                 except ssl.SSLCertVerificationError:
                     print("PASS: wrong TLS hostname rejected", flush=True)
-                resources = debug_resources(private, cert)
                 if not host_only:
                     if not build_only:
                         adb = owned_adb()
@@ -291,7 +334,7 @@ def run_fixture(url, host_only, build_only=False):
                         checked(gradle, env=env, label="Fixture APK build", timeout=900)
                     else:
                         expected = EXPECTED_INSTRUMENTATION["onboarding"]
-                        instrument("onboarding", expected, gradle, env)
+                        instrument("onboarding", expected, gradle, env, probe=probe)
                     if build_only:
                         # Same opt-in overlay property, but no test origin in the
                         # normal release. Inspect this APK's resources/all DEX.
@@ -354,7 +397,7 @@ def main():
     )
     mode.add_argument(
         "--existing-only", action="store_true",
-        help="Run the 15 security and route-policy instrumented tests only",
+        help="Run only the WebView and API route instrumentation suites",
     )
     args = parser.parse_args()
     if not (args.host_only or args.build_only) and not os.environ.get(

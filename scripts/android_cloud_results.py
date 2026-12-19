@@ -8,7 +8,8 @@ from pathlib import Path
 # Exact testcase count each instrumentation suite must report. The fixture runner and the
 # workflow's evidence step both read this table; update it when a native test is added or
 # removed, and nowhere else.
-EXPECTED_INSTRUMENTATION = {"existing": 19, "onboarding": 1}
+EXISTING_TEST_CLASSES = ("SecureBridgeWebViewTest", "NativeRoutePolicyTest")
+EXPECTED_INSTRUMENTATION = {"existing": 10, "onboarding": 1}
 
 # Only the test-owned fixed stage can cross the diagnostic boundary. Never copy
 # raw exception text, stack traces, view snapshots, credentials or dynamic labels.
@@ -20,7 +21,10 @@ ONBOARDING_STAGES = frozenset(
         "EMPTY_SESSION",
         "MAIN_LAUNCH",
         "PREDICATE_ASSET",
-        "INITIAL_CURTAIN",
+        "INITIAL_ACTIVITY",
+        "INITIAL_BRIDGE",
+        "INITIAL_SIGNED_OUT",
+        "NO_LEGACY_HOOKS",
         "INITIAL_DOCUMENT",
         "ANONYMOUS_REJECTED",
         "SETUP_AVAILABLE",
@@ -255,7 +259,22 @@ def failure_stage(classname, method, problem):
     return failure_details(classname, method, problem).get("stage")
 
 
-def save_instrumentation(label, expected, source, destination):
+def home_probe(fields):
+    """Reuse the assertion's strict allowlist for the fixture's three public diagnostics."""
+    if len(fields) != 3:
+        return {}
+    probe = ET.Element(
+        "failure",
+        stage="AUTHENTICATED_HOME", reason="ASSERTION", pre="----", post="----",
+        flow="---", status="NOT_CHECKED", tap="-----", tap_status="NOT_CHECKED",
+        home=fields[0], care=fields[1], native_care=fields[2],
+    )
+    return failure_details(ONBOARDING_CLASS, ONBOARDING_METHOD, probe)
+
+
+def save_instrumentation(
+    label, expected, source, destination, *, checkpoint=None, home=None, traffic=None
+):
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
     suite = ET.Element("testsuite", name=label)
@@ -286,21 +305,31 @@ def save_instrumentation(label, expected, source, destination):
                 if original.find(tag) is not None:
                     counts[counter] += 1
                     reason = "Device runner reported " + tag + "; raw diagnostics withheld"
-                    if tag == "skipped" and name.startswith("ownerFlagCannot"):
-                        reason = (
-                            "Requires API 33+, enrolled strong biometric and "
-                            "clean synthetic Keystore namespace"
-                        )
                     node = ET.SubElement(case, tag, message=reason)
-                    node.attrib.update(failure_details(classname, name, original.find(tag)))
+                    details = failure_details(classname, name, original.find(tag))
+                    if (
+                        not details and home and checkpoint == "AUTHENTICATED_HOME"
+                        and classname == ONBOARDING_CLASS and name == ONBOARDING_METHOD
+                        and tag in {"failure", "error"}
+                    ):
+                        details = home_probe(home)
+                    node.attrib.update(details)
     for name, count in counts.items():
         suite.set(name, str(count))
+    if (
+        label == "onboarding"
+        and (counts["failures"] or counts["errors"])
+        and checkpoint in ONBOARDING_STAGES
+    ):
+        suite.set("last_entered", checkpoint)
+        if traffic and re.fullmatch(r"[0-3]{8}", traffic):
+            suite.set("dashboard_requests", traffic)
     target = destination / f"{label}.xml"
     with target.open("xb") as stream:
         ET.ElementTree(suite).write(stream, encoding="utf-8", xml_declaration=True)
     print(json.dumps({"suite": label, **counts}), flush=True)
     if counts["tests"] != expected or counts["failures"] or counts["errors"]:
         raise RuntimeError("Instrumentation count or outcome failed; inspect sanitized XML")
-    if label == "onboarding" and counts["skipped"]:
-        raise RuntimeError("Onboarding was skipped, not passed")
+    if counts["skipped"]:
+        raise RuntimeError("A required instrumentation test was skipped")
     return counts

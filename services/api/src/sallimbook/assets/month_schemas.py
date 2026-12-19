@@ -38,11 +38,26 @@ class MonthBatchValueItem(AssetInput):
     as_of_date: DateOnly | None = None
     verify_carried: bool = False
 
+    @model_validator(mode="after")
+    def exactly_one_action(self) -> Self:
+        if self.verify_carried == ("input_amount_krw" in self.model_fields_set):
+            raise ValueError("Specify an amount (including null) or verify a carried amount")
+        return self
+
 
 class MonthBatchUpdate(AssetInput):
-    items: list[MonthBatchValueItem] = Field(min_length=1, max_length=200)
+    revision_id: UUID | None = Field(
+        default=None, description="Required with If-Match when editing an existing month."
+    )
+    items: list[MonthBatchValueItem] = Field(min_length=1, max_length=1000)
     default_as_of_date: DateOnly | None = None
     confirm: bool = False
+
+    @model_validator(mode="after")
+    def unique_assets(self) -> Self:
+        if len({row.asset_id for row in self.items}) != len(self.items):
+            raise ValueError("Duplicate asset in month batch")
+        return self
 
 
 class MonthCarryPrevious(AssetInput):

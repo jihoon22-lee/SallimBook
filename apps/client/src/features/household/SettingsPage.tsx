@@ -1,0 +1,713 @@
+import { useQueryClient, useQuery } from "@tanstack/react-query";
+import { useToast } from "../../shared/ToastProvider";
+import { useAuth } from "../auth/AuthProvider";
+import { useTheme, type ThemeMode } from "../../shared/ThemeProvider";
+import { useHouseholdPeople, relationLabelKo } from "../../shared/OwnerFilterBar";
+import { useState, type FormEvent } from "react";
+import { type components } from "@sallimbook/api-client";
+import { isRemindersOptedIn, setRemindersOptedIn } from "../../platform/navigation";
+import { allPages } from "../../shared/pages";
+import {
+  apiCall,
+  apiClient,
+  newIdempotencyKey,
+  errorMessageKo,
+  downloadAuthenticatedFile,
+} from "../../platform/api";
+import { useWriteMutation } from "../../shared/useWriteMutation";
+import { invalidateFinancial } from "../../shared/invalidations";
+import { nativeAuth, isNativeAuth } from "../../platform/nativeAuth";
+import { currentMonthSeoul, formatRelativeKo } from "../../shared/format";
+import { reminderItems } from "../../platform/reminders";
+import {
+  Sun,
+  Monitor,
+  Moon,
+  Users,
+  Plus,
+  Pencil,
+  Shield,
+  Lock,
+  Bell,
+  UserPlus,
+  KeyRound,
+  Download,
+  Smartphone,
+  LogOut,
+} from "lucide-react";
+import { Badge, ErrorBanner } from "../../shared/Skeleton";
+import { APP_VERSION_LABEL } from "./settingsLabels";
+import { BottomSheet } from "../../shared/BottomSheet";
+import { EditPersonSheet, ChangePasswordSheet, RevokeOtherDevicesSheet } from "./SettingsSheets";
+
+export function SettingsPage() {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const { member, appLock, updateAppLock, lockNow, registerPasskey, runWithReauth, logout } =
+    useAuth();
+  const { mode, setMode } = useTheme();
+  const peopleQuery = useHouseholdPeople();
+  const people = peopleQuery.data;
+  const [lockBusy, setLockBusy] = useState(false);
+
+  const [addPersonOpen, setAddPersonOpen] = useState(false);
+  const [editingPerson, setEditingPerson] = useState<
+    components["schemas"]["PersonResponse"] | null
+  >(null);
+  const [personName, setPersonName] = useState("");
+  const [personRelation, setPersonRelation] = useState<"child" | "parent" | "other">("child");
+  const [connectionCode, setConnectionCode] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [revokeOthersOpen, setRevokeOthersOpen] = useState(false);
+  const [remindersBusy, setRemindersBusy] = useState(false);
+  const [remindersEnabled, setRemindersEnabled] = useState(() => isRemindersOptedIn());
+
+  const devicesQuery = useQuery({
+    queryKey: ["security", "devices"],
+    queryFn: () =>
+      allPages((cursor) =>
+        apiCall(() =>
+          apiClient.GET("/api/v1/devices", {
+            params: { query: { cursor, limit: 50 } },
+          }),
+        ),
+      ),
+  });
+
+  const passkeysQuery = useQuery({
+    queryKey: ["security", "passkeys"],
+    queryFn: () =>
+      allPages((cursor) =>
+        apiCall(() =>
+          apiClient.GET("/api/v1/auth/passkeys", {
+            params: { query: { cursor, limit: 50 } },
+          }),
+        ),
+      ),
+  });
+
+  const activeLoginMembers = (people ?? []).filter((p) => p.active && p.relation === "member");
+  const canGenerateSpouseCode =
+    member?.role === "owner" && peopleQuery.isSuccess && activeLoginMembers.length === 1;
+
+  const handleLockAction = async (action: () => Promise<unknown>) => {
+    if (lockBusy) return;
+    setLockBusy(true);
+    try {
+      await action();
+    } catch (err) {
+      toast({ message: errorMessageKo(err), tone: "error" });
+    } finally {
+      setLockBusy(false);
+    }
+  };
+
+  const addPersonMutation = useWriteMutation({
+    mutationFn: () =>
+      apiCall(() =>
+        apiClient.POST("/api/v1/household/people", {
+          params: { header: { "Idempotency-Key": newIdempotencyKey() } },
+          body: {
+            display_name: personName.trim(),
+            relation: personRelation,
+          },
+        }),
+      ),
+    onSuccess: () => {
+      setPersonName("");
+      setAddPersonOpen(false);
+      toast("가족 구성원을 추가했어요.");
+      void invalidateFinancial(qc, [["people"]]);
+    },
+    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+  });
+
+  const handleToggleReminders = async (enabled: boolean) => {
+    setRemindersBusy(true);
+    try {
+      if (!enabled) {
+        await nativeAuth.scheduleReminders([]);
+        setRemindersOptedIn(false);
+        setRemindersEnabled(false);
+        toast("매일 오전 9시 알림을 껐어요.");
+        return;
+      }
+      const status = await nativeAuth.getNotificationPermission();
+      let granted = status.granted;
+      if (!granted) {
+        const asked = await nativeAuth.requestNotificationPermission();
+        granted = asked.granted;
+      }
+      if (!granted) {
+        toast({
+          message: "알림 권한이 꺼져 있어요. 기기 설정에서 알림을 허용해 주세요.",
+          tone: "error",
+        });
+        return;
+      }
+      const month = currentMonthSeoul();
+      const summary = await apiCall(() =>
+        apiClient.GET("/api/v1/household-overview", { params: { query: { month } } }),
+      );
+      await nativeAuth.scheduleReminders(reminderItems(summary));
+      qc.setQueryData(["overview", month], summary);
+      setRemindersOptedIn(true);
+      setRemindersEnabled(true);
+      toast("매일 오전 9시 챙길 일 알림을 켰어요.");
+    } catch (err) {
+      toast({ message: errorMessageKo(err), tone: "error" });
+    } finally {
+      setRemindersBusy(false);
+    }
+  };
+
+  const handleGenerateCode = async () => {
+    try {
+      if (isNativeAuth()) {
+        await runWithReauth(() => nativeAuth.createConnectionCode());
+        return;
+      }
+      const res = await runWithReauth(() =>
+        apiCall(() => apiClient.POST("/api/v1/household/connection-code")),
+      );
+      setConnectionCode(res.code);
+      toast("배우자 연결 코드를 발급했어요. 15분 안에 입력해 주세요.");
+    } catch (err) {
+      toast({ message: errorMessageKo(err), tone: "error" });
+    }
+  };
+
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const result = await downloadAuthenticatedFile("/api/v1/exports", {
+        method: "POST",
+        filename: "sallimbook-export.zip",
+        mimeType: "application/zip",
+        body: {
+          formats: ["json", "csv"],
+          readable: {
+            domains: ["assets", "accounts", "cards", "income", "fixed", "insurance", "homecare"],
+          },
+        },
+      });
+      if (result.native && result.uri) {
+        const savedUri = result.uri;
+        toast({
+          message: "Downloads/SallimBook 폴더에 저장했어요.",
+          durationMs: 6500,
+          actionLabel: "열기",
+          onAction: () => {
+            void nativeAuth
+              .openDownloadedFile(savedUri, "application/zip")
+              .catch(() => nativeAuth.shareDownloadedFile(savedUri, "application/zip"));
+          },
+        });
+      } else {
+        toast("가계 자료를 내려받았어요.");
+      }
+    } catch (err) {
+      toast({ message: errorMessageKo(err), tone: "error" });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleRegisterPasskey = async () => {
+    try {
+      const ok = await registerPasskey(`${member?.display_name ?? "내"} 기기`);
+      if (ok) {
+        toast("패스키를 등록했어요.");
+        void qc.invalidateQueries({ queryKey: ["security", "passkeys"] });
+      }
+    } catch (err) {
+      toast({ message: errorMessageKo(err), tone: "error" });
+    }
+  };
+
+  const handleRevokePasskey = async (cred: components["schemas"]["CredentialResponse"]) => {
+    try {
+      if (isNativeAuth()) {
+        await runWithReauth(() => nativeAuth.revokePasskey(cred.id, `"${cred.version}"`));
+      } else {
+        await runWithReauth(() =>
+          apiCall(() =>
+            apiClient.DELETE("/api/v1/auth/passkeys/{credential_id}", {
+              params: {
+                path: { credential_id: cred.id },
+                header: { "If-Match": `"${cred.version}"` },
+              },
+            }),
+          ),
+        );
+      }
+      toast("패스키를 해제했어요.");
+      void qc.invalidateQueries({ queryKey: ["security", "passkeys"] });
+    } catch (err) {
+      toast({ message: errorMessageKo(err), tone: "error" });
+    }
+  };
+
+  const handleRevokeDevice = async (dev: components["schemas"]["DeviceResponse"]) => {
+    try {
+      await runWithReauth(() =>
+        apiCall(() =>
+          apiClient.DELETE("/api/v1/devices/{device_id}", {
+            params: {
+              path: { device_id: dev.id },
+              header: { "If-Match": `"${dev.version}"` },
+            },
+          }),
+        ),
+      );
+      toast(`${dev.label} 기기의 로그인을 해제했어요.`);
+      void qc.invalidateQueries({ queryKey: ["security", "devices"] });
+    } catch (err) {
+      toast({ message: errorMessageKo(err), tone: "error" });
+    }
+  };
+
+  const handleChangePassword = async () => {
+    if (isNativeAuth()) {
+      try {
+        const res = await nativeAuth.changePassword();
+        if (res.status === "changed") {
+          toast("비밀번호를 변경했어요.");
+          void qc.invalidateQueries({ queryKey: ["security", "devices"] });
+        }
+      } catch (err) {
+        toast({ message: errorMessageKo(err), tone: "error" });
+      }
+      return;
+    }
+    setPasswordOpen(true);
+  };
+
+  const handleRevokeOtherDevices = async () => {
+    if (isNativeAuth()) {
+      try {
+        const res = await nativeAuth.revokeOtherDevices();
+        if (res.status === "revoked") {
+          toast("다른 기기의 로그인을 모두 해제했어요.");
+          void qc.invalidateQueries({ queryKey: ["security", "devices"] });
+        }
+      } catch (err) {
+        toast({ message: errorMessageKo(err), tone: "error" });
+      }
+      return;
+    }
+    setRevokeOthersOpen(true);
+  };
+
+  const themeOptions: Array<{ id: ThemeMode; label: string; icon: typeof Sun }> = [
+    { id: "system", label: "시스템", icon: Monitor },
+    { id: "light", label: "라이트", icon: Sun },
+    { id: "dark", label: "다크", icon: Moon },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-2xl font-extrabold tracking-tight text-[var(--text)]">설정</h1>
+        <p className="text-xs text-[var(--text-muted)]">
+          가족 구성원, 화면 테마, 보안 옵션, 자료 백업을 관리해요.
+        </p>
+      </div>
+
+      {/* 1. Family Members (household_people) */}
+      <section className="sb-card p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Users className="h-4.5 w-4.5 text-[var(--accent)]" />
+            <h2 className="text-base font-bold text-[var(--text)]">우리 집 가족 구성원</h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAddPersonOpen(true)}
+            className="sb-btn-secondary !min-h-8 !px-3 text-xs"
+          >
+            <Plus className="h-3.5 w-3.5" /> 가족 추가
+          </button>
+        </div>
+        <p className="text-xs text-[var(--text-muted)]">
+          자녀·부모님 명의를 추가하면 계좌, 자산, 카드, 보험, 지출 계획에서 바로 선택해 필터링할 수
+          있어요. (부모님 자산은 기본 별도 관리)
+        </p>
+        {peopleQuery.isError && (
+          <ErrorBanner
+            message="가족 구성원을 불러오지 못했어요."
+            onRetry={() => void peopleQuery.refetch()}
+          />
+        )}
+        <div className="divide-y divide-[var(--border)]/70">
+          {(people ?? [])
+            .filter((p) => p.active)
+            .map((p) => (
+              <div key={p.id} className="flex items-center justify-between gap-2 py-2.5 text-sm">
+                <span className="font-semibold text-[var(--text)]">{p.display_name}</span>
+                <div className="flex items-center gap-1.5">
+                  <Badge tone={p.relation === "member" ? "accent" : "neutral"}>
+                    {relationLabelKo(p.relation)}
+                  </Badge>
+                  {p.relation !== "member" && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingPerson(p)}
+                      aria-label={`${p.display_name} 수정`}
+                      className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+        </div>
+      </section>
+
+      {/* 2. Appearance Theme */}
+      <section className="sb-card p-5 space-y-3">
+        <h2 className="text-base font-bold text-[var(--text)]">화면 테마</h2>
+        <div className="grid grid-cols-3 gap-2">
+          {themeOptions.map((opt) => {
+            const Icon = opt.icon;
+            const active = mode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setMode(opt.id)}
+                className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition-all ${
+                  active
+                    ? "bg-[var(--accent)] text-white"
+                    : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 3. Optional Biometric App Lock & Local Reminders (Android) */}
+      {isNativeAuth() && (
+        <section className="sb-card p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Shield className="h-4.5 w-4.5 text-[var(--accent)]" />
+              <div>
+                <h2 className="text-base font-bold text-[var(--text)]">생체 앱 잠금 (선택)</h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  기본은 꺼져 있어요. 켜면 백그라운드 전환 후 생체 인증을 요청해요.
+                </p>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              aria-label="생체 앱 잠금 사용"
+              checked={Boolean(appLock?.enabled)}
+              disabled={lockBusy}
+              onChange={(e) => {
+                const enabled = e.currentTarget.checked;
+                void handleLockAction(() => updateAppLock(enabled, appLock?.graceMillis ?? 60_000));
+              }}
+              className="h-5 w-5 accent-[var(--accent)]"
+            />
+          </div>
+
+          {appLock?.enabled && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
+              <div className="flex items-center gap-1.5">
+                {[60_000, 180_000, 300_000].map((ms) => (
+                  <button
+                    key={ms}
+                    type="button"
+                    disabled={lockBusy}
+                    onClick={() => void handleLockAction(() => updateAppLock(true, ms))}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                      appLock.graceMillis === ms
+                        ? "bg-[var(--accent)] text-white"
+                        : "border border-[var(--border)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {ms / 60_000}분 유예
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={lockBusy}
+                onClick={() => void handleLockAction(lockNow)}
+                className="sb-btn-secondary !min-h-8 text-xs"
+              >
+                <Lock className="h-3.5 w-3.5" /> 지금 잠그기
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
+            <div className="flex items-center gap-2">
+              <Bell className="h-4.5 w-4.5 text-[var(--accent)]" />
+              <div>
+                <h2 className="text-base font-bold text-[var(--text)]">
+                  매일 오전 9시 챙길 일 알림
+                </h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  최근 동기화한 소모품 교체와 보험 서류 보완 내역이 있으면 매일 오전 9시경(서울
+                  기준)에 알려드려요. 기기 절전 설정에 따라 늦어질 수 있어요.
+                </p>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              aria-label="매일 오전 9시 챙길 일 알림 사용"
+              disabled={remindersBusy}
+              checked={remindersEnabled}
+              onChange={(e) => void handleToggleReminders(e.target.checked)}
+              className="h-5 w-5 accent-[var(--accent)]"
+            />
+          </div>
+        </section>
+      )}
+
+      {/* 4. Account, Spouse Connection & Data Export */}
+      <section className="sb-card p-5 space-y-4">
+        <h2 className="text-base font-bold text-[var(--text)]">계정·보안·자료 백업</h2>
+        <div className="flex flex-wrap gap-2">
+          {canGenerateSpouseCode && (
+            <button
+              type="button"
+              onClick={() => void handleGenerateCode()}
+              className="sb-btn-secondary text-xs"
+            >
+              <UserPlus className="h-4 w-4" /> 배우자 연결 코드 발급
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleRegisterPasskey()}
+            className="sb-btn-secondary text-xs"
+          >
+            <KeyRound className="h-4 w-4" /> 이 기기에 패스키 등록
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleChangePassword()}
+            className="sb-btn-secondary text-xs"
+          >
+            <Lock className="h-4 w-4" /> 비밀번호 변경
+          </button>
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => void handleExport()}
+            className="sb-btn-secondary text-xs"
+          >
+            <Download className="h-4 w-4" /> {exporting ? "준비 중..." : "전체 자료 내보내기 (ZIP)"}
+          </button>
+        </div>
+
+        {connectionCode && (
+          <div className="rounded-xl bg-[var(--accent-soft)] p-3.5 text-center">
+            <p className="text-xs text-[var(--accent-text)]">배우자 연결 코드 (15분간 유효)</p>
+            <p className="mt-1 font-mono text-xl font-extrabold tracking-widest text-[var(--accent-text)]">
+              {connectionCode}
+            </p>
+          </div>
+        )}
+
+        {passkeysQuery.isError && (
+          <ErrorBanner
+            message="등록된 패스키를 불러오지 못했어요."
+            onRetry={() => void passkeysQuery.refetch()}
+          />
+        )}
+        {/* Registered Passkeys */}
+        {(passkeysQuery.data?.items ?? []).length > 0 && (
+          <div className="space-y-2 border-t border-[var(--border)] pt-3">
+            <h3 className="text-xs font-bold text-[var(--text-secondary)]">
+              등록된 패스키 ({passkeysQuery.data?.items.length ?? 0})
+            </h3>
+            <div className="divide-y divide-[var(--border)]/70">
+              {(passkeysQuery.data?.items ?? []).map((cred) => (
+                <div key={cred.id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-[var(--text)]">{cred.label}</p>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      {cred.last_used_at
+                        ? `최근 사용 ${formatRelativeKo(cred.last_used_at)}`
+                        : `등록 ${formatRelativeKo(cred.created_at)}`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleRevokePasskey(cred)}
+                    className="sb-btn-ghost !min-h-8 !px-2 text-xs text-[var(--danger)]"
+                  >
+                    해제
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {devicesQuery.isError && (
+          <ErrorBanner
+            message="로그인된 기기를 불러오지 못했어요."
+            onRetry={() => void devicesQuery.refetch()}
+          />
+        )}
+        {/* Active Devices */}
+        {(devicesQuery.data?.items ?? []).filter((d) => d.login_state === "active").length > 0 && (
+          <div className="space-y-2 border-t border-[var(--border)] pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-secondary)]">
+                <Smartphone className="h-3.5 w-3.5" /> 로그인된 기기
+              </h3>
+              {(devicesQuery.data?.items ?? []).filter(
+                (d) => d.login_state === "active" && !d.current,
+              ).length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleRevokeOtherDevices()}
+                  className="sb-btn-ghost !min-h-7 !px-2 text-[11px] text-[var(--danger)]"
+                >
+                  다른 기기 모두 로그아웃
+                </button>
+              )}
+            </div>
+            <div className="divide-y divide-[var(--border)]/70">
+              {(devicesQuery.data?.items ?? [])
+                .filter((d) => d.login_state === "active")
+                .map((dev) => (
+                  <div
+                    key={dev.id}
+                    className="flex items-center justify-between gap-2 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-semibold text-[var(--text)]">
+                          {dev.label}
+                        </span>
+                        {dev.current && <Badge tone="accent">현재 기기</Badge>}
+                      </div>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {dev.platform === "android" ? "Android 앱" : "웹 브라우저"} · 최근 활동{" "}
+                        {formatRelativeKo(dev.last_seen_at)}
+                      </p>
+                    </div>
+                    {!dev.current && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeDevice(dev)}
+                        className="sb-btn-ghost !min-h-8 !px-2 text-xs text-[var(--danger)]"
+                      >
+                        해제
+                      </button>
+                    )}
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between border-t border-[var(--border)] pt-3">
+          <button type="button" onClick={() => void logout()} className="sb-btn-danger text-xs">
+            <LogOut className="h-4 w-4" /> 로그아웃
+          </button>
+          <span className="text-xs text-[var(--text-muted)] tabular-nums">
+            SallimBook {APP_VERSION_LABEL}
+          </span>
+        </div>
+      </section>
+
+      {/* Add Family Person Sheet */}
+      <BottomSheet
+        open={addPersonOpen}
+        onClose={() => setAddPersonOpen(false)}
+        title="가족 구성원 추가"
+      >
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            addPersonMutation.mutate();
+          }}
+          className="space-y-4"
+        >
+          <div className="space-y-1">
+            <label htmlFor="fp-name" className="text-xs font-semibold text-[var(--text-secondary)]">
+              이름 (표시명) *
+            </label>
+            <input
+              id="fp-name"
+              required
+              value={personName}
+              onChange={(e) => setPersonName(e.target.value)}
+              placeholder="예: 첫째, 친정어머니"
+              className="sb-input"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="fp-rel" className="text-xs font-semibold text-[var(--text-secondary)]">
+              관계
+            </label>
+            <select
+              id="fp-rel"
+              value={personRelation}
+              onChange={(e) => setPersonRelation(e.target.value as "child" | "parent" | "other")}
+              className="sb-input"
+            >
+              <option value="child">자녀 (기본 합계 포함)</option>
+              <option value="parent">부모님 (기본 별도 관리)</option>
+              <option value="other">기타 가족</option>
+            </select>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setAddPersonOpen(false)}
+              className="sb-btn-secondary"
+            >
+              취소
+            </button>
+            <button type="submit" disabled={addPersonMutation.disabled} className="sb-btn-primary">
+              추가
+            </button>
+          </div>
+        </form>
+      </BottomSheet>
+
+      <EditPersonSheet
+        person={editingPerson}
+        onClose={() => setEditingPerson(null)}
+        onSaved={() => {
+          setEditingPerson(null);
+          void invalidateFinancial(qc, [["people"]]);
+        }}
+      />
+
+      <ChangePasswordSheet
+        open={passwordOpen}
+        onClose={() => setPasswordOpen(false)}
+        onChanged={() => {
+          setPasswordOpen(false);
+          void qc.invalidateQueries({ queryKey: ["security", "devices"] });
+        }}
+      />
+
+      <RevokeOtherDevicesSheet
+        open={revokeOthersOpen}
+        onClose={() => setRevokeOthersOpen(false)}
+        onRevoked={() => {
+          setRevokeOthersOpen(false);
+          void qc.invalidateQueries({ queryKey: ["security", "devices"] });
+        }}
+      />
+    </div>
+  );
+}

@@ -1,12 +1,13 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Header
+from fastapi import Body, Header, HTTPException, Request
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ConfigDict
 
 from sallimbook.config import Settings
 from sallimbook.core.errors import DomainError
+from sallimbook.core.http import _declared_field_names, _safe_error_location
 from sallimbook.core.types import KrwString
 from sallimbook.main import create_app
 
@@ -118,3 +119,37 @@ def test_required_idempotency_header_preserves_custom_missing_response():
     assert missing.status_code == 400
     assert missing.json()["error"]["code"] == "INVALID_IDEMPOTENCY_KEY"
     assert present.status_code == 200
+
+
+def test_protocol_error_retains_retry_headers_and_drops_internal_context():
+    app = create_app(Settings(environment="test"))
+
+    @app.get("/test-only/retry")
+    def retry():
+        raise HTTPException(
+            429,
+            detail="synthetic-internal",
+            headers={"Retry-After": "30", "X-Internal": "synthetic-internal"},
+        )
+
+    @app.post("/test-only/scalars")
+    def scalar(values: Annotated[list[int], Body()]):
+        return values
+
+    with TestClient(app) as client:
+        response = client.get("/test-only/retry")
+        invalid = client.post("/test-only/scalars", json=["synthetic-invalid"])
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "30"
+    assert "x-internal" not in response.headers and "synthetic-internal" not in response.text
+    assert invalid.status_code == 422 and "synthetic-invalid" not in invalid.text
+    assert invalid.json()["error"]["fields"][0]["field"] == "body"
+
+
+def test_unknown_route_and_unraised_errors_have_no_user_derived_location():
+    assert _declared_field_names(Request({"type": "http"})) == set()
+    assert _safe_error_location(ValueError("synthetic")) == "unknown"
+    try:
+        int("synthetic")
+    except ValueError as error:
+        assert _safe_error_location(error).startswith("test_http_contract.py:")

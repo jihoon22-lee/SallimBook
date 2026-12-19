@@ -82,188 +82,163 @@ export interface CachedEntry {
   queryKey: readonly unknown[];
   data: unknown;
   updatedAt: number;
-  householdId?: string;
+  householdId: string;
+}
+
+// A clear invalidates opens in flight. Transactions already started finish before the
+// clear on the same store. An old completion must never erase a new household's data.
+let cacheEpoch = 0;
+const restrictedFields = new Set([
+  "diagnosis_note",
+  "account_number",
+  "card_number",
+  "policy_number",
+  "cvc",
+  "pan",
+  "csrf_token",
+  "access_token",
+  "refresh_token",
+  "password",
+]);
+function safePayload(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return true;
+  return Object.entries(value).every(
+    ([field, child]) => !restrictedFields.has(field) && safePayload(child),
+  );
+}
+
+async function writeCache(change: (store: IDBObjectStore) => void) {
+  const epoch = cacheEpoch;
+  const db = await openCacheDb();
+  if (!db) return;
+  if (epoch !== cacheEpoch) {
+    db.close();
+    return;
+  }
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      db.close();
+      resolve();
+    };
+    try {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.oncomplete = tx.onabort = tx.onerror = done;
+      change(tx.objectStore(STORE_NAME));
+    } catch {
+      done();
+    }
+  });
 }
 
 export async function saveCachedQuery(
   queryHash: string,
   queryKey: readonly unknown[],
   data: unknown,
-  householdId?: string | null,
+  householdId: string,
 ): Promise<void> {
-  if (!isCacheableQueryKey(queryKey) || !householdId) return;
-  const db = await openCacheDb();
-  if (!db) return;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const store = tx.objectStore(STORE_NAME);
-      const now = Date.now();
-      store.put({ queryKey, data, updatedAt: now, householdId } satisfies CachedEntry, queryHash);
-      store.put({ lastSyncedAt: now, householdId }, META_KEY);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
-      tx.onabort = () => {
-        db.close();
-        resolve();
-      };
-    } catch {
-      db.close();
-      resolve();
-    }
+  if (!householdId || !isCacheableQueryKey(queryKey) || !safePayload(data)) return;
+  return writeCache((store) => {
+    const now = Date.now();
+    store.put({ queryKey, data, updatedAt: now, householdId } satisfies CachedEntry, queryHash);
+    store.put({ lastSyncedAt: now, householdId }, META_KEY);
   });
 }
 
-export async function loadAllCachedQueries(expectedHouseholdId?: string): Promise<{
+type Snapshot = {
   entries: CachedEntry[];
   lastSyncedAt: number | null;
   householdMismatch?: boolean;
-}> {
+};
+
+export async function loadAllCachedQueries(expectedHouseholdId: string): Promise<Snapshot> {
+  const empty: Snapshot = { entries: [], lastSyncedAt: null };
+  if (!expectedHouseholdId) return empty;
+  const epoch = cacheEpoch;
   const db = await openCacheDb();
-  if (!db) return { entries: [], lastSyncedAt: null };
+  if (!db) return empty;
   return new Promise((resolve) => {
+    const done = (result: Snapshot) => {
+      db.close();
+      resolve(epoch === cacheEpoch ? result : empty);
+    };
     try {
       const tx = db.transaction(STORE_NAME, "readonly");
-      const store = tx.objectStore(STORE_NAME);
-      const entries: CachedEntry[] = [];
-      let lastSyncedAt: number | null = null;
-      let storedHouseholdId: string | null = null;
-      const cursorReq = store.openCursor();
-      cursorReq.onsuccess = () => {
-        const cursor = cursorReq.result;
-        if (cursor) {
-          if (cursor.key === META_KEY) {
-            const val = cursor.value as { lastSyncedAt?: number; householdId?: string } | undefined;
-            if (typeof val?.lastSyncedAt === "number") lastSyncedAt = val.lastSyncedAt;
-            if (typeof val?.householdId === "string") storedHouseholdId = val.householdId;
-          } else if (cursor.key === MEMBER_KEY) {
-            const val = cursor.value as OfflineMemberSnapshot | undefined;
-            if (typeof val?.household_id === "string") storedHouseholdId = val.household_id;
-          } else {
-            const val = cursor.value as CachedEntry | undefined;
-            if (val && Array.isArray(val.queryKey) && isCacheableQueryKey(val.queryKey)) {
-              if (
-                !expectedHouseholdId ||
-                !val.householdId ||
-                val.householdId === expectedHouseholdId
-              ) {
-                entries.push(val);
-              }
-            }
-          }
-          cursor.continue();
-        } else {
-          db.close();
-          if (
-            expectedHouseholdId &&
-            storedHouseholdId &&
-            storedHouseholdId !== expectedHouseholdId
-          ) {
-            resolve({ entries: [], lastSyncedAt: null, householdMismatch: true });
+      tx.onabort = () => done(empty);
+      const req = tx.objectStore(STORE_NAME).openCursor();
+      const snapshot: Snapshot = { entries: [], lastSyncedAt: null };
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          done(snapshot);
+          return;
+        }
+        const value = cursor.value;
+        if (cursor.key === META_KEY || cursor.key === MEMBER_KEY) {
+          const id = cursor.key === META_KEY ? value?.householdId : value?.household_id;
+          if (id !== expectedHouseholdId) {
+            done({ ...empty, householdMismatch: true });
             return;
           }
-          resolve({ entries, lastSyncedAt });
+          if (cursor.key === META_KEY && Number.isFinite(value.lastSyncedAt))
+            snapshot.lastSyncedAt = value.lastSyncedAt;
+        } else if (
+          value?.householdId === expectedHouseholdId &&
+          Array.isArray(value.queryKey) &&
+          Number.isFinite(value.updatedAt) &&
+          isCacheableQueryKey(value.queryKey) &&
+          safePayload(value.data)
+        ) {
+          snapshot.entries.push(value);
         }
+        cursor.continue();
       };
-      cursorReq.onerror = () => {
-        db.close();
-        resolve({ entries: [], lastSyncedAt: null });
-      };
+      req.onerror = () => done(empty);
     } catch {
-      db.close();
-      resolve({ entries: [], lastSyncedAt: null });
+      done(empty);
     }
   });
+}
+
+function memberSnapshot(value: OfflineMemberSnapshot | undefined): OfflineMemberSnapshot | null {
+  if (
+    !value ||
+    ![value.household_id, value.user_id, value.member_id, value.display_name].every(
+      (v) => typeof v === "string" && v.length > 0,
+    ) ||
+    (value.role !== "owner" && value.role !== "member")
+  )
+    return null;
+  const { member_id, household_id, user_id, display_name, role } = value;
+  return { member_id, household_id, user_id, display_name, role };
 }
 
 export async function saveOfflineMember(member: OfflineMemberSnapshot): Promise<void> {
-  const db = await openCacheDb();
-  if (!db) return;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).put(
-        {
-          member_id: member.member_id,
-          household_id: member.household_id,
-          user_id: member.user_id,
-          display_name: member.display_name,
-          role: member.role,
-        } satisfies OfflineMemberSnapshot,
-        MEMBER_KEY,
-      );
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
-    } catch {
-      db.close();
-      resolve();
-    }
-  });
+  const safe = memberSnapshot(member);
+  if (safe) await writeCache((store) => store.put(safe, MEMBER_KEY));
 }
-
 export async function loadOfflineMember(): Promise<OfflineMemberSnapshot | null> {
+  const epoch = cacheEpoch;
   const db = await openCacheDb();
   if (!db) return null;
   return new Promise((resolve) => {
+    const done = (member: OfflineMemberSnapshot | null) => {
+      db.close();
+      resolve(epoch === cacheEpoch ? member : null);
+    };
     try {
       const tx = db.transaction(STORE_NAME, "readonly");
+      tx.onabort = () => done(null);
       const req = tx.objectStore(STORE_NAME).get(MEMBER_KEY);
-      req.onsuccess = () => {
-        const val = req.result as OfflineMemberSnapshot | undefined;
-        db.close();
-        resolve(
-          val && typeof val.member_id === "string" && typeof val.display_name === "string"
-            ? val
-            : null,
-        );
-      };
-      req.onerror = () => {
-        db.close();
-        resolve(null);
-      };
+      req.onsuccess = () => done(memberSnapshot(req.result));
+      req.onerror = () => done(null);
     } catch {
-      db.close();
-      resolve(null);
+      done(null);
     }
   });
 }
-
 export async function clearOfflineCache(): Promise<void> {
-  const db = await openCacheDb();
-  if (!db) return;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).clear();
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
-      tx.onabort = () => {
-        db.close();
-        resolve();
-      };
-    } catch {
-      db.close();
-      resolve();
-    }
-  });
+  cacheEpoch++;
+  await writeCache((store) => store.clear());
 }
 
 function subscribeOnline(callback: () => void) {

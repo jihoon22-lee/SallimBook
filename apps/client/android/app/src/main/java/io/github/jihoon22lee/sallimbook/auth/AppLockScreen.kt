@@ -1,5 +1,7 @@
 package io.github.jihoon22lee.sallimbook.auth
 
+import io.github.jihoon22lee.sallimbook.R
+
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.hardware.biometrics.BiometricManager
@@ -14,7 +16,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
-import android.widget.EditText
+import androidx.appcompat.widget.AppCompatEditText
+import androidx.core.view.isVisible
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -60,7 +63,7 @@ internal class AppLockScreen(private val activity: MainActivity) {
     }
 
     private val title = TextView(activity).apply {
-        text = "SallimBook"
+        setText(R.string.app_name)
         textSize = 24f
         setPadding(0, 12.dp(), 0, 8.dp())
         column.addView(this)
@@ -91,7 +94,7 @@ internal class AppLockScreen(private val activity: MainActivity) {
 
     private val unlock = styledButton("생체·기기 인증으로 잠금 해제", true, ::startPrompt)
 
-    private val input = object : EditText(activity) {
+    private val input = object : AppCompatEditText(activity) {
         override fun onTextContextMenuItem(id: Int): Boolean = false
     }.apply {
         hint = "또는 계정 비밀번호 입력"
@@ -121,7 +124,7 @@ internal class AppLockScreen(private val activity: MainActivity) {
     }
 
     private val back = object : OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() { if (curtain.visibility == View.VISIBLE) activity.finish() }
+        override fun handleOnBackPressed() { if (curtain.isVisible) activity.finish() }
     }
 
     private val changed: () -> Unit = {
@@ -244,8 +247,9 @@ internal class AppLockScreen(private val activity: MainActivity) {
 
     private fun passwordUnlock() {
         if (!ready() || gate != null || signal != null || !auth.hasLocalSession()) return
-        val characters = CharArray(input.length()).also { input.text.getChars(0, input.length(), it, 0) }
-        input.text.clear()
+        val editable = input.text ?: return
+        val characters = CharArray(editable.length).also { editable.getChars(0, editable.length, it, 0) }
+        editable.clear()
         if (characters.isEmpty() || characters.size > 1024) { characters.fill('\u0000'); return }
         password = characters
         val request = ForegroundRequest().also { gate = it }
@@ -264,7 +268,7 @@ internal class AppLockScreen(private val activity: MainActivity) {
         } }
     }
 
-    private fun clearInput() { input.text.clear(); password?.fill('\u0000'); password = null }
+    private fun clearInput() { input.text?.clear(); password?.fill('\u0000'); password = null }
     private fun cancelPrompt() {
         handler.removeCallbacks(timeout)
         attempt = null; success = null

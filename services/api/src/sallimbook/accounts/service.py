@@ -21,7 +21,8 @@ from sallimbook.accounts.schemas import (
 from sallimbook.assets import month_service
 from sallimbook.assets.locking import lock_asset_scope
 from sallimbook.assets.models import Asset
-from sallimbook.assets.service import asset_response, prepare_asset
+from sallimbook.assets.schemas import AssetPatch
+from sallimbook.assets.service import asset_response, prepare_asset, prepare_asset_update
 from sallimbook.core.audit import record_event
 from sallimbook.core.authorization import (
     Principal,
@@ -257,13 +258,25 @@ def update_account(
     *,
     request_id: str | None = None,
 ) -> AccountResponse:
+    if payload.asset is not None:
+        lock_asset_scope(session, principal)
     account, asset = _account_and_asset(session, principal, account_id, lock=True)
     require_version(account, if_match)
+    if payload.asset is not None:
+        require_version(asset, f'"{payload.asset.version}"')
+        prepare_asset_update(
+            session,
+            principal,
+            asset,
+            AssetPatch(**payload.asset.model_dump(exclude={"version"})),
+            editing_account=True,
+        )
+        account.updated_at = identity.utcnow()
     _validate_dates(
         payload.opened_on if "opened_on" in payload.model_fields_set else account.opened_on, asset
     )
     previous = account.version
-    for name in payload.model_fields_set - {"account_number", "contributed_krw"}:
+    for name in payload.model_fields_set - {"account_number", "contributed_krw", "asset"}:
         setattr(account, name, getattr(payload, name))
     if "contributed_krw" in payload.model_fields_set:
         account.contributed_krw = (

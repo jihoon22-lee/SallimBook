@@ -13,7 +13,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
 from uuid import uuid4
 
 from alembic import command
@@ -41,12 +40,13 @@ def run_synthetic(admin_url, temporary):
     from sallimbook.config import Settings
     from sallimbook.core.database import make_engine
     from sallimbook.core.http import install_http_contract
-    from sallimbook.documents import service as document_service
     from sallimbook.documents.router import router as document_router
+    from sallimbook.documents.validation import validate_document
     from sallimbook.identity import service as identity
     from sallimbook.identity.schemas import LoginRequest
     from test_accounts import create_account, make_actor, write_keyring
-    from test_documents import CONTENT, pending, upload
+    from test_document_uploads import pending_image, synthetic_image
+    from test_documents import upload
     from test_income import headers
 
     parsed = make_url(admin_url)
@@ -107,13 +107,13 @@ def run_synthetic(admin_url, temporary):
                 result.include_router(router)
             return result
 
-        with (
-            TestClient(app(source, documents)) as client,
-            patch.object(document_service, "validate_document", return_value=None),
-        ):
+        with TestClient(app(source, documents)) as client:
             create_account(client, first)
-            row = pending(client, first)
-            assert upload(client, first, row).status_code == 200
+            original = synthetic_image("PNG")
+            cleaned = validate_document(original, "image/png").cleaned_bytes
+            assert len(cleaned) != len(original)
+            row = pending_image(client, first, original, "image/png")
+            assert upload(client, first, row, content=original).status_code == 200
             created_card = client.post(
                 "/api/v1/cards",
                 json={
@@ -219,7 +219,7 @@ def run_synthetic(admin_url, temporary):
             writer.execute("SELECT pg_advisory_unlock(%s)", (backup.STORAGE_BARRIER,))
             receipt = future.result(timeout=60)
         archive = destination / receipt["file"]
-        assert CONTENT not in archive.read_bytes()
+        assert cleaned not in archive.read_bytes()
         assert list(destination.glob("*.partial")) == []
         assert len(list(destination.glob("*.complete.json"))) == 1
         # A relation-only guard misses routines, types, extensions, event triggers
@@ -374,6 +374,11 @@ def run_synthetic(admin_url, temporary):
                         replace(actor, token=result.token, principal=principal)
                     )
             first, partner = new_actors
+            for member in (first, partner):
+                retrieved = client.get(
+                    f"/api/v1/documents/{row['id']}/download", headers=member.headers
+                )
+                assert retrieved.status_code == 200 and retrieved.content == cleaned
         result = recovery.verify(target_service, restored, keyring, evidence)
         assert (
             result["status"] == "ready-for-operator-review"

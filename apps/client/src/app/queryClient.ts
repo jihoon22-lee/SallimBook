@@ -5,7 +5,8 @@ import {
   loadAllCachedQueries,
   saveCachedQuery,
 } from "../platform/offlineCache";
-import { toApiError } from "../platform/api";
+import { setCachedSession, writeAttempts } from "../platform/writePolicy";
+import { requireOnlineWrite, toApiError } from "../platform/api";
 
 let lastSyncedAtValue: number | null = null;
 const syncListeners = new Set<() => void>();
@@ -26,6 +27,7 @@ function setLastSyncedAt(ts: number | null) {
 
 export const queryClient = new QueryClient({
   mutationCache: new MutationCache({
+    onMutate: requireOnlineWrite,
     onError(error) {
       const err = toApiError(error);
       if (err.status === 409) {
@@ -35,6 +37,8 @@ export const queryClient = new QueryClient({
     },
   }),
   defaultOptions: {
+    // Run the guard immediately, including while offline. Never queue a write for reconnect.
+    mutations: { networkMode: "always", retry: false },
     queries: {
       staleTime: 30_000,
       gcTime: 1000 * 60 * 60 * 24,
@@ -68,7 +72,6 @@ queryClient.getQueryCache().subscribe((event) => {
     event.action.type === "success" &&
     isCacheableQueryKey(event.query.queryKey)
   ) {
-    const gen = cacheGeneration;
     const householdId = activeHouseholdId;
     const now = Date.now();
     setLastSyncedAt(now);
@@ -77,40 +80,40 @@ queryClient.getQueryCache().subscribe((event) => {
       event.query.queryKey,
       event.query.state.data,
       householdId,
-    ).then(() => {
-      if (gen !== cacheGeneration) {
-        void clearOfflineCache();
-      }
-    });
+    );
   }
 });
 
 let hydratedForHousehold: string | null = null;
 
-export async function hydrateOfflineCache(expectedHouseholdId?: string): Promise<void> {
-  if (expectedHouseholdId) {
-    activeHouseholdId = expectedHouseholdId;
-  }
-  const targetHousehold = expectedHouseholdId ?? activeHouseholdId;
+export async function hydrateOfflineCache(targetHousehold: string): Promise<void> {
+  if (!targetHousehold) throw new Error("가계 정보를 확인해 주세요.");
+  if (activeHouseholdId && activeHouseholdId !== targetHousehold) await resetAllClientCaches();
+  activeHouseholdId = targetHousehold;
   if (targetHousehold && hydratedForHousehold === targetHousehold) return;
   const gen = cacheGeneration;
-  const { entries, lastSyncedAt, householdMismatch } = await loadAllCachedQueries(
-    targetHousehold ?? undefined,
-  );
+  const { entries, lastSyncedAt, householdMismatch } = await loadAllCachedQueries(targetHousehold);
   if (gen !== cacheGeneration) return;
   if (householdMismatch) {
     await clearOfflineCache();
-    hydratedForHousehold = targetHousehold ?? null;
+    hydratedForHousehold = targetHousehold;
     setLastSyncedAt(null);
     return;
   }
-  hydratedForHousehold = targetHousehold ?? null;
+  hydratedForHousehold = targetHousehold;
   if (lastSyncedAt) setLastSyncedAt(lastSyncedAt);
   hydrating = true;
   try {
     for (const entry of entries) {
       if (!queryClient.getQueryData(entry.queryKey)) {
         queryClient.setQueryData(entry.queryKey, entry.data, { updatedAt: entry.updatedAt });
+        // IndexedDB retains the last successful read, not invalidations caused by later edits.
+        // Display it immediately but always revalidate when the query is next observed online.
+        void queryClient.invalidateQueries({
+          queryKey: entry.queryKey,
+          exact: true,
+          refetchType: "none",
+        });
       }
     }
   } finally {
@@ -120,6 +123,8 @@ export async function hydrateOfflineCache(expectedHouseholdId?: string): Promise
 
 export async function resetAllClientCaches(): Promise<void> {
   cacheGeneration += 1;
+  setCachedSession(false);
+  writeAttempts.clear();
   activeHouseholdId = null;
   hydratedForHousehold = null;
   await queryClient.cancelQueries();

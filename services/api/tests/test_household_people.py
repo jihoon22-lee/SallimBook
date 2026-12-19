@@ -179,9 +179,8 @@ def test_family_insurance_legacy_guard_and_archived_history(app, actors, db_engi
         } == {person}
 
 
-@pytest.mark.skip(reason="Legacy native audit filter removed in v2")
 @pytest.mark.database
-def test_legacy_audit_filters_before_pagination_and_binds_cursor(app, actors):
+def test_v2_audit_filters_before_pagination_and_binds_cursor(app, actors):
     app.include_router(router)
     app.include_router(audit_router)
     first, _, _ = actors
@@ -190,11 +189,13 @@ def test_legacy_audit_filters_before_pagination_and_binds_cursor(app, actors):
             family(client, first)
             result = client.post(INS + "/cases", json=case_payload(first), headers=current(first))
             assert result.status_code == 201
-        page = client.get("/api/v1/audit-events?limit=2", headers=first.headers)
+        page = client.get(
+            "/api/v1/audit-events?limit=2&entity_type=insurance_case", headers=first.headers
+        )
         assert page.status_code == 200, page.text
         data = page.json()
         assert len(data["items"]) == 2 and data["next_cursor"]
-        assert all(row["entity_type"] != "household_person" for row in data["items"])
+        assert all(row["entity_type"] == "insurance_case" for row in data["items"])
         assert (
             client.get(
                 "/api/v1/audit-events",
@@ -225,7 +226,7 @@ def test_replay_after_edit_returns_original_reference(app, actors):
         assert client.post(BASE, json=payload, headers=headers).json() == created
 
 
-@pytest.mark.skip(reason="0029_v2_overhaul is a one-way v2 schema upgrade")
+@pytest.mark.parametrize("db_engine", ["0028_dashboard_inputs"], indirect=True)
 @pytest.mark.database
 def test_migration_preserves_immutable_revisions_backfills_revoked_and_refuses_family_downgrade(
     app, actors, db_engine
@@ -273,7 +274,7 @@ def test_migration_preserves_immutable_revisions_backfills_revoked_and_refuses_f
                 text("UPDATE household_members SET status='revoked' WHERE id=:id"),
                 {"id": spouse.member_id},
             )
-        migrate("upgrade", "head")
+        migrate("upgrade", "0028_dashboard_inputs")
         with Session(db_engine) as session:
             assert session.get(HouseholdPerson, spouse.member_id).member_id == spouse.member_id
             assert (
@@ -307,3 +308,5 @@ def test_migration_preserves_immutable_revisions_backfills_revoked_and_refuses_f
                 )
                 == 1
             )
+        migrate("upgrade", "head")
+        assert len(client.get(BASE, headers=current(first)).json()["items"]) == 3

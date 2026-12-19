@@ -2120,6 +2120,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/insurance/cases/{case_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Case Workspace
+         * @description One read-only snapshot. Each cursor continues at its existing collection route.
+         */
+        get: operations["insuranceCaseWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/insurance/claims": {
         parameters: {
             query?: never;
@@ -3079,6 +3099,20 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AccountAssetPatch
+         * @description Only the linked asset's metadata is editable on the account sheet.
+         */
+        AccountAssetPatch: {
+            inclusion_status: components["schemas"]["InclusionStatus"];
+            /** Name */
+            name: string;
+            /** Owner Member Id */
+            owner_member_id: string | null;
+            ownership_kind: components["schemas"]["OwnershipKind"];
+            /** Version */
+            version: number;
+        };
         /** AccountCreate */
         AccountCreate: {
             /** Account Number */
@@ -3114,6 +3148,8 @@ export interface components {
             account_number?: string | null;
             /** Account Type */
             account_type?: components["schemas"]["AccountType"];
+            /** Asset */
+            asset?: components["schemas"]["AccountAssetPatch"];
             /** Contributed As Of */
             contributed_as_of?: string | null;
             /** Contributed Krw */
@@ -4420,6 +4456,19 @@ export interface components {
         };
         /** @enum {string} */
         CardType: "credit" | "debit";
+        /** CaseFollowUp */
+        CaseFollowUp: {
+            /** Below Decision Count */
+            below_decision_count: number;
+            /** Documents Required Count */
+            documents_required_count: number;
+            /** Insurance Returned Krw */
+            insurance_returned_krw: string;
+            /** Reviewing Count */
+            reviewing_count: number;
+            /** Unlinked Expense Count */
+            unlinked_expense_count: number;
+        };
         /** CaseHistoryResponse */
         CaseHistoryResponse: {
             /** Items */
@@ -4468,6 +4517,7 @@ export interface components {
             /** End On */
             end_on: string | null;
             financial_state: components["schemas"]["FinancialState"];
+            follow_up: components["schemas"]["CaseFollowUp"];
             /**
              * Household Id
              * Format: uuid
@@ -4667,6 +4717,15 @@ export interface components {
             net_medical_krw: string;
             /** Net Received Krw */
             net_received_krw: string;
+        };
+        /** CaseWorkspaceResponse */
+        CaseWorkspaceResponse: {
+            case: components["schemas"]["CaseResponse"];
+            claims: components["schemas"]["ClaimListResponse"];
+            expenses: components["schemas"]["ExpenseListResponse"];
+            nodes: components["schemas"]["MedicalNodeListResponse"];
+            payouts: components["schemas"]["PayoutListResponse"];
+            summary: components["schemas"]["CaseSummaryResponse"];
         };
         /** @enum {string} */
         CashKind: "salary" | "bonus" | "other_income" | "income_return" | "insurance_receipt" | "insurance_return" | "medical_payment" | "medical_refund" | "fixed_payment";
@@ -7149,6 +7208,11 @@ export interface components {
             default_as_of_date?: string | null;
             /** Items */
             items: components["schemas"]["MonthBatchValueItem"][];
+            /**
+             * Revision Id
+             * @description Required with If-Match when editing an existing month.
+             */
+            revision_id?: string | null;
         };
         /** MonthBatchValueItem */
         MonthBatchValueItem: {
@@ -7821,6 +7885,7 @@ export interface components {
         OverviewHolding: {
             /** Account Id */
             account_id: string | null;
+            amount_basis: components["schemas"]["AmountBasis"];
             /** As Of Date */
             as_of_date: string | null;
             /**
@@ -7832,8 +7897,12 @@ export interface components {
             basis_month: string | null;
             category: components["schemas"]["AssetCategory"];
             group: components["schemas"]["HoldingGroup"];
+            /** Household Share */
+            household_share: string;
             /** Included */
             included: boolean;
+            /** Input Amount Krw */
+            input_amount_krw: string | null;
             kind: components["schemas"]["AssetKind"];
             /** Name */
             name: string;
@@ -7870,6 +7939,8 @@ export interface components {
              * @constant
              */
             account_withdrawal_total_available: false;
+            /** Active Card Count */
+            active_card_count: number;
             /**
              * As Of Date
              * Format: date
@@ -7885,6 +7956,8 @@ export interface components {
              */
             coverage: "registered_recurring_only";
             obligations: components["schemas"]["LinkedObligationPage"];
+            /** Plan Count */
+            plan_count: number;
             /** Requires Confirmation */
             requires_confirmation: boolean;
             /**
@@ -8031,6 +8104,11 @@ export interface components {
         PayoutListItem: {
             /** Allocation Count */
             allocation_count: number;
+            /**
+             * Case Amount Krw
+             * @description 사건 필터로 조회한 경우 이 사건에 배분된 원수령액
+             */
+            case_amount_krw?: string | null;
             cash: components["schemas"]["CashResponse"];
             /** Correction Of Id */
             correction_of_id: string | null;
@@ -8084,6 +8162,11 @@ export interface components {
             allocation_count: number;
             /** Allocations */
             allocations: components["schemas"]["AllocationResponse"][];
+            /**
+             * Case Amount Krw
+             * @description 사건 필터로 조회한 경우 이 사건에 배분된 원수령액
+             */
+            case_amount_krw?: string | null;
             cash: components["schemas"]["CashResponse"];
             /** Correction Of Id */
             correction_of_id: string | null;
@@ -8219,6 +8302,10 @@ export interface components {
             card_id: string | null;
             /** Category */
             category: string;
+            /** Check Id */
+            check_id: string | null;
+            /** Check Version */
+            check_version: number | null;
             /** Checked */
             checked: boolean;
             /** Checked By Member Id */
@@ -8417,6 +8504,8 @@ export interface components {
         };
         /** PlanPaidCheckInput */
         PlanPaidCheckInput: {
+            /** Check Id */
+            check_id?: string | null;
             /** Month */
             month: string;
             /** Paid On */
@@ -8424,6 +8513,10 @@ export interface components {
         };
         /** PlanPaidCheckResponse */
         PlanPaidCheckResponse: {
+            /** Check Id */
+            check_id: string | null;
+            /** Check Version */
+            check_version: number | null;
             /** Checked */
             checked: boolean;
             /** Checked By Member Id */
@@ -10012,7 +10105,9 @@ export interface operations {
     createAccount: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -11838,7 +11933,9 @@ export interface operations {
     createAppliance: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -13710,7 +13807,9 @@ export interface operations {
     createAsset: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -16969,7 +17068,9 @@ export interface operations {
     createCard: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18810,7 +18911,9 @@ export interface operations {
     createConsumable: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -22188,7 +22291,10 @@ export interface operations {
     checkExpensePlanPaid: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+                "If-Match"?: string | null;
+            };
             path: {
                 plan_id: string;
             };
@@ -22296,8 +22402,12 @@ export interface operations {
         parameters: {
             query: {
                 month: string;
+                check_id: string;
             };
-            header?: never;
+            header: {
+                "If-Match": string;
+                "Idempotency-Key": string;
+            };
             path: {
                 plan_id: string;
             };
@@ -23050,6 +23160,8 @@ export interface operations {
             query: {
                 to: string;
                 months?: number;
+                ownership_kind?: components["schemas"]["OwnershipKind"] | null;
+                owner_member_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -25923,6 +26035,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "Idempotency-Key"?: string | null;
                 /** @description 가족 선택과 전체 감사 이력을 지원하는 클라이언트는 1. 권한 증명이 아닙니다. */
                 "X-SallimBook-People"?: string | null;
             };
@@ -27228,6 +27341,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CaseSummaryResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    insuranceCaseWorkspace: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseWorkspaceResponse"];
                 };
             };
             /** @description Bad Request */
@@ -30480,6 +30698,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "Idempotency-Key"?: string | null;
                 /** @description 가족 선택과 전체 감사 이력을 지원하는 클라이언트는 1. 권한 증명이 아닙니다. */
                 "X-SallimBook-People"?: string | null;
             };

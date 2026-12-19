@@ -1,0 +1,580 @@
+// Run via services/api/tests/browser_contract.py. Browser requests are served by the
+// production bundle and the actual FastAPI router. Only transport failures are injected.
+import { Buffer } from "node:buffer";
+import process from "node:process";
+import { URL } from "node:url";
+import { chromium, devices, expect } from "@playwright/test";
+import { createInterface } from "node:readline";
+import { join, resolve, sep } from "node:path";
+import { randomUUID } from "node:crypto";
+import { vector } from "../fixtures.mjs";
+
+const { ids, device, scenario, month, origin } = JSON.parse(process.env.SALLIMBOOK_BROWSER_SETUP);
+const dist = resolve(process.env.SALLIMBOOK_TEST_WEB_DIST);
+const input = createInterface({ input: process.stdin });
+const pending = new Map();
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
+let serial = 0;
+let stage = "open";
+let failOneWorkspace = false;
+let loseOneIncome = false;
+const incomeAttempts = new Set();
+const trace = [];
+const errors = [];
+input.on("line", (line) => {
+  const response = JSON.parse(line);
+  pending.get(response.id)?.(response);
+  pending.delete(response.id);
+});
+const request = (options) =>
+  new Promise((complete) => {
+    const id = ++serial;
+    pending.set(id, complete);
+    send({ id, ...options });
+  });
+
+async function handle(route) {
+  const req = route.request();
+  const u = new URL(req.url());
+  if (u.origin !== origin) return route.abort();
+  if (!u.pathname.startsWith("/api/v1/")) {
+    const file = u.pathname.startsWith("/assets/")
+      ? resolve(dist, "." + u.pathname)
+      : join(dist, "index.html");
+    if (!file.startsWith(dist + sep)) return route.abort();
+    return route.fulfill({ path: file });
+  }
+  const method = req.method();
+  const headers = Object.fromEntries(
+    Object.entries(req.headers()).filter(([key]) =>
+      [
+        "content-type",
+        "x-csrf-token",
+        "idempotency-key",
+        "if-match",
+        "x-sallimbook-people",
+      ].includes(key),
+    ),
+  );
+  if (failOneWorkspace && u.pathname.endsWith("/workspace")) {
+    failOneWorkspace = false;
+    return route.fulfill({
+      status: 503,
+      json: { error: { code: "DATABASE_UNAVAILABLE", message: "합성 일시 오류" } },
+    });
+  }
+  const url = u.pathname + u.search;
+  const binary =
+    method === "PUT" && u.pathname.endsWith("/content")
+      ? req.postDataBuffer()?.toString("base64")
+      : undefined;
+  const result = await request({
+    url,
+    method,
+    headers,
+    body: binary ? undefined : req.postData(),
+    binary,
+  });
+  trace.push({ path: u.pathname, method, status: result.status });
+  if (u.pathname.endsWith("/income") && method === "POST") {
+    incomeAttempts.add(headers["idempotency-key"]);
+    if (loseOneIncome) {
+      loseOneIncome = false;
+      // The server already committed. Lose only the browser's response.
+      return route.abort("failed");
+    }
+  }
+  return route.fulfill({
+    status: result.status,
+    contentType: "application/json",
+    body: result.body,
+  });
+}
+
+const browser = await chromium.launch();
+const page = await browser.newPage({
+  ...devices[device],
+  timezoneId: "Asia/Seoul",
+  locale: "ko-KR",
+});
+page.setDefaultTimeout(16000);
+page.on("pageerror", () => errors.push(stage));
+// A successful mutation can start several background refetches. Keep the
+// Python pipe open until each request already sent has consumed its reply.
+const routes = new Set();
+let finishing = false;
+await page.route("**/*", async (route) => {
+  if (finishing) return route.abort();
+  const task = handle(route);
+  routes.add(task);
+  try {
+    await task;
+  } catch {
+    errors.push(stage);
+    await route.abort();
+  } finally {
+    routes.delete(task);
+  }
+});
+const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
+const goto = (path) => page.goto(origin + path);
+const visible = (text) =>
+  page
+    .getByText(text, { exact: typeof text === "string" })
+    .first()
+    .waitFor();
+const save = async (name, path, status = 200) => {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.request().method() !== "GET" && new URL(r.url()).pathname.endsWith(path),
+    ),
+    button(name).click(),
+  ]);
+  expect(response.status()).toBe(status);
+  return response;
+};
+
+async function login() {
+  stage = "login";
+  await goto("/login");
+  // Python substitutes the temporary test identity at the transport boundary.
+  await page.locator("#login-email").fill("synthetic");
+  await page.locator("#login-password").fill(randomUUID());
+  await page.locator("form button[type=submit]").click();
+  await visible("우리 집 순자산");
+  stage = "first login cache";
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            new Promise((done, reject) => {
+              const req = globalThis.indexedDB.open("sallimbook_readonly_cache_v2");
+              req.onerror = () => reject();
+              req.onsuccess = () => {
+                const db = req.result;
+                const keys = db.transaction("queries").objectStore("queries").getAllKeys();
+                keys.onsuccess = () => {
+                  db.close();
+                  done(keys.result.filter((k) => k.startsWith("[")).map((k) => JSON.parse(k)[0]));
+                };
+                keys.onerror = () => reject();
+              };
+            }),
+        ),
+      { timeout: 15000 },
+    )
+    .toEqual(expect.arrayContaining(["overview", "people", "trends"]));
+}
+
+async function balances() {
+  const house = vector("T-03");
+  stage = "household share";
+  await goto("/assets?tab=monthly");
+  const amount = page.getByLabel("합성 주택 금액 (원)");
+  await amount.fill(house.inputs.valuation_krw);
+  await expect(page.getByText("실시간 예상 순자산").locator("..")).toContainText("300,000,000원");
+  const first = await (await save("이 달 마감", "/batch-values")).json();
+  expect(first.state).toBe("draft");
+  await visible(/작성본을 저장했어요.*미입력 1건/);
+  stage = "draft conflict";
+  await amount.fill(house.inputs.valuation_krw);
+  await page.getByLabel("합성 대출 금액 (원)").fill("0");
+  const reply = await request({
+    partner: true,
+    url: "/api/v1/asset-months/" + month + "/batch-values",
+    version: '"' + first.version + '"',
+    body: {
+      revision_id: first.revision_id,
+      items: [{ asset_id: ids.house, input_amount_krw: "400000000" }],
+    },
+  });
+  expect(reply.status).toBe(200);
+  await save("이 달 마감", "/batch-values", 409);
+  await visible(/최신 400,000,000원.*내 입력 600,000,000원/);
+  await button("합성 대출 최신값 사용").click();
+  await expect(amount).toHaveValue("600,000,000");
+  await expect(page.getByLabel("합성 대출 금액 (원)")).toHaveValue("");
+  await button("내 입력 유지 후 검토").click();
+  await page.getByLabel("합성 대출 금액 (원)").fill("0");
+  stage = "review and confirm";
+  const second = await (await save("이 달 마감", "/batch-values")).json();
+  expect(second.state).toBe("confirmed");
+  expect(second.totals.net_assets_krw).toBe(house.expected.household_total_krw);
+  stage = "new asset does not reopen a confirmed month";
+  await goto("/assets");
+  await button("부동산·대출·기타 자산 추가").click();
+  await page.locator("#ast-name").fill("마감 후 합성 자산");
+  await page.locator("#ast-bal").fill("777");
+  const start = trace.length;
+  await save("저장", "/assets", 201);
+  await visible(/마감된 달의 잔액은 월말 업데이트에서 정정/);
+  expect(trace.slice(start).some((r) => r.path.endsWith("/batch-values"))).toBe(false);
+}
+
+async function cashflow() {
+  stage = "current plan total";
+  await goto("/living?tab=plans");
+  await expect(page.getByText(/기준 월 환산 합계/).locator("..")).toContainText("30,000원");
+  await visible(/월 환산 불가 1건.*적용 예정 1건/);
+  stage = "offline writes";
+  await goto("/living?tab=calendar");
+  const pay = button(/합성 관리비/);
+  await pay.waitFor();
+  await page.context().setOffline(true);
+  await visible(/오프라인 읽기 전용/);
+  await expect(pay).toBeDisabled();
+  await page.context().setOffline(false);
+  await expect(pay).toBeEnabled();
+  expect(trace.some((r) => r.method === "POST" && r.path.endsWith("/paid-check"))).toBe(false);
+  stage = "paid and unchecked";
+  await save(/합성 관리비/, "/paid-check");
+  await visible("합성 관리비 납부 완료!");
+  await expect(pay).toHaveAttribute("aria-pressed", "true");
+  await save(/합성 관리비/, "/paid-check", 204);
+  stage = "101 income rows";
+  await goto("/living?tab=income");
+  await visible("1,010,000원");
+  expect(trace.filter((r) => r.path.endsWith("/income") && r.method === "GET").length).toBe(2);
+  await button("수입 기록").click();
+  await page.locator("#inc-label").fill("합성 추가 수입");
+  await page.locator("#inc-amt").fill("100000");
+  stage = "confirm monthly and daily income overlap";
+  await save("저장", "/income", 409);
+  await button("중복 확인 · 저장").waitFor();
+  stage = "changed income form requires a fresh acknowledgement";
+  await page.locator("#inc-label").fill("수정된 합성 추가 수입");
+  await expect(button("중복 확인 · 저장")).toHaveCount(0);
+  await save("저장", "/income", 409);
+  await button("중복 확인 · 저장").waitFor();
+  incomeAttempts.clear();
+  stage = "lost income response";
+  loseOneIncome = true;
+  await Promise.all([
+    page.waitForEvent("requestfailed", (r) => r.url().endsWith("/income")),
+    button("중복 확인 · 저장").click(),
+  ]);
+  await save("중복 확인 · 저장", "/income", 201);
+  expect(incomeAttempts.size).toBe(1);
+  await visible("1,110,000원");
+}
+
+async function connections() {
+  stage = "account with linked asset";
+  await goto("/assets");
+  await button(/계좌번호 미등록/)
+    .first()
+    .click();
+  await page.locator("#eacc-inst").fill("수정된 은행");
+  await page.locator("#eacc-name").fill("수정된 통장");
+  await save("저장", "/accounts/" + ids.account);
+  expect(trace.filter((r) => r.method === "PATCH").length).toBe(1);
+  for (const cadence of ["매월", "매년"]) {
+    stage = "preserve " + cadence;
+    await goto("/living?tab=plans");
+    await button("합성 " + cadence + " 수정").click();
+    await page.locator("#eep-amt").fill("101000");
+    const resp = await Promise.all([
+      page.waitForResponse(
+        (r) => r.request().method() === "PATCH" && r.url().includes("/expense-plans/"),
+      ),
+      button("저장").click(),
+    ]);
+    expect(resp[0].status()).toBe(200);
+    expect(resp[0].request().postDataJSON().anchor_date).toBe("2025-01-25");
+  }
+  stage = "days to monthly";
+  await goto("/living?tab=plans");
+  await button("지출 계획 추가").click();
+  await page.locator("#ep-title").fill("합성 주기 변경");
+  await page.locator("#ep-amt").fill("140000");
+  await page.locator("#ep-freq").selectOption("days");
+  await page.locator("#ep-day").fill("14");
+  await page.locator("#ep-freq").selectOption("monthly");
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.request().method() === "POST" && r.url().endsWith("/expense-plans"),
+    ),
+    page.locator("form button[type=submit]").last().click(),
+  ]);
+  expect(created.status()).toBe(201);
+  expect(created.request().postDataJSON().interval_count).toBe(1);
+  stage = "settlement account";
+  await goto("/living?tab=cards");
+  await button(/합성 교통카드/).click();
+  await button("정보 수정").click();
+  await page.getByRole("combobox", { name: "결제계좌" }).selectOption("account:" + ids.account);
+  await save("저장", "/cards/" + ids.card);
+  await visible("카드 기본 정보를 수정했어요.");
+  stage = "switch preview and application";
+  await button("정보 수정").click();
+  await button("사용 종료").click();
+  await page.getByLabel("변경할 결제수단").selectOption("account:" + ids.account);
+  await save("합성 보험료 변경 적용", "/expense-plan-payment-switch/" + ids.linked);
+  stage = "premium link";
+  await goto("/insurance?tab=policies");
+  await page.getByText("보험료 지출 계획 연결", { exact: true }).click();
+  await page.getByLabel("보험료로 납부하는 계획").selectOption(ids.linked);
+  await save("연결", "/premium-links", 201);
+  await visible(/월 보험료 30,000원/);
+}
+
+async function insurance() {
+  const route = "/insurance/cases/" + ids.first;
+  stage = "server error must not look empty";
+  failOneWorkspace = true;
+  await goto(route);
+  await button("다시 시도").click();
+  await visible("진료·약국 내역 (1건)");
+  stage = "receipt correction";
+  await button("의료비 정정·취소").click();
+  await page.locator("#ex-prov").fill("수정된 기관");
+  await save("정정 저장", "/correct", 201);
+  await visible("의료비 기록을 정정했어요.");
+  await goto(route);
+  stage = "medical refund";
+  await button("환불").click();
+  await page.getByLabel("의료비 환불 금액 (원)").fill("10000");
+  await save("의료비 환불 저장", "/refunds", 201);
+  await visible("40,000원");
+  stage = "multi-case direct payout";
+  await button("청구 없이 보험금 수령").click();
+  const split = vector("T-18");
+  await page.locator("#po-amt").fill(split.inputs.receipt_krw);
+  await button("사건·지급 유형 추가").click();
+  await page.getByLabel("배분액 1 (원)").fill(split.inputs.allocations[0].amount_krw);
+  await page.getByLabel("배분할 사건").selectOption(ids.second);
+  await page.getByRole("combobox", { name: "지급 유형" }).last().selectOption("fixed");
+  await expect(button("수령 완료 저장")).toBeDisabled();
+  await page.getByLabel("배분액 2 (원)").fill(split.inputs.allocations[1].amount_krw);
+  await save("수령 완료 저장", "/payouts", 201);
+  await visible("+300,000원");
+  await visible(/원입금 500,000원/);
+  stage = "correct split payout without losing allocations";
+  await button("수령 보험금 정정·취소").click();
+  await page.locator("#epo-alloc-1").waitFor();
+  await page.locator("#epo-note").fill("합성 정정");
+  await save("정정 저장", "/correct", 201);
+  await visible("보험금 수령 기록을 정정했어요.");
+  await page.waitForLoadState("networkidle");
+  stage = "allocation return";
+  await button("반환").click();
+  await page.getByLabel("보험사 반환 금액 (원)").fill("20000");
+  await save("보험사 반환 저장", "/returns", 201);
+  await visible("280,000원");
+  stage = "second case initial requests";
+  await page.waitForLoadState("networkidle");
+  const count = trace.length;
+  await goto("/insurance/cases/" + ids.second);
+  await visible("+200,000원");
+  await visible("200,000원");
+  await page.waitForLoadState("networkidle");
+  stage = "case detail requests " + (trace.length - count);
+  expect(trace.length - count).toBeLessThanOrEqual(6);
+  stage = "household review and insurance follow-up";
+  const start = trace.length;
+  await goto("/more/review");
+  await visible("가계 데이터 점검");
+  stage = "household review missing amount panel";
+  await visible(/금액 업데이트/);
+  await page.getByRole("link", { name: "보험 미정산·반환 확인" }).click();
+  await expect(button(/미정산·반환 확인/)).toHaveAttribute("aria-pressed", "true");
+  stage = "insurance allocation return in case list";
+  await visible("반환 20,000원");
+  stage = "unlinked cost remaining after partial refund";
+  await visible("청구 미연결 1건");
+  expect(trace.slice(start).some((r) => r.path.endsWith("/insurance/cases"))).toBe(true);
+  expect(trace.slice(start).every((r) => r.method === "GET")).toBe(true);
+  stage = "partner edit must not silently advance the case editor version";
+  const caseUrl = "/api/v1/insurance/cases/" + ids.first;
+  const [detail] = await Promise.all([
+    page.waitForResponse((r) => new URL(r.url()).pathname === caseUrl),
+    button("합성 사건 A 수정").click(),
+  ]);
+  await expect(button("저장")).toBeEnabled();
+  await page.locator("#eic-title").fill("내 합성 수정");
+  const reply = await request({
+    partner: true,
+    url: caseUrl,
+    version: '"' + (await detail.json()).version + '"',
+    body: { title: "배우자의 합성 수정", reason: "합성 동시 수정" },
+  });
+  expect(reply.status).toBe(200);
+  await save("저장", caseUrl, 409);
+  await visible(/사건이 변경됐어요/);
+  await expect(page.locator("#eic-title")).toHaveValue("내 합성 수정");
+  await expect(button("저장")).toBeDisabled();
+}
+
+async function homecare() {
+  stage = "90-day purchase window";
+  await goto("/homecare?tab=orders");
+  await visible(/90일 내 부족 예상 소모품 \(5\)/);
+  await expect(button("구매 예정·주문 중")).toBeDisabled();
+  await expect(button(/구매 예정 담기/)).toHaveCount(4);
+  stage = "replacement and undo";
+  await goto("/homecare");
+  const row = page.getByText(/합성 공기청정기.*합성 여분/).first();
+  const action = row
+    .locator("xpath=ancestor::*[.//button[contains(.,'지금 교체 완료')]][1]")
+    .getByRole("button", { name: "지금 교체 완료" })
+    .first();
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.url().endsWith("/replacements") && r.request().method() === "POST",
+    ),
+    action.click(),
+  ]);
+  const body = await created.json();
+  expect(body.id).not.toBe(body.replacement_id);
+  await save("되돌리기", "/" + body.replacement_id + "/cancel");
+}
+
+async function family() {
+  stage = "family member creation";
+  await goto("/settings");
+  await button("가족 추가").click();
+  await page.locator("#fp-name").fill("합성 부모님");
+  await page.locator("#fp-rel").selectOption("parent");
+  const person = await (await save("추가", "/household/people", 201)).json();
+  stage = "family name change";
+  await button("합성 부모님 수정").click();
+  await page.locator("#efp-name").fill("변경한 합성 부모님");
+  await save("저장", "/people/" + person.id);
+  await visible("가족 구성원 정보를 수정했어요.");
+  stage = "parent asset is excluded by default";
+  await goto("/assets");
+  await button("부동산·대출·기타 자산 추가").click();
+  await page.locator("#ast-name").fill("합성 부모님 자산");
+  await page.locator("#ast-owner").selectOption(person.id);
+  await expect(page.getByRole("checkbox", { name: /순자산 합계에서 제외/ })).toBeChecked();
+  await page.locator("#ast-bal").fill("1000000");
+  await save("저장", "/assets", 201);
+  await visible(/잔액을 저장했어요/);
+  await goto("/");
+  await page.getByText(/순자산 계산 근거/).click();
+  await visible("제외 1,000,000원");
+}
+
+async function inventory() {
+  stage = "appliance and warranty";
+  await goto("/homecare?tab=appliances");
+  await button("가전 추가").click();
+  await page.locator("#app-name").fill("합성 정수기");
+  await page.locator("#app-mfr").fill("합성 제조사");
+  await page.locator("#app-loc").fill("거실");
+  await page.locator("#app-war").fill("2029-01-01");
+  const appliance = await (await save("저장", "/appliances", 201)).json();
+  await button("합성 정수기 수정").click();
+  await page.locator("#eapp-mod").fill("합성 모델");
+  await save("저장", "/appliances/" + appliance.id);
+  await visible("가전 정보를 수정했어요.");
+  stage = "synthetic document upload and deletion";
+  await button("서류").click();
+  const data = await page.evaluate(() => {
+    const canvas = globalThis.document.createElement("canvas");
+    canvas.width = canvas.height = 16;
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  const file = page.locator("input[type=file]").first();
+  await file.setInputFiles({
+    name: "synthetic.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(data, "base64"),
+  });
+  await visible("서류를 안전하게 첨부했어요.");
+  await button("synthetic.png 삭제").click();
+  await button("삭제").click();
+  await visible("첨부 파일을 삭제했어요.");
+  stage = "supply incoming and correction";
+  await goto("/homecare?tab=stock");
+  await button("소모품 추가").click();
+  await page.locator("#con-name").fill("합성 필터");
+  await page.locator("#con-thr").fill("1");
+  const stock = await (await save("저장", "/consumables", 201)).json();
+  await expect(button("-1")).toBeDisabled();
+  await save("+1 입고", "/stock-movements", 201);
+  await visible(/현재 1개/);
+  await save("-1", "/stock-movements", 201);
+  await visible(/현재 0개/);
+  await expect(button("-1")).toBeDisabled();
+  await button("합성 필터 수정").click();
+  await page.locator("#econ-name").fill("수정한 합성 필터");
+  await save("저장", "/consumables/" + stock.id);
+  await visible("소모품 정보를 수정했어요.");
+}
+
+async function planning() {
+  stage = "expected income correction keeps note";
+  await goto("/living?tab=income");
+  await button("합성 예상 수입 수정").click();
+  await expect(page.locator("#eexp-note")).toHaveValue("합성 유지 메모");
+  await page.locator("#eexp-amt").fill("2400000");
+  await save("저장", "/expected/" + ids.expected);
+  await visible("예상 수입을 수정했어요.");
+  stage = "bonus correction keeps noncash grant and rate";
+  await button("상여 수정").click();
+  await expect(page.locator("#bn-grant")).toHaveValue("1,000,000");
+  await expect(page.locator("#bn-rate")).toHaveValue("37.5");
+  await page.locator("#bn-net").fill("3100000");
+  await save("저장", "/bonuses/" + ids.bonus);
+  await visible("상여 정보를 수정했어요.");
+  await visible("3,100,000원");
+}
+
+async function orders() {
+  stage = "planned order and cancellation";
+  await goto("/homecare?tab=orders");
+  await save(/구매 예정 담기/, "/consumable-orders", 201);
+  await expect(button("구매 예정·주문 중")).toBeDisabled();
+  await button("합성 주문 필터 주문 취소").click();
+  await save("취소 확인", "/cancel");
+  await visible("합성 주문 필터 주문을 취소했어요.");
+  stage = "submit and receive only adds one item";
+  await save(/구매 예정 담기/, "/consumable-orders", 201);
+  await save("주문 완료 처리", "/submit");
+  await visible("주문 완료");
+  await save("입고 완료", "/receive");
+  await visible("합성 주문 필터 1개 입고 완료!");
+  await visible("진행 중인 주문이 없어요.");
+}
+
+let ok = false;
+try {
+  await login();
+  await {
+    balances,
+    cashflow,
+    connections,
+    insurance,
+    homecare,
+    inventory,
+    family,
+    planning,
+    orders,
+  }[scenario]();
+  finishing = true;
+  await Promise.allSettled([...routes]);
+  expect(pending.size).toBe(0);
+  expect(errors).toEqual([]);
+  ok = true;
+} catch (error) {
+  // Report only the test step and status. Never persist headers, form fields or bodies.
+  const line = [...(error.stack?.matchAll(/contract\.mjs:(\d+)/g) ?? [])]
+    .map((m) => m[1])
+    .join("/");
+  stage +=
+    " line " +
+    line +
+    " HTTP " +
+    trace
+      .slice(-3)
+      .map((r) => r.status)
+      .join(",");
+} finally {
+  finishing = true;
+  await Promise.allSettled([...routes]);
+  await browser.close();
+  send({ done: true, stage, ok });
+  // The parent closes stdin after reading the terminal frame.
+}

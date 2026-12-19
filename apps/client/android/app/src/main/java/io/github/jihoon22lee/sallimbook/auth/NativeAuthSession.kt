@@ -36,16 +36,12 @@ internal object NativeAccessLifetime {
  * - Only refresh token rotation is serialized via `refreshLock`
  * - Tokens stay exclusively in native memory / Android Keystore (`RefreshStore`)
  */
-internal class NativeAuthSession private constructor(context: Context) {
+internal class NativeAuthSession(private val app: SallimBookApplication) {
     companion object {
-        @Volatile private var instance: NativeAuthSession? = null
-
-        fun get(context: Context): NativeAuthSession = instance ?: synchronized(this) {
-            instance ?: NativeAuthSession(context.applicationContext).also { instance = it }
-        }
+        fun get(context: Context): NativeAuthSession =
+            (context.applicationContext as SallimBookApplication).authSession
     }
 
-    private val app = context.applicationContext
     private val origin = AuthPolicy.apiOrigin(BuildConfig.SALLIMBOOK_API_ORIGIN)
     val available = origin != null && (app.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) == 0
     private val executor = Executors.newFixedThreadPool(6) { task ->
@@ -376,31 +372,11 @@ internal class NativeAuthSession private constructor(context: Context) {
     }
 
     fun getSession(gate: ForegroundRequest, callback: (AuthOutcome) -> Unit) = execute(gate, callback) {
-        if (!available) return@execute AuthOutcome.success(
-            mapOf("available" to false, "authenticated" to false, "hasLocalSession" to false),
+        // Only report local availability. React verifies the session once through
+        // the shared /me client, with the normal refresh and revocation policy.
+        AuthOutcome.success(
+            mapOf("available" to available, "hasLocalSession" to (available && hasLocalSession())),
         )
-        if (accessState == null && !store.hasRefresh()) {
-            return@execute AuthOutcome.success(
-                mapOf("available" to true, "authenticated" to false, "hasLocalSession" to false),
-            )
-        }
-        val response = withAccessRetry(
-            gate = gate,
-            isUnauthorized = { it.status == 401 },
-            onConfirmedUnauthorized = { clearLocal() },
-        ) { currentToken ->
-            http.send("GET", "/api/v1/me", gate, accessToken = currentToken)
-        }
-        if (response.status == 401) {
-            AuthOutcome.success(
-                mapOf("available" to true, "authenticated" to false, "hasLocalSession" to false),
-            )
-        } else if (response.status == 200) {
-            AuthPolicy.metadataBody("GET", "/api/v1/me", response.status, response.body)
-            AuthOutcome.success(
-                mapOf("available" to true, "authenticated" to true, "hasLocalSession" to true),
-            )
-        } else throw AuthFailure(AuthCode.ACCESS_DENIED)
     }
 
     fun getSetupStatus(gate: ForegroundRequest, callback: (AuthOutcome) -> Unit) {

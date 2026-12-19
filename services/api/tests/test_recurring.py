@@ -199,6 +199,42 @@ def recurring_app(db_engine, monkeypatch):
     return app
 
 
+def seed_pre_v2_rule(
+    engine, actor, *, rule_id=None, start=date(2026, 1, 1), until=None, tracking_mode="scheduled"
+):
+    """Seed 0028 with Core inserts. The v2 ORM SELECT also requests due_day, added only in 0029."""
+    version_id = uuid4()
+    with engine.begin() as conn:
+        if rule_id is None:
+            rule_id = uuid4()
+            conn.execute(
+                RecurringRule.__table__.insert().values(
+                    id=rule_id,
+                    household_id=actor.household_id,
+                    created_by_member_id=actor.member_id,
+                )
+            )
+        conn.execute(
+            RecurringRuleVersion.__table__.insert().values(
+                id=version_id,
+                household_id=actor.household_id,
+                rule_id=rule_id,
+                effective_from=start,
+                effective_until=until,
+                anchor_date=date(2026, 1, 31) if tracking_mode == "scheduled" else None,
+                title="합성 정기 비용",
+                category="subscription",
+                amount_mode="fixed",
+                expected_amount_krw=33000,
+                economic_type="expense",
+                frequency="monthly",
+                interval_count=1,
+                tracking_mode=tracking_mode,
+            )
+        )
+    return rule_id, version_id
+
+
 def post_rule(client, actor, **overrides):
     result = client.post(
         "/api/v1/recurring-rules", headers=headers(actor), json=rule_payload() | overrides
@@ -602,19 +638,41 @@ class TestRecurringDatabase:
             session.execute(march.values(skipped=True, manual_override=True))
             session.commit()
 
-    @pytest.mark.skip(reason="0029_v2_overhaul is a one-way v2 schema upgrade")
+    @pytest.mark.parametrize("db_engine", ["0028_dashboard_inputs"], indirect=True)
     def test_upgrade_normalizes_stale_manual_override_rows(self, recurring_app, actors, db_engine):
         actor = actors[0]
-        with TestClient(recurring_app) as client:
-            rule = post_rule(client, actor)
-            generate(client, actor, rule["id"])
-            jan = obligation_for(client, actor, "2026-01")
-            skipped = client.post(
-                f"/api/v1/obligations/{jan['id']}/skip",
-                headers=headers(actor, version=1),
-                json={"reason": "합성 건너뛰기"},
-            )
-            assert skipped.status_code == 200, skipped.text
+        rule_id, version_id = seed_pre_v2_rule(db_engine, actor)
+        with db_engine.begin() as connection:
+            for day in [date(2026, 1, 31), date(2026, 2, 28), date(2026, 3, 31)]:
+                snapshot = (
+                    connection.execute(
+                        ScheduledObligation.__table__.insert()
+                        .values(
+                            household_id=actor.household_id,
+                            rule_id=rule_id,
+                            rule_version_id=version_id,
+                            nominal_date=day,
+                            scheduled_date=day,
+                            manual_override=day.month == 1,
+                            skipped=day.month == 1,
+                            title="합성 정기 비용",
+                            category="subscription",
+                            amount_mode="fixed",
+                            economic_type="expense",
+                            expected_amount_krw=33000,
+                        )
+                        .returning(*ScheduledObligation.__table__.c)
+                    )
+                    .mappings()
+                    .one()
+                )
+                connection.execute(
+                    ObligationRevision.__table__.insert().values(
+                        **{key: value for key, value in snapshot.items() if key != "id"},
+                        obligation_id=snapshot["id"],
+                        action="skip" if day.month == 1 else "create",
+                    )
+                )
         with db_engine.connect() as connection:
             config = alembic_config(connection)
             command.downgrade(config, "0014_vault")
@@ -645,24 +703,18 @@ class TestRecurringDatabase:
             date(2026, 3, 31): False,
         }
         with TestClient(recurring_app) as client:
-            generate(client, actor, rule["id"])  # The catch-up the PR asks the household to run.
+            generate(client, actor, str(rule_id))  # The catch-up the PR asks the household to run.
             assert obligation_for(client, actor, "2026-03")["status"] == "superseded"
             summary = client.get(
                 "/api/v1/obligations/summary?month=2026-03", headers=actor.headers
             ).json()
             assert summary["obligation_count"] == 0
 
-    @pytest.mark.skip(reason="0029_v2_overhaul is a one-way v2 schema upgrade")
+    @pytest.mark.parametrize("db_engine", ["0028_dashboard_inputs"], indirect=True)
     def test_downgrade_refuses_revoked_rule_versions(self, recurring_app, actors, db_engine):
         actor = actors[0]
-        with TestClient(recurring_app) as client:
-            rule = post_rule(client, actor)
-            changed = client.patch(
-                f"/api/v1/recurring-rules/{rule['id']}",
-                headers=headers(actor, version=1),
-                json=rule_payload() | {"effective_from": "2026-04-01", "reason": "합성 예정 변경"},
-            )
-            assert changed.status_code == 200, changed.text
+        rule_id, _ = seed_pre_v2_rule(db_engine, actor, until=date(2026, 4, 1))
+        seed_pre_v2_rule(db_engine, actor, rule_id=rule_id, start=date(2026, 4, 1))
         with Session(db_engine) as session:
             session.execute(
                 update(RecurringRuleVersion)

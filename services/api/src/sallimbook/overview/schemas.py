@@ -7,7 +7,13 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from sallimbook.accounts.schemas import AccountType
-from sallimbook.assets.schemas import AssetCategory, AssetKind, OwnershipKind
+from sallimbook.assets.schemas import (
+    AmountBasis,
+    AssetCategory,
+    AssetKind,
+    HouseholdShare,
+    OwnershipKind,
+)
 from sallimbook.core.types import KrwString, SignedKrwString, YearMonth
 
 type HoldingGroup = Literal["accounts", "financial", "real_estate", "deposit", "loan", "other"]
@@ -25,6 +31,9 @@ class OverviewHolding(BaseModel):
     owner_member_id: UUID | None
     group: HoldingGroup
     included: bool
+    input_amount_krw: KrwString | None
+    household_share: HouseholdShare
+    amount_basis: AmountBasis
     owned_amount_krw: KrwString | None
     basis_month: YearMonth | None
     as_of_date: date | None

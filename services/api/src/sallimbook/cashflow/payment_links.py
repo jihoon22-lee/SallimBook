@@ -222,6 +222,8 @@ def usage(
         asset_id=asset_id,
         as_of_date=as_of_date,
         usage_digest=digest,
+        plan_count=len({row.rule_id for row, _ in rule_rows}),
+        active_card_count=sum(c.active_for_closure for c in cards),
         requires_confirmation=bool(
             rule_rows or obligations or any(c.active_for_closure for c in cards)
         ),

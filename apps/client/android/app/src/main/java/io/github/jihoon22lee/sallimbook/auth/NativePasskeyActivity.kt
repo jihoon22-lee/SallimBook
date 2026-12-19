@@ -1,5 +1,7 @@
 package io.github.jihoon22lee.sallimbook.auth
 
+import io.github.jihoon22lee.sallimbook.R
+
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
@@ -227,7 +229,7 @@ class NativePasskeyActivity : AppCompatActivity() {
             if (row != null) {
                 gate = null
                 targetLoaded = true
-                status.text = "대상: ${row["label"]}\n아래 버튼으로 이 항목의 해제를 확인해 주세요."
+                status.text = getString(R.string.passkey_revoke, row["label"])
                 submit.isEnabled = true
             } else if (pages.nextPath != null) {
                 loadTargetPage(request, pages)
@@ -357,7 +359,7 @@ class NativePasskeyActivity : AppCompatActivity() {
                 invitation = InvitationDisplay(received.token.copyOf(), SystemClock.elapsedRealtime(), remaining)
                 submit.text = "초대 코드 보기"
                 submit.isEnabled = remaining > 0
-                status.text = "초대 코드를 최대 30초 동안 확인할 수 있어요. 받는 사람이 자신의 네이티브 화면에 직접 입력해 주세요."
+                status.setText(R.string.passkey_invite)
                 handler.postDelayed(hideInvitation, remaining)
             } else {
                 val status = when (mode) { LOGIN -> "authenticated"; REGISTER -> "registered"; else -> "revoked" }

@@ -3,7 +3,7 @@ import { formatKrw, formatKrwCompact, parseKrwBigInt } from "./format";
 
 export interface TrendPoint {
   label: string;
-  valueKrw: string;
+  valueKrw: string | null;
   secondaryValueKrw?: string;
 }
 
@@ -26,7 +26,9 @@ export function TrendLineChart({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
-  if (points.length === 0) {
+  const nums = points.map((p) => (p.valueKrw == null ? null : Number(parseKrwBigInt(p.valueKrw))));
+  const measured = nums.filter((n) => n !== null);
+  if (measured.length === 0) {
     return (
       <div className="flex h-40 items-center justify-center rounded-2xl bg-[var(--surface-subtle)] text-sm text-[var(--text-muted)]">
         표시할 추이 데이터가 아직 없어요.
@@ -34,9 +36,8 @@ export function TrendLineChart({
     );
   }
 
-  const nums = points.map((p) => Number(parseKrwBigInt(p.valueKrw)));
-  const minVal = Math.min(...nums);
-  const maxVal = Math.max(...nums);
+  const minVal = Math.min(...measured);
+  const maxVal = Math.max(...measured);
   const pad =
     maxVal === minVal ? Math.max(Math.abs(maxVal) * 0.1, 1_000_000) : (maxVal - minVal) * 0.14;
   const domainMin = minVal - pad;
@@ -55,19 +56,30 @@ export function TrendLineChart({
     points.length === 1 ? padL + plotW / 2 : padL + (i / (points.length - 1)) * plotW;
   const yOf = (val: number) => padT + plotH - ((val - domainMin) / range) * plotH;
 
-  const coords = nums.map((v, i) => ({ x: xOf(i), y: yOf(v), v }));
-  const firstCoord = coords[0]!;
-  const lastCoord = coords[coords.length - 1]!;
-  const lineD = coords
-    .map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
-    .join(" ");
-  const areaD = `${lineD} L${lastCoord.x.toFixed(1)},${(padT + plotH).toFixed(1)} L${firstCoord.x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+  const coords = nums.map((v, i) => ({ x: xOf(i), y: v === null ? null : yOf(v) }));
+  // Keep calendar spacing. Close each measured run independently so no line or
+  // shaded area implies a value across missing months.
+  const runs: { x: number; y: number }[][] = [];
+  for (const [index, coord] of coords.entries()) {
+    if (coord.y === null) continue;
+    if (coords[index - 1]?.y == null) runs.push([]);
+    runs.at(-1)!.push({ x: coord.x, y: coord.y });
+  }
+  const paths = runs.map((points) => {
+    const line = points
+      .map(({ x, y }, i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`)
+      .join(" ");
+    const area = `${line} L${points.at(-1)!.x},${padT + plotH} L${points[0]!.x},${padT + plotH} Z`;
+    return { line, area };
+  });
+  const lineD = paths.map((p) => p.line).join(" ");
+  const areaD = paths.map((p) => p.area).join(" ");
 
   const yTicks = [domainMax, (domainMax + domainMin) / 2, domainMin];
   const activeIdx =
     selectedIndex !== null && selectedIndex < points.length ? selectedIndex : points.length - 1;
   const activePoint = points[activeIdx] ?? points[0]!;
-  const activeCoord = coords[activeIdx] ?? firstCoord;
+  const activeCoord = coords[activeIdx]!;
 
   const selectFromClientX = (clientX: number) => {
     const el = svgRef.current;
@@ -183,14 +195,22 @@ export function TrendLineChart({
             strokeOpacity="0.35"
             strokeDasharray="3 3"
           />
-          <circle
-            cx={activeCoord.x}
-            cy={activeCoord.y}
-            r="5.5"
-            fill="var(--surface)"
-            stroke="var(--accent)"
-            strokeWidth="3"
-          />
+          {runs.map(
+            (run) =>
+              run.length === 1 && (
+                <circle key={run[0]!.x} cx={run[0]!.x} cy={run[0]!.y} r={3} fill="var(--accent)" />
+              ),
+          )}
+          {activeCoord.y !== null && (
+            <circle
+              cx={activeCoord.x}
+              cy={activeCoord.y}
+              r="5.5"
+              fill="var(--surface)"
+              stroke="var(--accent)"
+              strokeWidth="3"
+            />
+          )}
 
           {/* X axis labels (first, middle, last) */}
           {points.map((pt, i) => {

@@ -152,7 +152,7 @@ class MainActivity : BridgeActivity() {
         }
         secureWebView = null
         setContentView(TextView(this).apply {
-            text = "안전한 앱 연결을 시작할 수 없어요. Android System WebView를 업데이트한 후 앱을 다시 열어 주세요."
+            setText(R.string.webview_unavailable)
             setPadding(32, 48, 32, 32)
             textSize = 18f
         })

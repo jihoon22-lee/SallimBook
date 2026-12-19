@@ -1,6 +1,6 @@
 """Unified read-only quick search across household entities."""
 
-from sqlalchemy import exists, select
+from sqlalchemy import String, bindparam, case, cast, exists, func, literal, or_, select, union_all
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,7 @@ from sallimbook.cards.models import Card
 from sallimbook.cashflow.recurring_models import RecurringRule, RecurringRuleVersion
 from sallimbook.core.authorization import Principal
 from sallimbook.core.database import begin_readonly_snapshot
-from sallimbook.core.name_search import search_names
+from sallimbook.core.name_search import name_pattern
 from sallimbook.homecare.models import Appliance, Consumable
 from sallimbook.insurance.models import InsuranceCase, InsurancePolicy
 from sallimbook.search.schemas import GlobalSearchResponse, SearchHit
@@ -18,94 +18,77 @@ from sallimbook.search.schemas import GlobalSearchResponse, SearchHit
 PER_KIND_LIMIT = 8
 
 
-def search_household(session: Session, principal: Principal, q: str) -> GlobalSearchResponse:
-    cleaned = q.strip()
-    if not cleaned:
-        return GlobalSearchResponse(query="", total=0, items=[])
-    begin_readonly_snapshot(session)
-    hid = principal.household_id
-    hits: list[SearchHit] = []
+ROUTES = {
+    "account": "/assets?focus=",
+    "asset": "/assets?focus=",
+    "card": "/living?tab=cards&focus=",
+    "expense_plan": "/living?tab=plans&focus=",
+    "insurance_policy": "/insurance?tab=policies&focus=",
+    "insurance_case": "/insurance/cases/",
+    "appliance": "/homecare?tab=appliances&focus=",
+    "consumable": "/homecare?tab=stock&focus=",
+}
 
-    # 1. Accounts (joined with Asset)
-    account_asset_ids = set()
-    for account, asset in session.execute(
-        search_names(
-            select(FinancialAccount, Asset)
-            .join(
-                Asset,
-                (Asset.id == FinancialAccount.asset_id)
-                & (Asset.household_id == FinancialAccount.household_id),
+
+def _search_statement():
+    """One round trip. Project only display columns and cap each domain before combining."""
+    hid = bindparam("scope_id")
+    term = bindparam("search_pattern", type_=String())
+
+    def hits(kind, identifier, title, subtitle, fields, order):
+        return (
+            select(
+                literal(list(ROUTES).index(kind)).label("priority"),
+                literal(kind).label("kind"),
+                identifier.label("id"),
+                title.label("title"),
+                subtitle.label("subtitle"),
+                func.row_number().over(order_by=order).label("position"),
             )
-            .where(FinancialAccount.household_id == hid),
-            cleaned,
+            .where(or_(*(col.ilike(term, escape="\\") for col in fields)))
+            .order_by(*order)
+            .limit(PER_KIND_LIMIT)
+        )
+
+    accounts = (
+        hits(
+            "account",
+            FinancialAccount.id,
             Asset.name,
             FinancialAccount.institution_name,
+            (Asset.name, FinancialAccount.institution_name),
+            (Asset.name, FinancialAccount.id),
         )
-        .order_by(Asset.name, FinancialAccount.id)
-        .limit(PER_KIND_LIMIT)
-    ).all():
-        account_asset_ids.add(asset.id)
-        hits.append(
-            SearchHit(
-                kind="account",
-                id=account.id,
-                title=asset.name,
-                subtitle=account.institution_name,
-                route=f"/assets?focus={account.id}",
-            )
+        .select_from(FinancialAccount)
+        .join(
+            Asset,
+            (Asset.household_id == FinancialAccount.household_id)
+            & (Asset.id == FinancialAccount.asset_id),
         )
-
-    # 2. Assets (excluding ones already backed by a FinancialAccount in SQL before LIMIT)
+        .where(FinancialAccount.household_id == hid)
+    )
     has_account = exists(
         select(FinancialAccount.id).where(
-            FinancialAccount.household_id == hid,
-            FinancialAccount.asset_id == Asset.id,
+            FinancialAccount.household_id == hid, FinancialAccount.asset_id == Asset.id
         )
     )
-    for asset in session.scalars(
-        search_names(
-            select(Asset).where(Asset.household_id == hid, ~has_account),
-            cleaned,
-            Asset.name,
-        )
-        .order_by(Asset.name, Asset.id)
-        .limit(PER_KIND_LIMIT)
-    ):
-        if asset.id in account_asset_ids:
-            continue
-        hits.append(
-            SearchHit(
-                kind="asset",
-                id=asset.id,
-                title=asset.name,
-                subtitle="부채" if asset.kind == "liability" else "자산",
-                route=f"/assets?focus={asset.id}",
-            )
-        )
-
-    # 3. Cards
-    for card in session.scalars(
-        search_names(
-            select(Card).where(Card.household_id == hid),
-            cleaned,
-            Card.alias,
-            Card.product_name,
-            Card.issuer_name,
-        )
-        .order_by(Card.alias, Card.product_name, Card.id)
-        .limit(PER_KIND_LIMIT)
-    ):
-        hits.append(
-            SearchHit(
-                kind="card",
-                id=card.id,
-                title=card.alias or card.product_name,
-                subtitle=card.issuer_name,
-                route=f"/living?tab=cards&focus={card.id}",
-            )
-        )
-
-    # 4. Expense Plans (resolve latest non-revoked version per rule first, then filter by title)
+    assets = hits(
+        "asset",
+        Asset.id,
+        Asset.name,
+        case((Asset.kind == "liability", "부채"), else_="자산"),
+        (Asset.name,),
+        (Asset.name, Asset.id),
+    ).where(Asset.household_id == hid, ~has_account)
+    cards = hits(
+        "card",
+        Card.id,
+        func.coalesce(func.nullif(Card.alias, ""), Card.product_name),
+        Card.issuer_name,
+        (Card.alias, Card.product_name, Card.issuer_name),
+        (Card.alias, Card.product_name, Card.id),
+    ).where(Card.household_id == hid)
+    # Only the latest non-revoked name of a rule is searchable.
     latest_versions = (
         select(
             RecurringRuleVersion.rule_id.label("rule_id"),
@@ -129,108 +112,70 @@ def search_household(session: Session, principal: Principal, q: str) -> GlobalSe
         )
         .subquery()
     )
-    plan_versions = session.execute(
-        search_names(
-            select(latest_versions.c.rule_id, latest_versions.c.title, latest_versions.c.category),
-            cleaned,
-            latest_versions.c.title,
-        )
-        .order_by(latest_versions.c.title, latest_versions.c.rule_id)
-        .limit(PER_KIND_LIMIT)
-    ).all()
-    for rule_id, title, category in plan_versions:
-        hits.append(
-            SearchHit(
-                kind="expense_plan",
-                id=rule_id,
-                title=title,
-                subtitle=category,
-                route=f"/living?tab=plans&focus={rule_id}",
-            )
-        )
+    latest = latest_versions.c
+    plans = hits(
+        "expense_plan",
+        latest.rule_id,
+        latest.title,
+        latest.category,
+        (latest.title,),
+        (latest.title, latest.rule_id),
+    )
+    policies = hits(
+        "insurance_policy",
+        InsurancePolicy.id,
+        InsurancePolicy.product_name,
+        InsurancePolicy.insurer,
+        (InsurancePolicy.product_name, InsurancePolicy.insurer),
+        (InsurancePolicy.product_name, InsurancePolicy.id),
+    ).where(InsurancePolicy.household_id == hid)
+    cases = hits(
+        "insurance_case",
+        InsuranceCase.id,
+        InsuranceCase.title,
+        cast(InsuranceCase.start_on, String),
+        (InsuranceCase.title,),
+        (InsuranceCase.start_on.desc(), InsuranceCase.id),
+    ).where(InsuranceCase.household_id == hid)
+    appliances = hits(
+        "appliance",
+        Appliance.id,
+        Appliance.name,
+        func.coalesce(func.nullif(Appliance.location, ""), Appliance.manufacturer),
+        (Appliance.name, Appliance.manufacturer, Appliance.model),
+        (Appliance.name, Appliance.id),
+    ).where(Appliance.household_id == hid)
+    stock = hits(
+        "consumable",
+        Consumable.id,
+        Consumable.name,
+        func.concat("재고 ", cast(Consumable.stock_quantity, String), Consumable.unit),
+        (Consumable.name, Consumable.sku_or_model),
+        (Consumable.name, Consumable.id),
+    ).where(Consumable.household_id == hid)
+    matches = union_all(
+        accounts, assets, cards, plans, policies, cases, appliances, stock
+    ).subquery()
+    return select(matches).order_by(matches.c.priority, matches.c.position)
 
-    # 5. Insurance Policies
-    for policy in session.scalars(
-        search_names(
-            select(InsurancePolicy).where(InsurancePolicy.household_id == hid),
-            cleaned,
-            InsurancePolicy.product_name,
-            InsurancePolicy.insurer,
-        )
-        .order_by(InsurancePolicy.product_name, InsurancePolicy.id)
-        .limit(PER_KIND_LIMIT)
-    ):
-        hits.append(
-            SearchHit(
-                kind="insurance_policy",
-                id=policy.id,
-                title=policy.product_name,
-                subtitle=policy.insurer,
-                route=f"/insurance?tab=policies&focus={policy.id}",
-            )
-        )
 
-    # 6. Insurance Cases
-    for case in session.scalars(
-        search_names(
-            select(InsuranceCase).where(InsuranceCase.household_id == hid),
-            cleaned,
-            InsuranceCase.title,
-        )
-        .order_by(InsuranceCase.start_on.desc(), InsuranceCase.id)
-        .limit(PER_KIND_LIMIT)
-    ):
-        hits.append(
-            SearchHit(
-                kind="insurance_case",
-                id=case.id,
-                title=case.title,
-                subtitle=str(case.start_on),
-                route=f"/insurance/cases/{case.id}",
-            )
-        )
+_SEARCH = _search_statement()
 
-    # 7. Appliances
-    for appliance in session.scalars(
-        search_names(
-            select(Appliance).where(Appliance.household_id == hid),
-            cleaned,
-            Appliance.name,
-            Appliance.manufacturer,
-            Appliance.model,
-        )
-        .order_by(Appliance.name, Appliance.id)
-        .limit(PER_KIND_LIMIT)
-    ):
-        hits.append(
-            SearchHit(
-                kind="appliance",
-                id=appliance.id,
-                title=appliance.name,
-                subtitle=appliance.location or appliance.manufacturer,
-                route=f"/homecare?tab=appliances&focus={appliance.id}",
-            )
-        )
 
-    # 8. Consumables
-    for consumable in session.scalars(
-        search_names(
-            select(Consumable).where(Consumable.household_id == hid),
-            cleaned,
-            Consumable.name,
-            Consumable.sku_or_model,
+def search_household(session: Session, principal: Principal, q: str) -> GlobalSearchResponse:
+    pattern = name_pattern(q)
+    if not pattern:
+        return GlobalSearchResponse(query="", total=0, items=[])
+    begin_readonly_snapshot(session)
+    rows = session.execute(_SEARCH, {"scope_id": principal.household_id, "search_pattern": pattern})
+    results = [
+        SearchHit(
+            kind=row.kind,
+            id=row.id,
+            title=row.title,
+            subtitle=row.subtitle,
+            route=ROUTES[row.kind] + str(row.id),
         )
-        .order_by(Consumable.name, Consumable.id)
-        .limit(PER_KIND_LIMIT)
-    ):
-        hits.append(
-            SearchHit(
-                kind="consumable",
-                id=consumable.id,
-                title=consumable.name,
-                subtitle=f"재고 {consumable.stock_quantity}{consumable.unit}",
-                route=f"/homecare?tab=stock&focus={consumable.id}",
-            )
-        )
-
-    return GlobalSearchResponse(query=cleaned, total=len(hits), items=hits)
+        for row in rows
+    ]
+    return GlobalSearchResponse(query=q.strip(), total=len(results), items=results)

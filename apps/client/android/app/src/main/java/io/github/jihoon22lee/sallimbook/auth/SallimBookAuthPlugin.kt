@@ -9,6 +9,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -59,7 +60,7 @@ class SallimBookAuthPlugin : Plugin() {
     private var uiCall: PluginCall? = null
     private var uiMode: String? = null
     private var uiOutcome: AuthOutcome? = null
-    private var lastUiLaunch = Long.MIN_VALUE
+    private var lastUiLaunch: Long? = null
     private val auth get() = NativeAuthSession.get(context)
     private val appLock get() = AppLockController.get(context)
     private var lockEventPending = true
@@ -247,7 +248,7 @@ class SallimBookAuthPlugin : Plugin() {
 
     private fun parseSafeContentUri(raw: String?): Uri? {
         if (raw.isNullOrBlank() || raw.length > 512) return null
-        val uri = try { Uri.parse(raw) } catch (_: Exception) { return null }
+        val uri = try { raw.toUri() } catch (_: Exception) { return null }
         if (uri.scheme != "content") return null
         val authority = uri.authority ?: return null
         if (
@@ -304,7 +305,7 @@ class SallimBookAuthPlugin : Plugin() {
     @PluginMethod fun getNotificationPermission(call: PluginCall) { main.post {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
         if (Build.VERSION.SDK_INT < 33) {
-            resolve(call, AuthOutcome.success(mapOf("granted" to true, "canRequest" to false)))
+            resolve(call, AuthOutcome.success(mapOf("granted" to ReminderScheduler.allowed(context), "canRequest" to false)))
             return@post
         }
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -313,19 +314,19 @@ class SallimBookAuthPlugin : Plugin() {
             ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS) ||
                 getPermissionState("notifications") != PermissionState.DENIED
             )
-        resolve(call, AuthOutcome.success(mapOf("granted" to granted, "canRequest" to canRequest)))
+        resolve(call, AuthOutcome.success(mapOf("granted" to (granted && ReminderScheduler.allowed(context)), "canRequest" to canRequest)))
     } }
 
     @PluginMethod fun requestNotificationPermission(call: PluginCall) { main.post {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
         if (Build.VERSION.SDK_INT < 33) {
-            resolve(call, AuthOutcome.success(mapOf("granted" to true)))
+            resolve(call, AuthOutcome.success(mapOf("granted" to ReminderScheduler.allowed(context))))
             return@post
         }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
         ) {
-            resolve(call, AuthOutcome.success(mapOf("granted" to true)))
+            resolve(call, AuthOutcome.success(mapOf("granted" to ReminderScheduler.allowed(context))))
             return@post
         }
         requestPermissionForAlias("notifications", call, "notificationPermissionCallback")
@@ -336,7 +337,7 @@ class SallimBookAuthPlugin : Plugin() {
         val granted = Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
-        resolve(call, AuthOutcome.success(mapOf("granted" to granted)))
+        resolve(call, AuthOutcome.success(mapOf("granted" to (granted && ReminderScheduler.allowed(context)))))
     }
 
     // --- Session & Auth Activities ---
@@ -481,18 +482,14 @@ class SallimBookAuthPlugin : Plugin() {
             if (current == null) {
                 // Android 10+ hides primaryClip while backgrounded; retry once foregrounded.
                 pendingClipboardClear = true
-                if (force && Build.VERSION.SDK_INT >= 28) {
+                if (force) {
                     clipboard.clearPrimaryClip()
                 }
                 return
             }
             val currentText = if (current.itemCount > 0) current.getItemAt(0)?.text?.toString() else null
             if (currentText != null && MessageDigest.isEqual(sha256(currentText), expected)) {
-                if (Build.VERSION.SDK_INT >= 28) {
-                    clipboard.clearPrimaryClip()
-                } else {
-                    clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
-                }
+                clipboard.clearPrimaryClip()
             }
             copiedClipDigest?.fill(0)
             copiedClipDigest = null
@@ -507,8 +504,13 @@ class SallimBookAuthPlugin : Plugin() {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }
         if (appLock.locked) { failure(call, AuthCode.APP_LOCKED); return@post }
         val items = ReminderScheduler.parseItems(call.data.optJSONArray("items"))
-        val scheduledCount = ReminderScheduler.scheduleAll(context, items)
-        resolve(call, AuthOutcome.success(mapOf("scheduled" to scheduledCount)))
+        try {
+            val scheduledCount = ReminderScheduler.scheduleAll(context, items)
+            resolve(call, AuthOutcome.success(mapOf("scheduled" to scheduledCount)))
+        } catch (_: SecurityException) {
+            ReminderScheduler.scheduleAll(context, emptyList())
+            failure(call, AuthCode.ACCESS_DENIED)
+        }
     } }
 
     @PluginMethod fun updateWidgetData(call: PluginCall) { main.post {
@@ -534,7 +536,7 @@ class SallimBookAuthPlugin : Plugin() {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return }
         if (appLock.locked && !allowLocked) { failure(call, AuthCode.APP_LOCKED); return }
         val now = SystemClock.elapsedRealtime()
-        if (uiCall != null || !auth.available || now - lastUiLaunch < 250) {
+        if (uiCall != null || !auth.available || !AuthPolicy.mayLaunchUi(lastUiLaunch, now)) {
             failure(call, AuthCode.AUTH_UNAVAILABLE); return
         }
         val component = when (mode) {

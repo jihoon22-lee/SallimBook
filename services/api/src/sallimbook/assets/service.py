@@ -193,6 +193,20 @@ def update_asset(
     lock_asset_scope(session, principal)
     asset = scoped_entity(session, Asset, asset_id, principal, for_update=True)
     require_version(asset, if_match)
+    prepare_asset_update(session, principal, asset, payload, action=action)
+    return _save(session, asset)
+
+
+def prepare_asset_update(
+    session: Session,
+    principal: Principal,
+    asset: Asset,
+    payload: AssetPatch,
+    *,
+    action: str = "update",
+    editing_account: bool = False,
+) -> None:
+    """Stage a locked asset and its audit record in the caller's transaction."""
     previous_version = asset.version
     merged = _editable_values(asset) | payload.model_dump(
         exclude_unset=True, exclude=CLOSURE_FIELDS
@@ -285,7 +299,7 @@ def update_asset(
         after_version=asset.version,
         changed_fields=payload.model_fields_set - CLOSURE_FIELDS,
     )
-    if account is not None:
+    if account is not None and not editing_account:
         # The account shows this asset, so its version moves too: an account edit or delete
         # prepared before this change gets a conflict instead of undoing it.
         account_before = account.version
@@ -301,7 +315,6 @@ def update_asset(
             after_version=account.version,
             changed_fields=("asset",),
         )
-    return _save(session, asset)
 
 
 def archive_asset(

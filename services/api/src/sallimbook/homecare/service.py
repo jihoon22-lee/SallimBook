@@ -639,6 +639,15 @@ def _apply_movement(
     return movement
 
 
+def _movement_reference(movement, replacement_id=None):
+    return StockMutationReference(
+        id=movement.id,
+        consumable_id=movement.consumable_id,
+        stock_version=movement.stock_version,
+        replacement_id=replacement_id,
+    )
+
+
 def _stock_result(session, principal, result):
     movement = scoped_entity(session, StockMovement, result.resource_id, principal)
     if (
@@ -652,13 +661,7 @@ def _stock_result(session, principal, result):
             ConsumableReplacement.stock_movement_id == movement.id,
         )
     )
-    response = StockMutationReference(
-        id=movement.id,
-        consumable_id=movement.consumable_id,
-        stock_version=movement.stock_version,
-        replacement_id=replacement_id,
-    )
-    return _finish(session, response)
+    return _finish(session, _movement_reference(movement, replacement_id))
 
 
 def _stock_command(
@@ -673,12 +676,20 @@ def _stock_command(
     *,
     scope,
     parent_id=None,
+    success_status=201,
 ):
     # Shared lock order: household -> idempotency -> consumable -> appliance/link/fact.
     lock_asset_scope(session, principal)
     # Authorization and parent binding also run on replay, while active/version checks
     # belong to the first execution and cannot invalidate an immutable retry receipt.
-    scope()
+    target = scope()
+    created = None
+
+    def apply():
+        nonlocal created
+        created = execute(target)
+        return IdempotentResult(created.id, "stock_movement", created.stock_version, success_status)
+
     result = run_idempotent(
         session,
         principal,
@@ -690,13 +701,15 @@ def _stock_command(
             "if_match": if_match,
             "body": payload.model_dump(mode="json"),
         },
-        execute,
+        apply,
     )
+    if created is not None:
+        return _finish(session, created)
     return _stock_result(session, principal, result)
 
 
 def create_stock_movement(session, principal, consumable_id, payload, if_match, key):
-    def execute():
+    def execute(_target):
         stock = scoped_entity(session, Consumable, consumable_id, principal, for_update=True)
         require_version(stock, if_match)
         _active(stock, "consumable")
@@ -713,7 +726,7 @@ def create_stock_movement(session, principal, consumable_id, payload, if_match, 
             reason=payload.reason,
             note=payload.note,
         )
-        return IdempotentResult(movement.id, "stock_movement", movement.stock_version, 201)
+        return _movement_reference(movement)
 
     return _stock_command(
         session,
@@ -756,8 +769,7 @@ def _restore_override(session, principal, link_id, replacement):
 
 
 def create_replacement(session, principal, link_id, payload, if_match, key):
-    def execute():
-        link = scoped_entity(session, ApplianceConsumable, link_id, principal)
+    def execute(link):
         stock = scoped_entity(session, Consumable, link.consumable_id, principal, for_update=True)
         appliance = scoped_entity(session, Appliance, link.appliance_id, principal, for_update=True)
         link = scoped_entity(session, ApplianceConsumable, link_id, principal, for_update=True)
@@ -810,7 +822,7 @@ def create_replacement(session, principal, link_id, payload, if_match, key):
             "create",
             {"replaced_on", "quantity", "stock_movement_id"},
         )
-        return IdempotentResult(movement.id, "stock_movement", movement.stock_version, 201)
+        return _movement_reference(movement, replacement.id)
 
     return _stock_command(
         session,
@@ -853,15 +865,12 @@ def _reverse(session, principal, stock, original, payload):
         reversal_of=original.id,
         reason=payload.reason,
     )
-    return IdempotentResult(movement.id, "stock_movement", movement.stock_version, 200)
+    return _movement_reference(movement)
 
 
 def cancel_stock_movement(session, principal, consumable_id, movement_id, payload, if_match, key):
-    def execute():
+    def execute(original):
         stock = scoped_entity(session, Consumable, consumable_id, principal, for_update=True)
-        original = scoped_entity(session, StockMovement, movement_id, principal)
-        if original.consumable_id != stock.id:
-            raise DomainError("NOT_FOUND", "요청한 재고 기록을 찾을 수 없습니다.", 404)
         require_version(stock, if_match)
         if original.kind == "replacement":
             raise DomainError(
@@ -874,6 +883,7 @@ def cancel_stock_movement(session, principal, consumable_id, movement_id, payloa
         original = scoped_entity(session, StockMovement, movement_id, principal)
         if original.consumable_id != consumable_id:
             raise DomainError("NOT_FOUND", "요청한 재고 기록을 찾을 수 없습니다.", 404)
+        return original
 
     return _stock_command(
         session,
@@ -885,17 +895,15 @@ def cancel_stock_movement(session, principal, consumable_id, movement_id, payloa
         key,
         execute,
         scope=scope,
+        success_status=200,
         parent_id=consumable_id,
     )
 
 
 def cancel_replacement(session, principal, link_id, replacement_id, payload, if_match, key):
-    def execute():
-        link = scoped_entity(session, ApplianceConsumable, link_id, principal)
+    def execute(target):
+        link, replacement = target
         stock = scoped_entity(session, Consumable, link.consumable_id, principal, for_update=True)
-        replacement = scoped_entity(session, ConsumableReplacement, replacement_id, principal)
-        if replacement.appliance_consumable_id != link.id:
-            raise DomainError("NOT_FOUND", "요청한 교체 기록을 찾을 수 없습니다.", 404)
         require_version(stock, if_match)
         original = scoped_entity(session, StockMovement, replacement.stock_movement_id, principal)
         result = _reverse(session, principal, stock, original, payload)
@@ -905,10 +913,11 @@ def cancel_replacement(session, principal, link_id, replacement_id, payload, if_
         return result
 
     def scope():
-        scoped_entity(session, ApplianceConsumable, link_id, principal)
+        link = scoped_entity(session, ApplianceConsumable, link_id, principal)
         replacement = scoped_entity(session, ConsumableReplacement, replacement_id, principal)
         if replacement.appliance_consumable_id != link_id:
             raise DomainError("NOT_FOUND", "요청한 교체 기록을 찾을 수 없습니다.", 404)
+        return link, replacement
 
     return _stock_command(
         session,
@@ -920,6 +929,7 @@ def cancel_replacement(session, principal, link_id, replacement_id, payload, if_
         key,
         execute,
         scope=scope,
+        success_status=200,
         parent_id=link_id,
     )
 

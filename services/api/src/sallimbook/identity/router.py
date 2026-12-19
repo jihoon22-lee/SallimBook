@@ -11,6 +11,7 @@ from sallimbook.identity import service
 from sallimbook.identity.auth_models import AuthSession, HouseholdMember, RegisteredDevice, User
 from sallimbook.identity.dependencies import (
     SESSION_COOKIE,
+    CsrfPrincipalDependency,
     PrincipalDependency,
     SessionDependency,
     request_source,
@@ -188,7 +189,7 @@ def login_web(
 def renew_web_csrf(
     request: Request,
     response: Response,
-    principal: PrincipalDependency,
+    principal: CsrfPrincipalDependency,
     session: SessionDependency,
 ) -> CsrfResponse:
     csrf_token = service.renew_csrf(session, principal)

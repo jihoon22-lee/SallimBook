@@ -265,7 +265,16 @@ class CaseResponse(CaseInput, EntityResponse):
     pass
 
 
+class CaseFollowUp(BaseModel):
+    unlinked_expense_count: int = Field(ge=0)
+    documents_required_count: int = Field(ge=0)
+    reviewing_count: int = Field(ge=0)
+    below_decision_count: int = Field(ge=0)
+    insurance_returned_krw: KrwString
+
+
 class CaseListItem(EntityResponse):
+    follow_up: CaseFollowUp
     title: str
     patient_member_id: UUID = Field(
         description="household_people ID. 기존 wire 이름을 유지하며 비로그인 가족도 포함합니다."

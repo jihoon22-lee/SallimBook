@@ -142,11 +142,9 @@ export const nativeAuth = {
 
   async scheduleReminders(items: NativeReminderItem[]): Promise<void> {
     if (!hasNativeAuth()) return;
-    try {
-      await invoke(() => nativeAuthPlugin.scheduleReminders({ items }));
-    } catch {
-      // Best effort on Android
-    }
+    const result = await invoke(() => nativeAuthPlugin.scheduleReminders({ items }));
+    if (result.scheduled !== items.length)
+      throw new Error("기기 알림 설정과 권한을 확인해 주세요.");
   },
 
   async updateWidgetData(payload: NativeWidgetPayload): Promise<void> {

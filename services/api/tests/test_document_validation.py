@@ -8,6 +8,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, TextStringObject
 
 from sallimbook.core.errors import DomainError
+from sallimbook.documents import validation
 from sallimbook.documents.models import MAX_DOCUMENT_BYTES
 from sallimbook.documents.validation import (
     MAX_IMAGE_PIXELS,
@@ -129,3 +130,43 @@ def test_image_pixel_limit_is_configured_globally_once():
     validated = validate_document(_make_image("PNG"), "image/png")
     assert validated.page_count == 1
     assert Image.MAX_IMAGE_PIXELS == MAX_IMAGE_PIXELS
+
+
+@pytest.mark.parametrize(("mode", "fmt", "output"), [("CMYK", "JPEG", "RGB"), ("P", "PNG", "RGBA")])
+def test_attachment_normalizes_uncommon_image_modes(mode, fmt, output):
+    buf = io.BytesIO()
+    Image.new(mode, (20, 30)).save(buf, format=fmt)
+    result = validate_document(buf.getvalue(), "image/" + fmt.lower())
+    with Image.open(io.BytesIO(result.cleaned_bytes)) as img:
+        assert img.mode == output and img.size == (20, 30)
+    assert result.size_bytes == len(result.cleaned_bytes)
+
+
+def test_invalid_and_empty_document_submissions_do_not_yield_attachments():
+    blank_pdf = io.BytesIO()
+    PdfWriter().write(blank_pdf)
+    for data, mime in [
+        (b"", "image/png"),
+        (b"plain", "application/pdf"),
+        (blank_pdf.getvalue(), "application/pdf"),
+        (b"plain", "text/plain"),
+    ]:
+        with pytest.raises(DomainError) as err:
+            validate_document(data, mime)
+        assert err.value.code == "DOCUMENT_UNSAFE"
+
+
+def test_inspection_requires_capacity_and_limits_normalized_file_size(monkeypatch):
+    from threading import BoundedSemaphore
+
+    slot = BoundedSemaphore(1)
+    monkeypatch.setattr(validation, "_INSPECTION_SLOT", slot)
+    data = _make_image("PNG")
+    with slot, pytest.raises(DomainError) as err:
+        validate_document(data, "image/png")
+    assert err.value.code == "DOCUMENT_SCAN_UNAVAILABLE"
+    assert validate_document(data, "image/png").page_count == 1
+    monkeypatch.setattr(validation, "MAX_IMAGE_BYTES", 1)
+    with pytest.raises(DomainError) as err:
+        validation._clean_image(data, "image/png")
+    assert err.value.code == "DOCUMENT_TOO_LARGE"
