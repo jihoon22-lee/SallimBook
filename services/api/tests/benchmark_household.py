@@ -74,6 +74,8 @@ def measure(db_engine):
         sql = [n for _, n in samples]
         if name == "month-save-60":
             assert max(sql) <= 25
+        if name == "paid-check":
+            assert max(sql) <= 9
         report.append(
             {
                 "name": name,

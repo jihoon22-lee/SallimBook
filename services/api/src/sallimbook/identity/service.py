@@ -240,32 +240,47 @@ def member_response(user: User, member: HouseholdMember) -> MemberResponse:
     )
 
 
-def _active_identity(
-    session: Session, auth: AuthSession
-) -> tuple[User, HouseholdMember, RegisteredDevice]:
-    row = session.execute(
-        select(User, HouseholdMember, RegisteredDevice)
-        .select_from(User)
-        .join(HouseholdMember, HouseholdMember.user_id == User.id)
+def _session_identity(*columns):
+    """One statement observes the session, membership and installation at the same instant."""
+    return (
+        select(*columns)
+        .select_from(AuthSession)
+        .join(User, User.id == AuthSession.user_id)
+        .join(
+            HouseholdMember,
+            (HouseholdMember.user_id == User.id)
+            & (HouseholdMember.household_id == AuthSession.household_id),
+        )
         .join(Household, Household.id == HouseholdMember.household_id)
         .join(
             RegisteredDevice,
-            (RegisteredDevice.user_id == User.id)
+            (RegisteredDevice.id == AuthSession.device_id)
+            & (RegisteredDevice.user_id == User.id)
             & (RegisteredDevice.household_id == HouseholdMember.household_id),
         )
         .where(
-            User.id == auth.user_id,
             User.disabled_at.is_(None),
-            HouseholdMember.household_id == auth.household_id,
             HouseholdMember.status == "active",
-            RegisteredDevice.id == auth.device_id,
             RegisteredDevice.status == "active",
             RegisteredDevice.revoked_at.is_(None),
             # An install row admits only the session of its latest sign-in.
             or_(
                 RegisteredDevice.install_session_id.is_(None),
-                RegisteredDevice.install_session_id == auth.id,
+                RegisteredDevice.install_session_id == AuthSession.id,
             ),
+        )
+    )
+
+
+def _active_identity(
+    session: Session, auth: AuthSession
+) -> tuple[User, HouseholdMember, RegisteredDevice]:
+    row = session.execute(
+        _session_identity(User, HouseholdMember, RegisteredDevice).where(
+            AuthSession.id == auth.id,
+            AuthSession.user_id == auth.user_id,
+            AuthSession.household_id == auth.household_id,
+            AuthSession.device_id == auth.device_id,
         )
     ).one_or_none()
     if row is None:
@@ -284,12 +299,27 @@ def authenticate(
     if not _valid_token(token):
         raise _unauthenticated()
     started_here = not session.in_transaction()
-    auth = session.scalar(
-        select(AuthSession).where(
+    # A normal request never needs the password hash or a full device/user
+    # object. Read the current fields even if this Session has cached entities.
+    auth = session.execute(
+        _session_identity(
+            AuthSession.id,
+            AuthSession.user_id,
+            AuthSession.household_id,
+            AuthSession.device_id,
+            AuthSession.authenticated_at,
+            AuthSession.revoked_at,
+            AuthSession.expires_at,
+            AuthSession.last_seen_at,
+            AuthSession.access_expires_at,
+            AuthSession.csrf_hash,
+            HouseholdMember.id.label("member_id"),
+            HouseholdMember.role,
+        ).where(
             AuthSession.session_hash == token_hash("session", token),
             AuthSession.kind == transport,
         )
-    )
+    ).one_or_none()
     now = utcnow()
     if (
         auth is None
@@ -309,16 +339,15 @@ def authenticate(
         if started_here and session.in_transaction():
             session.rollback()
         raise DomainError("CSRF_FAILED", "요청의 인증 상태를 다시 확인해 주세요.", 403)
-    user, member, device = _active_identity(session, auth)
     auth_id = auth.id
     needs_touch = (now - auth.last_seen_at) >= timedelta(seconds=30)
     principal = Principal(
-        user_id=user.id,
-        member_id=member.id,
-        household_id=member.household_id,
+        user_id=auth.user_id,
+        member_id=auth.member_id,
+        household_id=auth.household_id,
         session_id=auth_id,
-        device_id=device.id,
-        role=member.role,
+        device_id=auth.device_id,
+        role=auth.role,
         transport=transport,
         authenticated_at=auth.authenticated_at,
     )
