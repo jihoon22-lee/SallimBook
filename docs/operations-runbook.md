@@ -89,6 +89,8 @@ CVD 자동 갱신은 manifest 선택을 새 세대에 그대로 복사한다. �
 
 ### 문서 검사기 배포와 되돌리기
 
+이 절의 `scanner`·`inspector` 구성과 7개 서비스 확인표는 이전 설치를 위한 기록이다. v2는 API 프로세스에서 첨부를 검사하므로 해당 서비스와 소켓을 추가하지 않는다. 운영 코드와 배포 설정을 함께 전환하고 [WRG 시작 조건](#wrg-시작-조건을-보존한-일정-재설치-r-21-45)과 [스키마 변경 절차](#스키마가-바뀌는-업그레이드--점검-시간-절차)를 따른다.
+
 문서 검사기(inspector)를 처음 배포하거나 되돌릴 때는 **자동화의 운영 코드(`operator_source_commit`)와 배포 고정값(`deployment_directory`·`deployment_sha256`)을 함께 바꾸고 함께 되돌린다.** 서비스 집합이 6개에서 7개로 바뀌므로 둘 중 하나만 바꾸면 매시간 `health`와 매일 `cvd-refresh`가 `SERVICE_SET`으로 실패한다. 검사기 변경 자체에는 마이그레이션이 없다. 함께 배포하는 릴리스의 스키마가 바뀌면(새 이미지의 `REQUIRED_SCHEMA_REVISION`이 운영 DB와 다르면) 아래 [스키마가 바뀌는 업그레이드](#스키마가-바뀌는-업그레이드--점검-시간-절차) 절차를 따른다.
 
 배포 전 확인:
@@ -247,7 +249,7 @@ WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·
    systemctl --user disable --now PROJECT-startup.service PROJECT-health.timer PROJECT-document-cleanup.timer PROJECT-backup.timer PROJECT-restore-check.timer
    ```
 6. **수동 백업**: 현재 설정으로 `python -m ops.automation run CURRENT.json --sha256 CURRENT_SHA256 --task backup`. 현재(이전) 앱 이미지의 백업 worker가 DB와 암호화 첨부를 일관된 시점으로 묶고 완료 기록을 현재 state에 남긴다. 실패하면 여기서 중단한다.
-7. 이전 앱을 멈춘다: `docker compose -f CURRENT/compose.json stop web api`. `CURRENT`는 현재 state의 `active-deployment.json`이 가리키는 렌더(없으면 설정의 `deployment_directory`)다. db·scanner·node는 그대로 둔다.
+7. 이전 앱을 멈춘다: `docker compose -f CURRENT/compose.json stop web api`. `CURRENT`는 현재 state의 `active-deployment.json`이 가리키는 렌더(없으면 설정의 `deployment_directory`)다. v2에서는 db·public·node를 유지한다.
 8. 마이그레이션 전 확인: `JAVA_HOME=/SELECTED_JDK_21 uv run --project services/api python -m ops.preflight NEW --verify-database --sdk /DEDICATED_ANDROID_SDK`의 결과가 `"database_schema": "upgrade-required"`여야 한다. 이 검사는 **새** API 이미지 안에서 런타임 역할로 읽기 전용 실행되며, DB의 revision이 새 이미지가 모르는 값(예: 더 새 스키마)이면 실패한다. 2단계에서 `downloads/`에 APK를 넣었으므로 `--sdk`가 없으면 preflight 전체가 실패한다.
 9. 마이그레이션(새 API 이미지, UID 10001, 읽기 전용, 전용 DB 네트워크만):
 
@@ -255,8 +257,8 @@ WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·
    docker run --rm --network PROJECT_database --read-only --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true --memory 256m --memory-swap 256m --env-file /PRIVATE_CONFIG/migration.env --entrypoint alembic NEW_API_IMAGE -c /opt/sallimbook/alembic.ini upgrade head
    ```
 
-10. 같은 preflight를 다시 실행해 `"database_schema": "current"`를 확인한 뒤 `docker compose -f NEW/compose.json up -d --wait --remove-orphans`로 기동한다. 위 배포 후 확인표(서비스 7개, 검사기 `docker inspect`)와 보안 header를 확인하고, **PC 웹에서** 합성 영수증을 한 장 올린다. 이 시점의 폰은 아직 이전 APK다.
-11. **두 폰을 즉시 업데이트한다**(`/downloads/SallimBook.apk` 또는 `adb install -r`). 새 APK에서 보험 사건 목록·청구 상세와 합성 영수증 사진 업로드를 확인한다.
+10. 같은 preflight를 다시 실행해 `"database_schema": "current"`를 확인한 뒤 `docker compose -f NEW/compose.json up -d --wait --remove-orphans`로 기동한다. v2의 db·api·web·public·node가 모두 healthy인지 확인한다. 보안 헤더와 준비 상태, 새 웹 빌드와 서명 APK의 해시를 대조한다. 합성 영수증은 격리 환경에서만 등록하고 실제 가계에는 시험 데이터를 남기지 않는다. 이 시점의 폰은 아직 이전 APK다.
+11. **두 폰을 즉시 업데이트한다**(`/downloads/SallimBook.apk` 또는 `adb install -r`). 새 APK의 설치 버전과 기존 로그인 유지 여부를 기기에서 확인한다. 보험 사건 목록·청구 상세와 합성 영수증 업로드 확인은 격리 환경에서 수행한다.
 
 이후:
 
@@ -265,7 +267,7 @@ WRG 표식을 수정하지 않는다. 단위 시험 통과는 운영 재설치·
 
 **되돌리기 — 11단계(폰 업데이트) 전까지만.** 그 뒤에는 되돌리지 않고 앞으로 고친다.
 
-1. 점검 5단계에서 끈 WRG 자동 실행과 예약을 계속 꺼 둔다. 이미 다시 켰다면 먼저 `wrg services autostart-off compose-sallimbook-prod`를 성공시킨 뒤 점검 5단계의 `systemctl --user disable --now`로 startup·모든 예약을 멈춘다. 그다음 `docker compose -f NEW/compose.json stop web api inspector scanner`를 실행한다.
+1. 점검 5단계에서 끈 WRG 자동 실행과 예약을 계속 꺼 둔다. 이미 다시 켰다면 먼저 `wrg services autostart-off compose-sallimbook-prod`를 성공시킨 뒤 점검 5단계의 `systemctl --user disable --now`로 startup·모든 예약을 멈춘다. 그다음 v2에서는 `docker compose -f NEW/compose.json stop web api`를 실행한다. 이전 구성은 해당 렌더에 존재하는 검사기만 추가로 멈춘다.
 2. 신규 기록이 없는 점검 시간에 **새 이미지의 스크립트**로 직전 릴리스의 확인된 revision까지 내린다. 직전 DB가 `0029_v2_overhaul`이고 새 DB가 `0030_document_reservation`이면 위 9단계의 `upgrade head`를 `downgrade 0029_v2_overhaul`로 바꾼다. 이전 API도 함께 복구해야 한다. 기존 PDF와 이미지의 열람을 확인하고 크기가 달라지는 신규 이미지 업로드는 수정 버전을 재적용할 때까지 중단한다. `0029`는 단방향이므로 그 아래로 내리지 않는다.
    - 다음 0015~0018 사항은 과거 0014에서 0018까지의 변경에만 해당한다.
    - 0018 downgrade는 기기 행의 설치 key 해시와 마지막 설치 세션 열을 지운다. 폰을 업데이트하기 전에는 새 APK가 보낸 설치 key가 없어 잃는 값이 없다.
@@ -504,7 +506,7 @@ PATH=/VERIFIED_AGE_AND_POSTGRES_TOOL_DIRECTORY:$PATH \
 
 `test_deployment`는 새로 빌드한 웹 이미지와 network-none 단발 컨테이너로 Compose/Caddy 설정·이미지 버전·파일 capability 제거·umask 077에서의 cap-drop root 설정 읽기·UID 10001 설정 읽기를 검사한다. 공개 JSON/404 및 사설 APK의 GET/HEAD·내용·다운로드 header·그 외 경로/POST 거부도 확인한다. API나 실제 APK 서명 검사를 대신하지 않는다. 실제 tailnet 노드를 만들지 않는다. `test_recovery`는 공통 DB 시험 lock과 `sallimbook-dev`의 `db-test`만 사용하고 새 UUID 이름의 합성 source/restore DB를 만든다. 종료 시 자신이 만든 DB만 제거하고 test 컨테이너를 중지한다. 임시 합성 age/field key는 시험 종료 후 제거하며 실제 키를 사용하지 않는다. vault rotation fixture는 서버 metadata/상태전이를 검사하는 opaque fixture이며 클라이언트 암호학 증거가 아니다.
 
-`test_runtime`은 새 `sallimbook-ops-smoke-*` Compose 프로젝트·내부 네트워크·합성 볼륨에서 migration, 제한된 DB 역할, UID10001/tmpfs, 이미지(Pillow EXIF 제거 재인코딩)·PDF(`pypdf` 스크립트 차단) 업로드와 암호화 저장·다운로드를 검사하고 그 프로젝트만 제거한다. 호스트 포트/노드를 만들지 않는다. `test_release`는 임시 합성 서명키로 연속 두 release를 만들고 서명/버전/변조 거부를 검사한 뒤 키·APK를 제거한다. 실제 서명키나 기기 설치는 사용하지 않는다. Docker 네트워크를 생성/제거하는 시험과 Chromium 전체 검사는 순차 실행하여 `ERR_NETWORK_CHANGED` 간섭을 피한다.
+`test_runtime`은 새 `sallimbook-ops-smoke-*` Compose 프로젝트·내부 네트워크·합성 볼륨에서 migration, 제한된 DB 역할, UID10001/tmpfs, PNG의 EXIF 제거·픽셀 보존, PDF 원본 유지, 실제 저장 크기·체크섬, 암호화 저장·다운로드와 익명 접근 차단을 검사하고 그 프로젝트만 제거한다. 호스트 포트/노드를 만들지 않는다. `test_release`는 임시 합성 서명키로 연속 두 release를 만들고 서명/버전/변조 거부를 검사한 뒤 키·APK를 제거한다. 실제 서명키나 기기 설치는 사용하지 않는다. Docker 네트워크를 생성/제거하는 시험과 Chromium 전체 검사는 순차 실행하여 `ERR_NETWORK_CHANGED` 간섭을 피한다.
 
 운영 완료에는 별도로 실제 허용/비허용 기기의 사설 접근, 외부 443의 JSON 이외 차단, DB 비노출, 실제 패스키, 이전 앱-새 API, 두 기기 데이터 보존 업데이트, WSL 재시작 복귀, 서명키/서버키/복구코드 별도 보관, 전체 도메인 fixture·G1~G6 인수, 실제 새 환경 복원 시각과 RPO/RTO 측정이 필요하다. 이 문서나 단위검사만으로 SB-036~040을 완료 처리하지 않는다.
 

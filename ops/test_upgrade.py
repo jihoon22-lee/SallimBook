@@ -183,11 +183,11 @@ def snapshot_query(old_schema):
 
 
 def application_services(rendered):
-    """Keep the actual old renderer's inspector dependency in upgrade and rollback."""
-    names = (
-        ("scanner", "inspector", "api") if "inspector" in rendered["services"]
-        else ("scanner", "api")
-    )
+    """Start only the API and its real dependencies from each release's renderer."""
+    services = rendered["services"]
+    if "api" not in services:
+        raise ValueError("Missing API in upgrade rehearsal")
+    names = tuple(name for name in ("scanner", "inspector", "api") if name in services)
     available = {"db", *names}
     for name in names:
         if set(rendered["services"][name].get("depends_on", ())) - available:
@@ -358,8 +358,10 @@ def main(old_image, new_image):
             api["volumes"] = [
                 "synthetic_secrets:/run/secrets:ro",
                 "synthetic_documents:/srv/documents",
-                "scanner_socket:/run/scanner:ro",
-            ] + (["inspector_socket:/run/inspector:ro"] if "inspector" in names else [])
+            ]
+            for helper in ("scanner", "inspector"):
+                if helper in names:
+                    api["volumes"].append(f"{helper}_socket:/run/{helper}:ro")
             db = result["db"]
             db["environment"]["POSTGRES_DB"] = database
             db["healthcheck"]["test"][-1] = database
@@ -422,8 +424,9 @@ def main(old_image, new_image):
             env_file=app_env,
         )
         old["backup"]["tmpfs"] = ["/tmp"]
-        new = services(render(config(new_id, new_revision))["compose.json"], new_id,
-                       ("scanner", "inspector", "api"))
+        new_rendered = render(config(new_id, new_revision))["compose.json"]
+        new_names = application_services(new_rendered)
+        new = services(new_rendered, new_id, new_names)
         volumes = {name: {} for name in (
             "db_data", "scanner_socket", "inspector_socket", "synthetic_secrets",
             "synthetic_documents", "operator_secrets", "backups",
@@ -493,10 +496,11 @@ def main(old_image, new_image):
         try:
             # Old release as deployed: own schema, roles, data and backup.
             compose("old", "run", "--rm", "init")
-            compose("old", "up", "-d", "--wait", "db", "scanner")
+            compose("old", "up", "-d", "--wait", "db")
             compose("old", "run", "--rm", "--no-deps", "migrate")
             compose("old", "run", "--rm", "--no-deps", "provision")
-            compose("old", "up", "-d", "--wait", "--wait-timeout", "120", "api")
+            compose("old", "up", "-d", "--wait", "--wait-timeout", "120", *old_names)
+            healthy("old", (*old_names, "db"))
             seeded = python_in_api("old", SEED)
             backed_up = compose("old", "run", "--rm", "--no-deps", "backup")
             assert json.loads(backed_up.strip().splitlines()[-1])
@@ -518,8 +522,8 @@ def main(old_image, new_image):
             run(migration_command(network, admin_env, new_id, "upgrade", "head"))
             assert schema(new_id) == "current"
             compose("new", "up", "-d", "--wait", "--wait-timeout", "180",
-                    "scanner", "inspector", "api")
-            healthy("new", ("api", "scanner", "inspector", "db"))
+                    *new_names)
+            healthy("new", (*new_names, "db"))
             upgraded, upgraded_overrides = snapshot()
             same(before, upgraded, "Upgrade changed rows beyond the documented fields")
             changed = {key for key in before_overrides
@@ -528,7 +532,7 @@ def main(old_image, new_image):
             assert changed == expected_changes, changed
 
             # Rollback before any phone update: downgrade with the new image's scripts.
-            compose("new", "stop", "api", "inspector", "scanner")
+            compose("new", "stop", *reversed(new_names))
             run(migration_command(network, admin_env, new_id, "downgrade", old_schema))
             assert schema(new_id) == "upgrade-required"
             rolled_back, rolled_overrides = snapshot()
@@ -544,8 +548,8 @@ def main(old_image, new_image):
             run(migration_command(network, admin_env, new_id, "upgrade", "head"))
             assert schema(new_id) == "current"
             compose("new", "up", "-d", "--wait", "--wait-timeout", "180",
-                    "scanner", "inspector", "api")
-            healthy("new", ("api", "scanner", "inspector", "db"))
+                    *new_names)
+            healthy("new", (*new_names, "db"))
             regenerated = python_in_api("new", REGENERATE, seeded)
             print(
                 "PASS: old " + old_revision[:7] + " seed/backup, new " + new_revision[:7]

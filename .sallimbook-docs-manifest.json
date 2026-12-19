@@ -34,8 +34,8 @@
       "git_sha1": "ce260d3ff73739a414ffc2015c4570c638237d7b"
     },
     "CHANGELOG.md": {
-      "sha256": "5dfdbef88f6a66355080f2fb196c1ffbf78ae5aafadf87f63ddb37844141d4d8",
-      "git_sha1": "7d57fade3462340999175b52965fd316d29e3de7"
+      "sha256": "227c20e12f05fc3beb69aff5741bcea007bfda4364f2dc3ddf71ceeb43301e3a",
+      "git_sha1": "347f22c5a87dba1414db0ea617d7bd7d480e9994"
     },
     "CONTRIBUTING.md": {
       "sha256": "acc150b1986b3760e780c8fe98ee4477603d718e0ccce5b6be6950b236b6f4db",
@@ -214,8 +214,8 @@
       "git_sha1": "e6d820e88ae172899065951290755305c5d6cf4a"
     },
     "docs/operations-runbook.md": {
-      "sha256": "41a2eb60db28b610087f738680e00ab0f0c05c449d915dceb9592c0e77cc3e3f",
-      "git_sha1": "f9be01724de74b4e109cb7e1f0551cce752f6869"
+      "sha256": "1f96adf78159dfc0d6be25f5452a669753b6ec851710f475ecfc831adc347e61",
+      "git_sha1": "99ed7817a646e3a9d6e7b907f3079afa3eaed92c"
     },
     "docs/adr/client-implementation-and-tests.md": {
       "sha256": "6794f33ebc8fe035dad195b2eb4b840e39d55039b2c16f763873959f00e65c2a",

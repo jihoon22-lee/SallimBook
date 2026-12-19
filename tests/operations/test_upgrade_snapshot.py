@@ -22,6 +22,16 @@ class UpgradeSnapshotTests(unittest.TestCase):
 
 
 class UpgradeServicesTests(unittest.TestCase):
+    def test_v2_runs_with_just_api_and_database_without_exposing_other_services(self):
+        rendered = {"services": {
+            "api": {"depends_on": {"db": {"condition": "service_healthy"}}},
+            "db": {}, "node": {}, "web": {}, "public": {},
+        }}
+        self.assertEqual(application_services(rendered), ("api",))
+        del rendered["services"]["api"]
+        with self.assertRaises(ValueError):
+            application_services(rendered)
+
     def test_old_renderer_without_inspector_keeps_two_app_services(self):
         rendered = {"services": {"scanner": {}, "api": {"depends_on": {"db": {}, "scanner": {}}}}}
         self.assertEqual(application_services(rendered), ("scanner", "api"))
