@@ -455,13 +455,14 @@ function AmountLine({
 }) {
   const { last } = row;
   return (
-    <li className="sb-row max-[359px]:flex-wrap">
-      <div className="min-w-0 flex-1 max-[359px]:basis-full">
+    // Sizes follow the text size of the phone: without room for both, the box moves below the name.
+    <li className="sb-row flex-wrap">
+      <div className="min-w-0 shrink grow-999 basis-26">
         <p className="sb-row-title">{row.name}</p>
         <div className="sb-row-sub">
           {last ? (
             <>
-              <span className="tabular-nums">
+              <span className="whitespace-nowrap tabular-nums">
                 {formatMonthShortKo(last.month, current)} {formatKrwPlain(last.krw)}
               </span>
               {!kept && typed === undefined && row.saved === null && (
@@ -485,7 +486,7 @@ function AmountLine({
         </div>
       </div>
       <MoneyInput
-        className="w-44 shrink-0 max-[359px]:w-full"
+        className="grow basis-44"
         label={`${row.name} 금액 (원)`}
         value={typed ?? row.saved ?? ""}
         disabled={disabled}

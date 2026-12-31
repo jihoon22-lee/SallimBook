@@ -135,12 +135,8 @@
     border-color: var(--border);
   }
 
-  h1,
-  h2,
-  h3,
-  p,
-  li,
-  button {
+  /* Korean wraps between words; only a word wider than its box is cut. */
+  body {
     word-break: keep-all;
     overflow-wrap: anywhere;
   }

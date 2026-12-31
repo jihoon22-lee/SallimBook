@@ -79,6 +79,42 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     ]);
   });
 
+  test("Larger text on the phone keeps every amount in one piece", async ({ page }) => {
+    await mockV2Api(page);
+    // An Android web view scales the root size by the text size chosen on the phone.
+    await page.addInitScript(() => {
+      new MutationObserver(() =>
+        document.documentElement?.style.setProperty("font-size", "130%"),
+      ).observe(document, { childList: true });
+    });
+    await page.goto("/");
+    await expect(page.locator(".sb-skeleton")).toHaveCount(0);
+    const total = page.getByText("1억 8,000만 원");
+    expect(await total.evaluate((amount) => amount.getClientRects().length)).toBe(1);
+    for (const path of ["/", "/assets", "/assets?tab=monthly"]) {
+      await page.goto(path);
+      await expect(page.locator(".sb-skeleton")).toHaveCount(0);
+      await expect(page.getByText(/\d원/).first()).toBeVisible();
+      const cut = await page.evaluate(() => {
+        const found: string[] = [];
+        const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        while (texts.nextNode()) {
+          const node = texts.currentNode as Text;
+          if (node.parentElement?.closest(".sr-only, script, style")) continue;
+          for (const amount of node.data.matchAll(/\d[\d,]*(만\u00a0원|만|억|원)?/g)) {
+            const range = document.createRange();
+            range.setStart(node, amount.index);
+            range.setEnd(node, amount.index + amount[0].length);
+            const lines = Array.from(range.getClientRects(), (box) => Math.round(box.top));
+            if (new Set(lines).size > 1) found.push(amount[0]);
+          }
+        }
+        return found;
+      });
+      expect(cut, path).toEqual([]);
+    }
+  });
+
   test("Each line on the home screen opens the item it is about", async ({ page }) => {
     await mockV2Api(page);
     await page.goto("/");

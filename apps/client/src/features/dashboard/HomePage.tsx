@@ -14,6 +14,7 @@ import {
   formatKrwCompact,
   formatKrwMan,
   formatKrwSigned,
+  formatKrwManWon,
   formatKrwUnits,
   formatMonthKo,
   formatMonthShortKo,
@@ -131,18 +132,18 @@ function NetWorth({ overview }: { overview: Overview }) {
         className="block rounded-[1.125rem] bg-[var(--hero)] px-5 pt-5 pb-4 text-white"
       >
         <span className="text-sm text-white/80">우리 집 순자산</span>
-        <span className="flex items-end justify-between gap-3">
-          <strong className="text-3xl font-bold tracking-tight">
-            <span aria-hidden>
-              {formatKrwMan(holdings.net_assets_krw)}
-              {parseKrwBigInt(holdings.net_assets_krw) === 0n ? "" : " "}원
-            </span>
+        <span className="flex items-end gap-3">
+          <strong className="max-w-full shrink-0 text-3xl font-bold tracking-tight">
+            <span aria-hidden>{formatKrwManWon(holdings.net_assets_krw)}</span>
             <span className="sr-only">{formatKrw(holdings.net_assets_krw)}</span>
           </strong>
-          <Sparkline
-            values={points.map((p) => p.net_assets_krw)}
-            className="mb-1 max-[359px]:hidden"
-          />
+          {/* The chart takes the room the amount leaves, and goes away before it is a speck. */}
+          <span className="@container flex min-w-0 flex-1 justify-end">
+            <Sparkline
+              values={points.map((p) => p.net_assets_krw)}
+              className="mb-1 @max-[3rem]:hidden"
+            />
+          </span>
         </span>
         <dl className="mt-4 flex flex-wrap justify-between gap-x-4 gap-y-1 border-t border-white/20 pt-3 text-sm">
           {figures.map((figure) => (

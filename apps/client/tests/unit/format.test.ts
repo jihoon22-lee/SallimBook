@@ -17,6 +17,7 @@ import {
   formatKrwMan,
   formatKrwPlain,
   formatKrwSigned,
+  formatKrwManWon,
   formatKrwUnits,
   formatMaskedCardPan,
   formatMonthKo,
@@ -116,8 +117,12 @@ describe("Card PAN and date/timezone formatting", () => {
     assert.equal(formatKrwMan("9999"), "9,999");
     assert.equal(formatKrwMan("0", true), "0");
     assert.equal(formatKrwMan(null), "—");
+    assert.equal(formatKrwManWon("645293210"), "6억 4,529만\u00a0원");
+    assert.equal(formatKrwManWon("-100000000"), "−1억\u00a0원");
+    assert.equal(formatKrwManWon("9999"), "9,999원");
+    assert.equal(formatKrwManWon("0"), "0원");
     assert.equal(formatKrwUnits("2166467"), "216만 6,467원");
-    assert.equal(formatKrwUnits("645290000"), "6억 4,529만 원");
+    assert.equal(formatKrwUnits("645290000"), "6억 4,529만\u00a0원");
     assert.equal(formatKrwUnits("-123456"), "−12만 3,456원");
     assert.equal(formatKrwUnits("9999"), "9,999원");
     assert.equal(formatKrwUnits("0"), "0원");

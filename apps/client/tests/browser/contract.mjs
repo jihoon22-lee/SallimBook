@@ -643,7 +643,7 @@ async function inventory() {
     mimeType: "image/png",
     buffer: Buffer.from(data, "base64"),
   });
-  await visible("서류를 안전하게 첨부했어요.");
+  await visible("서류를 첨부했어요.");
   await button("synthetic.png 삭제").click();
   await button("정말 삭제").click();
   await visible("첨부 파일을 삭제했어요.");

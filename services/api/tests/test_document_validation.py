@@ -330,6 +330,7 @@ def test_inspection_requires_capacity_and_limits_normalized_file_size(monkeypatc
         ("IMG_0002.heif", "image/heif", "IMG_0002.jpg", "image/jpeg"),
         ("2026.12.31 영수증", "image/webp", "2026.12.31 영수증.webp", "image/webp"),
         ("보험증권", "application/pdf", "보험증권.pdf", "application/pdf"),
+        ("약관.html", "application/pdf", "약관.html.pdf", "application/pdf"),
         ("가" * 255, "application/pdf", "가" * 251 + ".pdf", "application/pdf"),
     ],
 )

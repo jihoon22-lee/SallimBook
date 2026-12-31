@@ -34,8 +34,8 @@
       "git_sha1": "ce260d3ff73739a414ffc2015c4570c638237d7b"
     },
     "CHANGELOG.md": {
-      "sha256": "2dec61196a8e2ea2c28da71e3d6674db09a5ca319a1b4032d96652e9b151f6f8",
-      "git_sha1": "2786521d4795cf1fd7b7f083783b887302a57612"
+      "sha256": "6be1b48e31284fca3daf64b718935094e0dc70677dec8a2798c5c7a6879b90c5",
+      "git_sha1": "d7e154486054e3a41a1ccc6b4c3c297449c39990"
     },
     "CONTRIBUTING.md": {
       "sha256": "acc150b1986b3760e780c8fe98ee4477603d718e0ccce5b6be6950b236b6f4db",
@@ -102,8 +102,8 @@
       "git_sha1": "2d3e4c5507a2ad53e9efdc6aab8b0a6f37c20bf4"
     },
     "docs/design-system.md": {
-      "sha256": "667cc201bb06233f006cf8b4813480ebd7ae3f378083e10e028ec74712a23f39",
-      "git_sha1": "300165d12f7a5e4d572b856969167f307b964ddf"
+      "sha256": "d08ca7c7e03e4452625234568a28dd40567c3d3c9fb79bcc876f5f86c4cfac1a",
+      "git_sha1": "a6b4d032689f2d51e2d062a53bef0b33d554d8b8"
     },
     "docs/future-integrations.md": {
       "sha256": "9efb2233e7edebb057fe8c4ba6e557c86ba34d8085eb43998ac471f9adbf9689",

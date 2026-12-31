@@ -156,7 +156,7 @@ def test_file_type_permission_and_traversal_checks(tmp_path, keys, case):
         {"original_name": "x\\name.pdf"},
         {"original_name": "x\n.pdf"},
         {"original_name": "x\u202e.pdf"},
-        {"original_name": "x.html"},
+        {"mime_type": "text/html"},
         {"mime_type": "image/svg+xml"},
         {"contains_no_card_data": False},
         {"contains_no_card_data": 1},

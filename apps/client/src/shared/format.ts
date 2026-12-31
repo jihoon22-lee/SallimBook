@@ -60,15 +60,19 @@ export function formatKrwMan(
   );
 }
 
+/** A large total with its unit: 6억 4,529만 원. The unit never starts a line of its own. */
+export function formatKrwManWon(value: string | number | bigint): string {
+  const text = formatKrwMan(value);
+  return `${text}${/[억만]$/.test(text) ? "\u00a0" : ""}원`;
+}
+
 /** Exact amount read in 억 and 만: 216만 6,467원. */
 export function formatKrwUnits(value: string | number | bigint | null | undefined): string {
   if (value === null || value === undefined || value === "") return "미입력";
   const n = parseKrwBigInt(value);
   const abs = n < 0n ? -n : n;
   const rest = abs % 10_000n;
-  if (abs < 10_000n || rest === 0n) {
-    return `${formatKrwMan(n)}${abs < 10_000n ? "" : " "}원`;
-  }
+  if (abs < 10_000n || rest === 0n) return formatKrwManWon(n);
   return `${formatKrwMan(n)} ${rest.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")}원`;
 }
 

@@ -60,8 +60,8 @@ export function HoldingSheet({
         )
       }
     >
-      <div className="flex items-end justify-between gap-3 pb-3">
-        <div className="min-w-0">
+      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 pb-3">
+        <div>
           <p className="text-xs text-[var(--text-muted)]">
             {item.basis_month
               ? `${formatMonthShortKo(item.basis_month, current)} 금액`
