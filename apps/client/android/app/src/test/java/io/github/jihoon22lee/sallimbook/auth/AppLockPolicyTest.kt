@@ -36,13 +36,63 @@ class AppLockPolicyTest {
         assertFalse(old.isLocked()); assertTrue(restarted.isLocked())
         assertFalse(restarted.allowed(restarted.ticket(AppRequestKind.PROTECTED)))
     }
-    @Test fun backgroundBoundaryIsExactlySixtySeconds() {
-        for (duration in listOf(59_999L, 60_000L, 60_001L)) {
-            val policy = unlocked()
-            policy.pause(); policy.background(100)
-            policy.resume(100 + duration, false)
-            assertEquals(duration >= 60_000L, policy.isLocked())
+    @Test fun backgroundBoundaryIsExactlyTheChosenGrace() {
+        for (grace in listOf(60_000L, 180_000L, 300_000L, 900_000L, 1_800_000L, 3_600_000L)) {
+            for (duration in listOf(grace - 1, grace, grace + 1)) {
+                val policy = unlocked(grace)
+                policy.pause(); policy.background(100)
+                assertEquals(duration >= grace, policy.isLocked(100 + duration))
+                policy.resume(100 + duration, false)
+                assertEquals(duration >= grace, policy.isLocked())
+            }
         }
+    }
+    @Test fun graceStaysBetweenOneMinuteAndOneHour() {
+        for ((asked, kept) in listOf(0L to 60_000L, 900_000L to 900_000L, 86_400_000L to 3_600_000L)) {
+            assertEquals(kept, enabledPolicy(asked).graceMillis)
+            val policy = AppLockPolicy()
+            assertTrue(policy.configure(enabled = true, graceMillis = asked))
+            assertEquals(kept, policy.graceMillis)
+        }
+    }
+    @Test fun lockingTheDeviceNeitherShortensNorExtendsTheGrace() {
+        val back = unlocked(900_000L)
+        val ticket = back.ticket(AppRequestKind.PROTECTED)
+        back.pause(); back.background(1_000L)
+        back.resume(600_000L, false)
+        assertFalse(back.isLocked()); assertTrue(back.allowed(ticket))
+        assertNull(back.remaining(600_000L))
+
+        // Resumed behind the device's lock screen: the time since leaving keeps counting.
+        val behind = unlocked(900_000L)
+        behind.pause(); behind.background(1_000L)
+        behind.resume(600_000L, true)
+        assertFalse(behind.isLocked())
+        assertEquals(301_000L, behind.remaining(600_000L))
+        behind.resume(900_999L, false)
+        assertFalse(behind.isLocked())
+
+        val late = unlocked(900_000L)
+        late.pause(); late.background(1_000L)
+        late.resume(600_000L, true)
+        late.resume(901_000L, false)
+        assertTrue(late.isLocked())
+    }
+    @Test fun aFirstResumeBehindTheDeviceLockStartsTheCountdown() {
+        val policy = unlocked()
+        policy.resume(5_000L, true)
+        assertEquals(60_000L, policy.remaining(5_000L))
+        assertTrue(policy.expire(65_000L)); assertTrue(policy.isLocked())
+        assertNull(policy.remaining(65_000L))
+    }
+    @Test fun theClockLocksEvenWhenTheTimerSleptThroughTheGrace() {
+        val policy = unlocked()
+        policy.pause(); policy.background(1_000L)
+        assertFalse(policy.isLocked(60_999L)); assertTrue(policy.isLocked(61_000L))
+        // Only asked, not yet locked: coming back is what ends the old tickets.
+        assertFalse(policy.isLocked())
+        policy.resume(61_000L, false)
+        assertTrue(policy.isLocked())
     }
     @Test fun wallClockIsNotUsedAndInvalidMonotonicOrderFailsClosed() {
         val policy = unlocked()
@@ -54,11 +104,11 @@ class AppLockPolicyTest {
         policy.pause(); policy.resume(100_000, false)
         assertFalse(policy.isLocked())
     }
-    @Test fun deviceLockAndManualLockInvalidateEveryOldAttempt() {
-        for (screenLock in listOf(false, true)) {
+    @Test fun expiryAndManualLockInvalidateEveryOldAttempt() {
+        for (expired in listOf(false, true)) {
             val policy = unlocked()
             val old = policy.ticket(AppRequestKind.REAUTHENTICATE)
-            if (screenLock) policy.resume(1, true) else policy.lock()
+            if (expired) { policy.background(1); policy.resume(60_001, true) } else policy.lock()
             assertFalse(policy.unlock(old)); assertTrue(policy.isLocked())
         }
     }

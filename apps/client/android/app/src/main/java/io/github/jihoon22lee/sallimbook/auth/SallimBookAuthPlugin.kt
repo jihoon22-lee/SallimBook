@@ -38,7 +38,7 @@ import java.security.MessageDigest
  * - Native Keystore session auth (login, onboarding, passkeys, logout)
  * - Single generic parallel `apiRequest` HTTP proxy (up to 32 concurrent calls) + streaming download
  * - Optional biometric App Lock settings (default OFF)
- * - Native helpers: sensitive clipboard (60s auto-clear), local reminder scheduling, home widget sync, deep links
+ * - Native helpers: sensitive clipboard (3-minute auto-clear), local reminder scheduling, home widget sync, deep links
  */
 @CapacitorPlugin(
     name = "SallimBookAuth",
@@ -49,7 +49,7 @@ import java.security.MessageDigest
 class SallimBookAuthPlugin : Plugin() {
     companion object {
         private const val MAX_PENDING_CALLS = 32
-        private const val CLIPBOARD_CLEAR_MILLIS = 60_000L
+        private const val CLIPBOARD_CLEAR_MILLIS = 180_000L
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -434,7 +434,7 @@ class SallimBookAuthPlugin : Plugin() {
         else launchUi(call, NativePasskeyActivity.INVITE)
     } }
 
-    // --- Native UX Utilities (Clipboard with 60s auto-clear, Reminders, Home Widget) ---
+    // --- Native UX Utilities (Clipboard with 3-minute auto-clear, Reminders, Home Widget) ---
 
     @PluginMethod fun copySensitiveText(call: PluginCall) { main.post {
         if (!trustedForeground()) { failure(call, AuthCode.ACCESS_DENIED); return@post }

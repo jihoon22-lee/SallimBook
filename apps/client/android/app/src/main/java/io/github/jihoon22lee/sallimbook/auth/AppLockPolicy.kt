@@ -11,10 +11,15 @@ internal object AppLockRequests {
 
 internal class AppLockPolicy(
     initialEnabled: Boolean = false,
-    initialGraceMillis: Long = 60_000L,
+    initialGraceMillis: Long = MIN_GRACE_MILLIS,
 ) {
+    companion object {
+        const val MIN_GRACE_MILLIS = 60_000L
+        const val MAX_GRACE_MILLIS = 3_600_000L
+    }
+
     var enabled: Boolean = initialEnabled; private set
-    var graceMillis: Long = initialGraceMillis; private set
+    var graceMillis: Long = initialGraceMillis.coerceIn(MIN_GRACE_MILLIS, MAX_GRACE_MILLIS); private set
     var locked: Boolean = initialEnabled; private set
     var generation = 0L; private set
     private var backgroundAt: Long? = null
@@ -22,10 +27,9 @@ internal class AppLockPolicy(
 
     @Synchronized fun configure(enabled: Boolean, graceMillis: Long): Boolean {
         if (this.enabled && this.locked) return false
-        val clamped = graceMillis.coerceIn(60_000L, 300_000L)
         val wasEnabled = this.enabled
         this.enabled = enabled
-        this.graceMillis = clamped
+        this.graceMillis = graceMillis.coerceIn(MIN_GRACE_MILLIS, MAX_GRACE_MILLIS)
         if (!enabled) {
             locked = false
             backgroundAt = null
@@ -34,12 +38,13 @@ internal class AppLockPolicy(
         return true
     }
 
+    /**
+     * The chosen grace holds even when the device itself was locked in between. An app can be resumed
+     * behind the device's lock screen, where nothing is visible yet, so the time keeps running there.
+     */
     @Synchronized fun resume(now: Long, deviceLocked: Boolean) {
-        val away = backgroundAt
-        if (enabled && (deviceLocked || (away != null && (now < away || now - away >= graceMillis)))) {
-            lock()
-        }
-        backgroundAt = null
+        expire(now)
+        if (deviceLocked) background(now) else backgroundAt = null
         foreground = true
     }
 
@@ -48,14 +53,21 @@ internal class AppLockPolicy(
         if (enabled && backgroundAt == null) backgroundAt = now
     }
 
-    @Synchronized fun expire(now: Long): Boolean {
-        if (!enabled) return false
+    private fun graceOver(now: Long): Boolean {
         val away = backgroundAt ?: return false
-        if (!locked && (now < away || now - away >= graceMillis)) {
-            lock()
-            return true
-        }
-        return false
+        return now < away || now - away >= graceMillis
+    }
+
+    @Synchronized fun expire(now: Long): Boolean {
+        if (!enabled || locked || !graceOver(now)) return false
+        lock()
+        return true
+    }
+
+    /** Time left until the lock, or null when nothing is counting down. */
+    @Synchronized fun remaining(now: Long): Long? {
+        val away = backgroundAt ?: return null
+        return if (!enabled || locked) null else (graceMillis - (now - away)).coerceAtLeast(0L)
     }
 
     @Synchronized fun lock() {
@@ -77,6 +89,9 @@ internal class AppLockPolicy(
     }
 
     @Synchronized fun isLocked(): Boolean = enabled && locked
+
+    /** Locked as soon as the grace is over, even while the timer that would say so has yet to run. */
+    @Synchronized fun isLocked(now: Long): Boolean = enabled && (locked || graceOver(now))
 
     /** Cancellation and the final unlock decision share the request's monitor. */
     fun unlockAfterServerProof(gate: ForegroundRequest, deviceUnlocked: () -> Boolean): Boolean = gate.whileActive {

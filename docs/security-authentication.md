@@ -19,14 +19,15 @@
 - **비노출 경계**:
   - 일반 목록 API는 마스킹된 값(`masked_number`, `last_four`, `has_stored_details`)만 반환합니다.
   - 서버 요청/응답/예외 로그, 감사 로그, 사용자 내보내기(JSON/CSV/ZIP), IndexedDB 오프라인 캐시에는 민감 평문을 절대 포함하지 않습니다.
-  - Android에서 민감 번호 복사 시 `ClipDescription.EXTRA_IS_SENSITIVE` 플래그를 적용하고 60초 후 클립보드를 자동 비웁니다. 열람한 민감 번호는 시트를 닫을 때까지 화면에 유지됩니다.
+  - Android에서 민감 번호 복사 시 `ClipDescription.EXTRA_IS_SENSITIVE` 플래그를 적용하고 3분 후 클립보드를 자동 비웁니다.
+  - 열람한 번호와 입력 중인 번호는 그 시트를 닫거나 앱이 잠길 때까지 유지됩니다. 다른 앱에 다녀와도 지우지 않습니다. ([열람·잠금·첨부 제한 조정](adr/everyday-viewing-and-attachments.md))
 
 ---
 
 ## 3. 앱 잠금 (선택형 · 기본 OFF)
 
 - **기본값**: Android 앱 잠금은 기본적으로 **꺼져(OFF)** 있어 일상 진입 마찰을 없앴습니다.
-- **활성화 시 동작**: 설정에서 켜면 1분 / 3분 / 5분 백그라운드 유예 시간을 선택할 수 있으며, 잠금 시 DayNight 커튼 오버레이(WebView React 상태 보존)와 생체 인증 프롬프트, `FLAG_SECURE` 화면 보호가 함께 동작합니다.
+- **활성화 시 동작**: 설정에서 켜면 유예 시간을 1분·3분·5분·15분·30분·1시간 중에서 고릅니다. 앱이 보이지 않게 된 때부터 재며, 다른 앱으로 바꿀 때와 화면이 꺼질 때 모두 고른 시간을 지킵니다. 앱을 새로 시작하면 항상 잠겨 있습니다. 잠금 시 DayNight 커튼 오버레이(WebView React 상태 보존)와 생체 인증 프롬프트, `FLAG_SECURE` 화면 보호가 함께 동작합니다.
 - **주의**: 지문·얼굴 인증은 특정 개인의 신원 증명이 아니라 기기에 등록된 OS 인증 수단의 검증입니다. 프런트 플래그만으로 잠금이나 서버 권한을 우회할 수 없습니다.
 
 ---
@@ -35,8 +36,8 @@
 
 ClamAV·Tesseract 별도 컨테이너 없이 API 프로세스 내부([validation.py](../services/api/src/sallimbook/documents/validation.py))에서 안전하게 검증합니다.
 
-- **이미지 (JPEG/PNG/WebP, 최대 15 MiB)**: 서버에서 15 MiB 상한을 강제하고 Pillow로 디코딩 검증 후 EXIF/GPS/메타데이터를 제거해 재인코딩합니다. Android 앱은 `FileProvider` 임시 파일을 통해 카메라 영수증 촬영을 지원합니다.
-- **PDF (최대 50 MiB, 페이지 수 제한 없음)**: `pypdf`로 파싱하여 `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile` 및 JS 기반 `/OpenAction`이 포함된 문서만 차단합니다.
+- **이미지 (JPEG/PNG/WebP/HEIC, 최대 15 MiB)**: 서버에서 15 MiB 상한을 강제하고 디코딩 검증 후 EXIF/GPS/메타데이터를 제거해 재인코딩합니다. 형식은 파일 이름이 아니라 디코딩 결과로 판단합니다. HEIC는 JPEG로 바꿔 저장하며, 해독은 메모리와 시간을 제한한 별도 프로세스([pictures.py](../services/api/src/sallimbook/documents/pictures.py))에서만 합니다. Android 앱은 `FileProvider` 임시 파일을 통해 카메라 영수증 촬영을 지원합니다.
+- **PDF (최대 50 MiB, 페이지 수 제한 없음)**: `pypdf`로 파싱하여 `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile` 및 JS 기반 `/OpenAction`이 포함된 문서만 차단합니다. 편집·인쇄만 제한한 PDF는 비밀번호 없이 열어 같은 검사를 한 뒤 원본을 보관하고, 열 때 비밀번호가 필요한 PDF는 이유를 알리고 받지 않습니다.
 - **저장·할당량·정리**: 모든 문서는 비공개 저장소에 암호화 저장(가계 할당량 1 GiB, 전역 4 GiB)되며 가계 권한(`household_id`) 검증을 통과한 lock-free 다운로드 요청으로만 스트리밍합니다. 고아·삭제 파일은 매일 04:00 KST `document-cleanup` 예약 작업이 정리합니다.
 
 ---

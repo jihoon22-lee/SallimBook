@@ -17,8 +17,8 @@ SallimBook 이름, 7개 필수 영역, Android 중심·PC 웹 동등 핵심 기�
 | 운영 | 현재 PC WSL, SallimBook 전용 자원·Tailscale 노드 | 기존 서버 설정 변경 금지; PC/WSL 중단 시 이용 중단 |
 | 날짜·통화 | Asia/Seoul, KRW | 기존 기록 변환 영향 검토 |
 | 오프라인 | online-first | 동기화/암호화 ADR 필요 |
-| 비밀 표시 | 최대30초, 이탈 즉시잠금 | 보안·사용성 검토 |
-| 앱 잠금 | 백그라운드1분 후 | 기기 실사용 검토 |
+| 비밀 표시 | 화면을 닫거나 앱이 잠길 때까지 ([결정](adr/everyday-viewing-and-attachments.md)) | 보안·사용성 검토 |
+| 앱 잠금 | 기본 꺼짐, 켜면 1분~1시간 유예 | 기기 실사용 검토 |
 | Android 최소 | API30 사용자 승인 | S25 Ultra·S24 Ultra 실기기 검증 |
 | 키 파생 | PBKDF2-HMAC-SHA256≥600k 후보 | 성능/암호호환/보안 리뷰 |
 
