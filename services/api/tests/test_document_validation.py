@@ -395,6 +395,37 @@ def test_a_script_is_found_however_the_pdf_refers_to_it(opens, objects, compress
     assert _refused(_raw_pdf(opens, objects, compressed), "application/pdf") == "DOCUMENT_MALWARE"
 
 
+_TURNS = b"<< /S /GoTo /D [3 0 R /Fit] "
+
+
+@pytest.mark.parametrize(
+    ("opens", "objects", "compressed"),
+    [
+        # Of two entries with the same name viewers may take the other one.
+        (b"[3 0 R /Fit] /OpenAction 5 0 R", {5: _SCRIPT}, []),
+        (b"[3 0 R /Fit] /OpenAction 5 0 R", {4: _object_stream(5, _SCRIPT)}, [5]),
+        (_TURNS + b"/S/Launch /F (synthetic) >>", {}, []),
+        (_TURNS + b"/S /L#61unch /F (synthetic) >>", {}, []),
+        # What cannot be read ends the entries for one reader and only this entry for another.
+        (_TURNS + b"/X ? /Next << /S /Launch /F (synthetic) >> >>", {}, []),
+        (b"5 0 R", {4: _object_stream(5, _TURNS + b"/X ? /Next << /S /Launch >> >>")}, [5]),
+        (_TURNS + b"null /Next << /S /Launch /F (synthetic) >> >>", {}, []),
+    ],
+)
+def test_a_script_is_found_where_the_reader_leaves_it_out(opens, objects, compressed):
+    assert _refused(_raw_pdf(opens, objects, compressed), "application/pdf") == "DOCUMENT_MALWARE"
+
+
+def test_a_pdf_with_small_mistakes_and_links_is_kept():
+    for more in (
+        b"/PageMode /UseNone /PageMode /UseOutlines",
+        b"/X ? /PageMode /UseNone",
+        b"/URI << /Base (https://example.com/wiki/JavaScript) >>",
+    ):
+        pdf = _raw_pdf(b"[3 0 R /Fit] " + more)
+        assert validate_document(pdf, "application/pdf").page_count == 1
+
+
 def test_a_pdf_with_something_unreadable_inside_is_refused():
     for pdf in (
         # The table names an object that its stream does not give out: a viewer might find it.

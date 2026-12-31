@@ -15,6 +15,7 @@ import resource
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import chain
 
 SECONDS = 60
 MEMORY_BYTES = 768 * 1024 * 1024  # A 50-megapixel photo needs about 600 MB.
@@ -80,6 +81,10 @@ _ACTIVE_ACTIONS = frozenset(
     {"/JavaScript", "/Launch", "/GoToE", "/GoToR", "/SubmitForm", "/ImportData"}
 )
 _OBJECT_START = re.compile(rb"(?<!\d)(\d++)[\s\0]++(\d++)[\s\0]++obj")
+# The same as words in the file. Shorter ones would also turn up in the data of a photo.
+_ACTIVE_WORDS = frozenset(name.encode() for name in _ACTIVE_ACTIONS | {"/XFA"})
+_NAME = re.compile(rb"/[^\s\0()<>\[\]{}/%]*+")
+_ESCAPED = re.compile(rb"#([0-9A-Fa-f]{2})")
 
 
 class _Objects:
@@ -146,6 +151,24 @@ def _is_active(reader, data: bytes) -> bool:
     return False
 
 
+def _mentions_active(reader, data: bytes) -> bool:
+    """Whether a script, a program or a form is written anywhere in the file, also out of use.
+
+    The reader keeps the first of two entries with the same name and leaves out what follows one
+    that it cannot read. A viewer may go on with the rest.
+    """
+    packed = (reader.get_object(number) for number in {n for n, _ in reader.xref_objStm.values()})
+    for text in chain([data], (stream.get_data() for stream in packed if stream is not None)):
+        before, end = b"", 0
+        for found in _NAME.finditer(text):
+            name = _ESCAPED.sub(lambda code: bytes([int(code[1], 16)]), found[0])
+            # Right behind another name it is a part of a link, except in /S/JavaScript.
+            if name in _ACTIVE_WORDS and (found.start() != end or before == b"/S"):
+                return True
+            before, end = name, found.end()
+    return False
+
+
 def count_pages(data: bytes) -> int:
     """Count the pages of a PDF that opens without a password and only shows something."""
     from pypdf import PasswordType, PdfReader
@@ -163,7 +186,7 @@ def count_pages(data: bytes) -> int:
     pages = len(reader.pages)
     if pages < 1:
         raise ValueError("No pages")
-    if _is_active(reader, data):
+    if _is_active(reader, data) or _mentions_active(reader, data):
         sys.exit(ACTIVE)
     return pages
 

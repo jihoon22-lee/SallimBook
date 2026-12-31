@@ -74,8 +74,8 @@
       "git_sha1": "7e86fdcbbb744571071d994e752cf92f80cad95c"
     },
     "docs/security-authentication.md": {
-      "sha256": "4fc7fa5a23799b301bc466a0f82ce2adca6a772dd977a88a16ed4624c5b90ec5",
-      "git_sha1": "e471950248b8db92fb3a1531ab3effd979266668"
+      "sha256": "8650df36a5da3e03854e4ae08317d5c71b6793ee3a7fe346afccf1cf10bcc853",
+      "git_sha1": "991fc98383e0ce4c40cca3ccf220ec00aa9a25fd"
     },
     "docs/insurance-workflows.md": {
       "sha256": "02e584554ef499bd0343662907b2da48bf4bf2d1d378b810f564deef27d518da",
@@ -258,8 +258,8 @@
       "git_sha1": "015bfc901bd25c2ad2f762a0e676ef4e4eb376cd"
     },
     "docs/adr/everyday-viewing-and-attachments.md": {
-      "sha256": "c3037d180393e2e381b4b1642903de8a033263cdbd42f6c78947eb28d1d97bcd",
-      "git_sha1": "78a53160aaeb3f6e244780a48fc475c4fb6bf960"
+      "sha256": "73c28840beeb989f34e8e84d21cf92cc327e4184113e029a5bb212f8923a81a6",
+      "git_sha1": "b4bfc2eef33d58785b1916edb61dc0c3bf3ddbdb"
     }
   }
 }
