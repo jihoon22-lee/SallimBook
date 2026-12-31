@@ -360,8 +360,8 @@ def _raw_pdf(opens: bytes, objects=None, compressed=None, *, generation=0) -> by
     return bytes(data)
 
 
-def _object_stream(number: int, content: bytes, *, count: int = 1) -> bytes:
-    head = b"%d 0 " % number
+def _object_stream(number: int, content: bytes, *, count: int = 1, start: int = 0) -> bytes:
+    head = b"%d %d " % (number, start)
     packed = zlib.compress(head + content)
     return (
         b"<< /Type /ObjStm /N %d /First %d /Filter /FlateDecode /Length %d >>\nstream\n"
@@ -421,10 +421,13 @@ def test_a_script_is_found_where_the_reader_leaves_it_out(opens, objects, compre
 
 
 def test_a_script_is_found_in_packed_objects_the_reader_overlooks():
-    pdf = _raw_pdf(
-        b"[3 0 R /Fit] /OpenAction 5 0 R", {4: _object_stream(5, _SCRIPT)}, [5], generation=1
-    )
-    assert _refused(pdf, "application/pdf") == "DOCUMENT_MALWARE"
+    again = b"[3 0 R /Fit] /OpenAction "
+    for pdf in (
+        _raw_pdf(again + b"5 0 R", {4: _object_stream(5, _SCRIPT)}, [5], generation=1),
+        # An object starts where the stream says, even in the middle of what looks like a string.
+        _raw_pdf(again + b"<< /S 5 0 R >>", {4: _object_stream(5, b"(/Launch ", start=1)}, [5]),
+    ):
+        assert _refused(pdf, "application/pdf") == "DOCUMENT_MALWARE"
 
 
 def test_a_pdf_with_small_mistakes_and_links_is_kept():
@@ -434,8 +437,11 @@ def test_a_pdf_with_small_mistakes_and_links_is_kept():
         b"/URI << /Base (https://example.com/wiki/JavaScript) >>",
         b"/X << /S /Rendition /OP 0 >>",
     ):
-        pdf = _raw_pdf(b"[3 0 R /Fit] " + more)
-        assert validate_document(pdf, "application/pdf").page_count == 1
+        for pdf in (
+            _raw_pdf(b"[3 0 R /Fit] " + more),
+            _raw_pdf(b"[3 0 R /Fit] /X 5 0 R", {4: _object_stream(5, b"<< " + more + b">>")}, [5]),
+        ):
+            assert validate_document(pdf, "application/pdf").page_count == 1
 
 
 def test_a_pdf_with_something_unreadable_inside_is_refused():

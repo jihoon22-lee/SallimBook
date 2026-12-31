@@ -154,10 +154,14 @@ def _is_active(reader, objects: _Objects) -> bool:
     return False
 
 
-def _starts_a_string(text: bytes, end: int) -> bool:
-    """Whether what stands before `end` is the beginning of a string, such as a link."""
-    opened = text.rfind(b"(", 0, end)
-    return opened >= 0 and _UNBROKEN.fullmatch(text, opened + 1, end) is not None
+def _in_a_string(text: bytes, at: int, starts: list[int]) -> bool:
+    """Whether the name at `at` belongs to a string, such as a link, that no object starts in."""
+    opened = text.rfind(b"(", 0, at)
+    return (
+        opened >= 0
+        and _UNBROKEN.fullmatch(text, opened + 1, at) is not None
+        and not any(opened < start <= at for start in starts)
+    )
 
 
 def _mentions_active(reader, objects: _Objects, data: bytes) -> bool:
@@ -168,16 +172,18 @@ def _mentions_active(reader, objects: _Objects, data: bytes) -> bool:
     """
     from pypdf.generic import IndirectObject
 
-    packed = (
-        stream.get_data()
-        for number in {number for number, _ in reader.xref_objStm.values()}
-        for stream in objects.read(IndirectObject(number, 0, reader))
-    )
+    def packed():
+        for number in {number for number, _ in reader.xref_objStm.values()}:
+            for stream in objects.read(IndirectObject(number, 0, reader)):
+                text, first = stream.get_data(), stream["/First"]
+                # The numbers in front say where each object starts.
+                yield text, [first + int(start) for start in re.findall(rb"\d+", text[:first])]
+
     unseen = set(_ACTIVE_WORDS | _SCRIPTED_MEDIA)
-    for text in chain([data], packed):
+    for text, starts in chain([(data, [])], packed()):
         for found in _NAME.finditer(text):
             name = _ESCAPED.sub(lambda code: bytes([int(code[1], 16)]), found[0])
-            if name in unseen and not _starts_a_string(text, found.start()):
+            if name in unseen and not _in_a_string(text, found.start(), starts):
                 unseen.remove(name)
                 if name in _ACTIVE_WORDS or unseen.isdisjoint(_SCRIPTED_MEDIA):
                     return True

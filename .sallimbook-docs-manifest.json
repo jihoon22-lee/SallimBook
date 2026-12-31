@@ -258,8 +258,8 @@
       "git_sha1": "015bfc901bd25c2ad2f762a0e676ef4e4eb376cd"
     },
     "docs/adr/everyday-viewing-and-attachments.md": {
-      "sha256": "73c28840beeb989f34e8e84d21cf92cc327e4184113e029a5bb212f8923a81a6",
-      "git_sha1": "b4bfc2eef33d58785b1916edb61dc0c3bf3ddbdb"
+      "sha256": "5372abd544578031861dfa1296509effd66c764c45420dc3f23971cf6a87ee74",
+      "git_sha1": "d7fa5dd7ba3a6196dece7b3bf5c4e1196ec224c4"
     }
   }
 }
