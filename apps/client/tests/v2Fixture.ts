@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 export const MEMBER_ME = {
   user_id: "00000000-0000-4000-8000-000000000001",
@@ -44,20 +44,52 @@ const ASSET_LOAN = "00000000-0000-4000-8000-000000000202";
 const ASSET_MG = "00000000-0000-4000-8000-000000000203";
 const ACCOUNT_ID = "00000000-0000-4000-8000-000000000301";
 const ACCOUNT_MG_ID = "00000000-0000-4000-8000-000000000302";
-const CARD_ID = "00000000-0000-4000-8000-000000000401";
+export const CARD_ID = "00000000-0000-4000-8000-000000000401";
 const PLAN_ID = "00000000-0000-4000-8000-000000000501";
+const CARD_PLAN_ID = "00000000-0000-4000-8000-000000000502";
+const SALARY_ID = "00000000-0000-4000-8000-000000000551";
+const SALARY_RECORD_ID = "00000000-0000-4000-8000-000000000561";
 export const POLICY_ID = "00000000-0000-4000-8000-000000000601";
+const CAR_POLICY_ID = "00000000-0000-4000-8000-000000000602";
 export const CASE_ID = "00000000-0000-4000-8000-000000000701";
 const LINK_ID = "00000000-0000-4000-8000-000000000801";
 const REPLACEMENT_ID = "00000000-0000-4000-8000-000000000899";
 export const CLAIM_ID = "00000000-0000-4000-8000-000000000901";
+
+/** A claim the insurer wants more documents for. */
+const CLAIM = {
+  id: CLAIM_ID,
+  household_id: MEMBER_ME.household_id,
+  case_id: CASE_ID,
+  policy_id: POLICY_ID,
+  claim_state: "documents_required",
+  submitted_on: "2026-12-01",
+  requested_krw: "57500",
+  decided_krw: null,
+  claim_reference: null,
+  decision_note: "진단서 원본",
+  expense_count: 0,
+  received_krw: "0",
+  returned_krw: "0",
+  net_received_krw: "0",
+  version: 1,
+  created_at: "2026-12-01T00:00:00Z",
+  updated_at: "2026-12-01T00:00:00Z",
+  created_by_member_id: MEMBER_ME.member_id,
+  updated_by_member_id: MEMBER_ME.member_id,
+};
 
 /** The mock household lives on one day, so no test depends on the date it runs. */
 const NOW = "2026-12-15T09:00:00+09:00";
 
 export async function mockV2Api(page: Page, { olderServer = false } = {}) {
   await page.clock.setFixedTime(NOW);
+  // Two sheets under one key leave a copy behind that no button closes.
+  page.on("console", (message) => {
+    if (message.type() === "error") expect.soft(message.text()).not.toContain("same key");
+  });
   let calendarChecked = false;
+  let salaryReceived = false;
   let batchSavedCount = 0;
   let quickVisitCreated = false;
   let replacementCancelled = false;
@@ -85,7 +117,8 @@ export async function mockV2Api(page: Page, { olderServer = false } = {}) {
     if (path === "/api/v1/me") return json(MEMBER_ME);
     if (path === "/api/v1/auth/web/csrf") return json({ csrf_token: "synthetic-csrf-token" });
     if (path === "/api/v1/household/people") {
-      return json({ items: [PERSON_ME, PERSON_SPOUSE, PERSON_PARENT], next_cursor: null });
+      // The server lists the newest first; the screens put them in the family's order.
+      return json({ items: [PERSON_PARENT, PERSON_SPOUSE, PERSON_ME], next_cursor: null });
     }
 
     if (path === "/api/v1/household-overview") {
@@ -666,44 +699,136 @@ export async function mockV2Api(page: Page, { olderServer = false } = {}) {
     if (path === "/api/v1/expense-plan-summary") return json({ combined_known_krw: "320000" });
     if (path === "/api/v1/income/summary")
       return json({
-        totals: { earned_net_krw: "0", insurance_net_krw: "0", net_inflow_krw: "0" },
+        totals: {
+          earned_net_krw: salaryReceived ? "4000000" : "0",
+          insurance_net_krw: "0",
+          net_inflow_krw: salaryReceived ? "4000000" : "0",
+          record_count: salaryReceived ? 1 : 0,
+        },
         members: [],
-        expected: { known_amount_krw: "0", unknown_count: 0, members: [] },
+        expected: { known_amount_krw: "4000000", unknown_count: 0, record_count: 1, members: [] },
+        expected_receipts: salaryReceived
+          ? [
+              {
+                expected_income_id: SALARY_ID,
+                cash_record_id: SALARY_RECORD_ID,
+                amount_krw: "4000000",
+                occurred_on: "2026-12-15",
+              },
+            ]
+          : [],
       });
-    if (path === "/api/v1/expense-plans") {
+    const salaryRecord = {
+      id: SALARY_RECORD_ID,
+      household_id: MEMBER_ME.household_id,
+      member_id: MEMBER_ME.member_id,
+      kind: "salary",
+      flow: "in",
+      amount_krw: "4000000",
+      period_month: "2026-12",
+      date_precision: "day",
+      occurred_on: "2026-12-15",
+      note: "월급",
+      state: "active",
+      editable: true,
+      version: 1,
+    };
+    if (path === "/api/v1/income")
+      return json({ items: salaryReceived ? [salaryRecord] : [], next_cursor: null });
+    if (path === "/api/v1/income-planning/expected")
       return json({
         items: [
           {
-            id: PLAN_ID,
+            id: SALARY_ID,
             household_id: MEMBER_ME.household_id,
+            member_id: MEMBER_ME.member_id,
+            label: "월급",
+            amount_krw: "4000000",
+            note: null,
+            active: true,
             version: 1,
-            ended_on: null,
-            end_reason: null,
-            history: [],
-            versions: [
-              {
-                id: "pv-1",
-                effective_from: "2024-01-01",
-                effective_until: null,
-                monthly_equivalent_krw: "320000",
-                budget_treatment: "included",
-                tracking_mode: "plan_only",
-                plan_kind: "recurring",
-                title: "아파트 관리비",
-                category: "주거·관리비",
-                economic_type: "expense",
-                frequency: "monthly",
-                interval_count: 1,
-                due_day: 25,
-                expected_amount_krw: "320000",
-                subject_member_id: null,
-              },
-            ],
           },
         ],
         next_cursor: null,
       });
+    if (path === `/api/v1/income-planning/expected/${SALARY_ID}/receive`) {
+      salaryReceived = true;
+      return json(salaryRecord, 201);
     }
+    if (path === `/api/v1/income/${SALARY_RECORD_ID}/void`) {
+      salaryReceived = false;
+      return json({ ...salaryRecord, state: "voided", version: 2 });
+    }
+    if (path === "/api/v1/expense-plans") {
+      const plan = (id: string, terms: object) => ({
+        id,
+        household_id: MEMBER_ME.household_id,
+        version: 1,
+        ended_on: null,
+        end_reason: null,
+        history: [],
+        versions: [
+          {
+            id: `pv-${id}`,
+            effective_from: "2024-01-01",
+            effective_until: null,
+            budget_treatment: "included",
+            tracking_mode: "plan_only",
+            plan_kind: "recurring",
+            economic_type: "expense",
+            interval_count: 1,
+            annual_month: null,
+            anchor_date: null,
+            subject_member_id: null,
+            loan_asset_id: null,
+            account_id: null,
+            card_id: null,
+            foreign_amount_reference: null,
+            currency_reference: null,
+            note: null,
+            ...terms,
+          },
+        ],
+      });
+      return json({
+        items: [
+          plan(PLAN_ID, {
+            title: "아파트 관리비",
+            category: "주거·관리비",
+            frequency: "monthly",
+            due_day: 25,
+            expected_amount_krw: "320000",
+            monthly_equivalent_krw: "320000",
+            account_id: ACCOUNT_ID,
+          }),
+          plan(CARD_PLAN_ID, {
+            title: "자동차보험",
+            category: "보험",
+            frequency: "annual",
+            annual_month: 3,
+            due_day: 10,
+            expected_amount_krw: "600000",
+            monthly_equivalent_krw: "50000",
+            card_id: CARD_ID,
+          }),
+        ],
+        next_cursor: null,
+      });
+    }
+
+    if (path === `/api/v1/recurring-rules/${CARD_PLAN_ID}/insurance-link`)
+      return json({
+        rule_id: CARD_PLAN_ID,
+        link: {
+          id: "00000000-0000-4000-8000-000000000571",
+          policy_id: CAR_POLICY_ID,
+          product_name: "다이렉트 자동차보험",
+          insurer: "합성화재",
+          policy_status: "active",
+          active: true,
+          ended_at: null,
+        },
+      });
 
     if (path === "/api/v1/expense-plans/calendar") {
       return json({
@@ -740,7 +865,12 @@ export async function mockV2Api(page: Page, { olderServer = false } = {}) {
 
     if (path === `/api/v1/expense-plans/${PLAN_ID}/paid-check`) {
       calendarChecked = method === "POST";
-      return json({ checked: calendarChecked });
+      return json({
+        checked: calendarChecked,
+        check_id: calendarChecked ? "00000000-0000-4000-8000-000000000678" : null,
+        check_version: calendarChecked ? 1 : null,
+        paid_on: calendarChecked ? "2026-12-15" : null,
+      });
     }
 
     if (path === "/api/v1/cards") {
@@ -804,6 +934,13 @@ export async function mockV2Api(page: Page, { olderServer = false } = {}) {
             treatment_state: "ongoing",
             financial_state: "open",
             net_burden_krw: "57500",
+            follow_up: {
+              unlinked_expense_count: 0,
+              documents_required_count: 1,
+              reviewing_count: 0,
+              below_decision_count: 0,
+              insurance_returned_krw: "0",
+            },
             version: 1,
             created_at: "2026-11-20T00:00:00Z",
             updated_at: "2026-11-20T00:00:00Z",
@@ -853,16 +990,27 @@ export async function mockV2Api(page: Page, { olderServer = false } = {}) {
 
     if (path === `/api/v1/insurance/cases/${CASE_ID}/quick-visit` && method === "POST") {
       quickVisitCreated = true;
-      return json({ hospital_node: {}, pharmacy_node: {}, expenses: [] }, 201);
+      return json(
+        {
+          hospital_node_id: "00000000-0000-4000-8000-000000000711",
+          hospital_expense_id: "00000000-0000-4000-8000-000000000712",
+          pharmacy_node_id: "00000000-0000-4000-8000-000000000713",
+          pharmacy_expense_id: "00000000-0000-4000-8000-000000000714",
+        },
+        201,
+      );
     }
 
     if (path === `/api/v1/insurance/cases/${CASE_ID}/nodes`) {
       return json({ items: [], next_cursor: null });
     }
 
-    if (path === "/api/v1/insurance/medical-expenses" || path === "/api/v1/insurance/claims") {
-      return json({ items: [], next_cursor: null });
+    if (path === "/api/v1/insurance/claims") {
+      const policy = url.searchParams.get("policy_id") ?? POLICY_ID;
+      return json({ items: policy === POLICY_ID ? [CLAIM] : [], next_cursor: null });
     }
+    if (path === `/api/v1/insurance/claims/${CLAIM_ID}`)
+      return json({ ...CLAIM, expense_ids: [], evidence_summaries: [] });
 
     if (path === "/api/v1/insurance/policies") {
       return json({
@@ -884,6 +1032,88 @@ export async function mockV2Api(page: Page, { olderServer = false } = {}) {
             updated_at: "2026-01-01T00:00:00Z",
             created_by_member_id: MEMBER_ME.member_id,
             updated_by_member_id: MEMBER_ME.member_id,
+          },
+          {
+            id: CAR_POLICY_ID,
+            household_id: MEMBER_ME.household_id,
+            insurer: "합성화재",
+            product_name: "다이렉트 자동차보험",
+            coverage_start: "2026-03-10",
+            coverage_end: null,
+            insured_member_id: PERSON_ME.id,
+            policyholder_member_id: PERSON_ME.id,
+            has_number: false,
+            masked_number: null,
+            status: "active",
+            version: 1,
+            created_at: "2026-03-10T00:00:00Z",
+            updated_at: "2026-03-10T00:00:00Z",
+            created_by_member_id: MEMBER_ME.member_id,
+            updated_by_member_id: MEMBER_ME.member_id,
+          },
+        ],
+        next_cursor: null,
+      });
+    }
+
+    if (path === "/api/v1/insurance/summary") {
+      const money = {
+        status: "active",
+        monthly_premium_krw: "0",
+        paid_before_krw: null,
+        paid_through: null,
+        paid_estimated_krw: "0",
+        paid_total_krw: null,
+        estimated_from_month: null,
+        estimated_months: 0,
+        unknown_months: 0,
+        received_krw: "0",
+        recovery_percent: null,
+      };
+      return json({
+        as_of: "2026-12-15",
+        policy_count: 2,
+        paid_unknown_count: 1,
+        monthly_premium_krw: "50000",
+        paid_total_krw: "500000",
+        received_krw: "0",
+        matched_received_krw: "0",
+        unassigned_received_krw: "0",
+        recovery_percent: null,
+        policies: [
+          {
+            ...money,
+            policy_id: POLICY_ID,
+            insurer: "삼성화재",
+            product_name: "4세대 실손의료보험",
+          },
+          {
+            ...money,
+            policy_id: CAR_POLICY_ID,
+            insurer: "합성화재",
+            product_name: "다이렉트 자동차보험",
+            monthly_premium_krw: "50000",
+            paid_estimated_krw: "500000",
+            paid_total_krw: "500000",
+            estimated_from_month: "2026-03",
+            estimated_months: 10,
+          },
+        ],
+      });
+    }
+
+    if (path === `/api/v1/insurance/policies/${CAR_POLICY_ID}/premium-links`) {
+      return json({
+        items: [
+          {
+            id: "00000000-0000-4000-8000-000000000571",
+            household_id: MEMBER_ME.household_id,
+            policy_id: CAR_POLICY_ID,
+            rule_id: CARD_PLAN_ID,
+            rule: { id: CARD_PLAN_ID, versions: [{ title: "자동차보험" }] },
+            active: true,
+            ended_at: null,
+            version: 1,
           },
         ],
         next_cursor: null,
