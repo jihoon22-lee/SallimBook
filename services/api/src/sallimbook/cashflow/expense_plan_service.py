@@ -55,7 +55,15 @@ def monthly_equivalent(version):
     )
 
 
-def _validate(session, principal, payload, *, for_update=True, allow_archived_subject_id=None):
+def _validate(
+    session,
+    principal,
+    payload,
+    *,
+    for_update=True,
+    allow_archived_subject_id=None,
+    current=None,
+):
     recurring._validate_method(
         session,
         principal,
@@ -63,6 +71,9 @@ def _validate(session, principal, payload, *, for_update=True, allow_archived_su
         payload.card_id,
         payload.loan_asset_id,
         for_update=for_update,
+        kept=()
+        if current is None
+        else (current.account_id, current.card_id, current.loan_asset_id),
     )
     if payload.subject_member_id is not None:
         allow_archived = (
@@ -147,8 +158,14 @@ def change_plan(session, principal, rule_id, payload, if_match, key):
             raise DomainError("RULE_PERIOD_OVERLAP", "종료일 전의 적용일을 선택해 주세요.", 409)
         versions = recurring._versions(session, principal, row.id)
         anchor, pending = split_plan_at(session, principal, versions, start)
-        current_subject = versions[-1].subject_member_id if versions else None
-        _validate(session, principal, payload, allow_archived_subject_id=current_subject)
+        current = versions[-1] if versions else None
+        _validate(
+            session,
+            principal,
+            payload,
+            allow_archived_subject_id=current and current.subject_member_id,
+            current=current,
+        )
         recurring._revoke(session, principal, pending)
         if anchor is not None and anchor.effective_until != start:
             anchor.effective_until = start
@@ -393,8 +410,12 @@ def plan_summary(session, principal, day):
     return summarize_plan_versions(versions, day)
 
 
-def _calendar_occurrences(session, principal, month: str, *, only_rule_id=None):
-    """The first valid due date per rule and month, shared by calendar and paid checks."""
+def _calendar_occurrences(session, principal, month: str, *, only_rule_id=None, since=None):
+    """The first valid due date per rule and month, shared by calendar and paid checks.
+
+    A plan paid every few days can fall due again in the month: `since` takes its first date
+    from that day on.
+    """
     begin_readonly_snapshot(session)
     first = month_start(month)
     last = month_end(month)
@@ -439,6 +460,10 @@ def _calendar_occurrences(session, principal, month: str, *, only_rule_id=None):
             if version.frequency == "days":
                 if version.anchor_date is None:
                     continue
+                if since is not None:
+                    win_start = max(win_start, since)
+                    if win_end < win_start:
+                        continue
                 occ = occurrence_dates(
                     version.anchor_date,
                     win_start,
@@ -596,7 +621,9 @@ def upcoming_payments(session, principal, today: date) -> UpcomingPayments:
         (
             (due_date, month, version)
             for month in months
-            for rule_id, version, due_date, _ in _calendar_occurrences(session, principal, month)
+            for rule_id, version, due_date, _ in _calendar_occurrences(
+                session, principal, month, since=today
+            )
             if today <= due_date <= through
             and version.budget_treatment == "included"
             and (rule_id, month_start(month)) not in checked

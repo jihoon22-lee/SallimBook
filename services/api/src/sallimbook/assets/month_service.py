@@ -125,6 +125,34 @@ def _scope(asset: Asset | AssetMonthValue) -> dict:
     return {field: getattr(asset, field) for field in SCOPE_FIELDS}
 
 
+def _follow_asset(row: AssetMonthValue, asset: Asset) -> None:
+    """Take over what changed on the asset since the row was written.
+
+    A new name, owner, category or end date leaves the entered amount as it is. Another basis or
+    share changes what that amount means, so someone has to look at it again.
+    """
+    different_basis = row.amount_basis != asset.amount_basis
+    revalued = different_basis or row.household_share != asset.household_share
+    for field, content in _scope(asset).items():
+        setattr(row, field, content)
+    row.source_asset_version = asset.version
+    if not revalued:
+        return
+    if different_basis:
+        # The cleared amount is no longer the carried one, so its origin goes too.
+        row.input_amount_krw = None
+        row.origin, row.origin_revision_id = "manual", None
+    row.owned_amount_krw = (
+        None
+        if row.input_amount_krw is None
+        else owned_valuation(
+            row.input_amount_krw, household_share=row.household_share, basis=row.amount_basis
+        )
+    )
+    row.verification_state = "missing" if row.input_amount_krw is None else "carried_unconfirmed"
+    row.as_of_date = None
+
+
 def _scope_stale(rows: list[AssetMonthValue], assets: list[Asset]) -> bool:
     existing = {row.asset_id: row for row in rows}
     return set(existing) != {asset.id for asset in assets} or any(
@@ -509,30 +537,8 @@ def synchronize_scope(
         value = existing.get(asset.id)
         if value is None:
             session.add(_new_value(principal, revision, asset))
-            continue
-        changed = _scope(value) != _scope(asset)
-        different_basis = value.amount_basis != asset.amount_basis
-        for field, content in _scope(asset).items():
-            setattr(value, field, content)
-        value.source_asset_version = asset.version
-        if changed:
-            if different_basis:
-                # The cleared amount is no longer the carried one, so its origin goes too.
-                value.input_amount_krw = None
-                value.origin, value.origin_revision_id = "manual", None
-            value.owned_amount_krw = (
-                None
-                if value.input_amount_krw is None
-                else owned_valuation(
-                    value.input_amount_krw,
-                    household_share=value.household_share,
-                    basis=value.amount_basis,
-                )
-            )
-            value.verification_state = (
-                "missing" if value.input_amount_krw is None else "carried_unconfirmed"
-            )
-            value.as_of_date = None
+        else:
+            _follow_asset(value, asset)
     revision.updated_at = utcnow()
     session.flush()
     _totals(_values(session, revision))
@@ -1079,11 +1085,6 @@ def batch_update_values(
         # Prune assets that are no longer eligible for this month.
         for stale_asset_id in set(existing) - eligible_ids:
             session.delete(existing.pop(stale_asset_id))
-        explicit_input_ids = {
-            item.asset_id
-            for item in payload.items
-            if not item.verify_carried and "input_amount_krw" in item.model_fields_set
-        }
         prior_rows = None
         for asset in eligible:
             if asset.id not in existing:
@@ -1092,30 +1093,8 @@ def batch_update_values(
                 added = _new_value(principal, revision, asset, prior_rows.get(asset.id))
                 session.add(added)
                 existing[asset.id] = added
-            else:
-                row = existing[asset.id]
-                if _scope(row) != _scope(asset):
-                    different_basis = row.amount_basis != asset.amount_basis
-                    for field, content in _scope(asset).items():
-                        setattr(row, field, content)
-                    row.source_asset_version = asset.version
-                    if asset.id not in explicit_input_ids:
-                        if different_basis:
-                            row.input_amount_krw = None
-                            row.origin, row.origin_revision_id = "manual", None
-                        row.owned_amount_krw = (
-                            None
-                            if row.input_amount_krw is None
-                            else owned_valuation(
-                                row.input_amount_krw,
-                                household_share=row.household_share,
-                                basis=row.amount_basis,
-                            )
-                        )
-                        row.verification_state = (
-                            "missing" if row.input_amount_krw is None else "carried_unconfirmed"
-                        )
-                        row.as_of_date = None
+            elif _scope(existing[asset.id]) != _scope(asset):
+                _follow_asset(existing[asset.id], asset)
         session.flush()
 
         default_date = payload.default_as_of_date or min(month_end(month), today)

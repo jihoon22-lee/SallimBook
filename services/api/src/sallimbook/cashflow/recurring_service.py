@@ -94,11 +94,20 @@ def _audit(session, principal, row, entity, action, fields, before=None, after=N
 
 
 def _validate_method(
-    session, principal, account_id, card_id, loan_asset_id=None, *, on=None, for_update=True
+    session,
+    principal,
+    account_id,
+    card_id,
+    loan_asset_id=None,
+    *,
+    on=None,
+    for_update=True,
+    kept=(),
 ):
     # Plans (on=None) need a method still in use; an actual payment only needs it on that day.
-    def closed(ended_on):
-        return ended_on is not None and (on is None or ended_on < on)
+    # One the plan already has (`kept`) may have ended: other terms can change beside it.
+    def closed(identifier, ended_on):
+        return ended_on is not None and identifier not in kept and (on is None or ended_on < on)
 
     account = None
     asset_ids = set()
@@ -113,17 +122,17 @@ def _validate_method(
     }
     if loan_asset_id is not None:
         loan = assets[loan_asset_id]
-        if loan.kind != "liability" or loan.ended_on is not None:
+        if loan.kind != "liability" or (loan.ended_on is not None and loan.id not in kept):
             raise DomainError("LOAN_UNAVAILABLE", "사용 중인 부채를 선택해 주세요.", 422)
     if account is not None:
         scoped_entity(session, FinancialAccount, account_id, principal, for_update=for_update)
-        if closed(assets[account.asset_id].ended_on):
+        if closed(account.id, assets[account.asset_id].ended_on):
             raise DomainError("ACCOUNT_UNAVAILABLE", "사용 중인 납부 계좌를 선택해 주세요.", 422)
     if card_id is not None:
         from sallimbook.cards.models import Card
 
         card = scoped_entity(session, Card, card_id, principal, for_update=for_update)
-        if closed(card.ended_on):
+        if closed(card.id, card.ended_on):
             raise DomainError("CARD_UNAVAILABLE", "사용 중인 납부 카드를 선택해 주세요.", 422)
 
 

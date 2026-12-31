@@ -1028,6 +1028,95 @@ class TestAssetMonthsDatabase:
             assert current["values"][0]["verification_state"] == "carried_unconfirmed"
             assert confirm(client, account_actor, "2026-01").status_code == 409
 
+    def test_a_new_name_owner_or_end_keeps_the_amount_that_was_entered(
+        self, months_app, account_actor
+    ):
+        actor = account_actor
+
+        def edit(client, asset, **changes):
+            response = client.patch(
+                f"/api/v1/assets/{asset['id']}",
+                json=changes,
+                headers={**actor.headers, "If-Match": f'"{asset["version"]}"'},
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        def batch(client, asset, amount):
+            current = read_month(client, actor, "2026-01")
+            response = client.put(
+                "/api/v1/asset-months/2026-01/batch-values",
+                json={
+                    "revision_id": current["revision_id"],
+                    "items": [{"asset_id": asset["id"], "input_amount_krw": amount}],
+                },
+                headers={
+                    **actor.headers,
+                    "If-Match": f'"{current["version"]}"',
+                    "Idempotency-Key": uuid4().hex,
+                },
+            )
+            assert response.status_code == 200, response.text
+            return {row["asset_id"]: row for row in response.json()["values"]}
+
+        with TestClient(months_app) as client:
+            named = add_asset(client, actor, name="합성 통장")
+            shared = add_asset(client, actor, name="합성 집", amount_basis="whole")
+            other = add_asset(client, actor, name="합성 예금")
+            draft(client, actor, "2026-01")
+            observe(client, actor, "2026-01", named["id"], "100", "2026-01-20")
+            observe(client, actor, "2026-01", shared["id"], "800", "2026-01-21")
+
+            named = edit(
+                client,
+                named,
+                name="합성 생활비 통장",
+                ownership_kind="individual",
+                owner_member_id=str(actor.member_id),
+                inclusion_status="excluded",
+                ended_on="2026-01-31",
+            )
+            shared = edit(client, shared, household_share="0.5")
+            rows = batch(client, other, "30")
+            kept = rows[named["id"]]
+            assert (kept["name"], kept["inclusion_status"], kept["ended_on"]) == (
+                "합성 생활비 통장",
+                "excluded",
+                "2026-01-31",
+            )
+            assert (kept["owned_amount_krw"], kept["verification_state"], kept["as_of_date"]) == (
+                "100",
+                "verified",
+                "2026-01-20",
+            )
+            # Half of the house is another amount: it waits for someone to look at it again.
+            halved = rows[shared["id"]]
+            assert (halved["owned_amount_krw"], halved["verification_state"]) == (
+                "400",
+                "carried_unconfirmed",
+            )
+            assert halved["as_of_date"] is None
+
+            batch(client, shared, "900")
+            edit(client, named, name="합성 관리비 통장")
+            before = read_month(client, actor, "2026-01")
+            assert before["scope_stale"] is True
+            synchronized = client.post(
+                "/api/v1/asset-months/2026-01/sync-scope",
+                json={"revision_id": before["revision_id"]},
+                headers={**actor.headers, "If-Match": f'"{before["version"]}"'},
+            )
+            assert synchronized.status_code == 200
+            current = read_month(client, actor, "2026-01")
+            assert {row["name"] for row in current["values"]} == {
+                "합성 관리비 통장",
+                "합성 집",
+                "합성 예금",
+            }
+            assert {row["verification_state"] for row in current["values"]} == {"verified"}
+            closed = confirm(client, actor, "2026-01", acknowledge_non_month_end_dates=True)
+            assert closed.status_code == 200, closed.text
+
     def test_foreign_household_month_and_asset_access_is_hidden(
         self, months_app, account_actor, db_engine
     ):
