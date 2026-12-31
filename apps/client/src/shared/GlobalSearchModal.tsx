@@ -1,28 +1,48 @@
 import { useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { useQuery } from "@tanstack/react-query";
-import { Search, ArrowRight, X } from "lucide-react";
-import { apiCall, apiClient } from "../platform/api";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Search, X } from "lucide-react";
+import type { components } from "@sallimbook/api-client";
+import { apiCall, apiClient, errorMessageKo } from "../platform/api";
 import {
   isTopModalBackHandler,
   lockBodyScroll,
   registerModalBackHandler,
 } from "../platform/navigation";
-import { Badge } from "./Skeleton";
+import { useOnlineStatus } from "../platform/offlineCache";
+import { formatDateKo } from "./format";
+import { ErrorBanner } from "./Skeleton";
+import { Row, Rows } from "./ui";
 
-const DOMAIN_META: Record<string, { label: string; route: (id: string) => string }> = {
-  asset: { label: "자산", route: (id) => `/assets?focus=${id}` },
-  account: { label: "계좌", route: (id) => `/assets?focus=${id}` },
-  card: { label: "카드", route: (id) => `/living?tab=cards&focus=${id}` },
-  expense_plan: { label: "지출 계획", route: (id) => `/living?tab=plans&focus=${id}` },
-  insurance_policy: { label: "보험 계약", route: (id) => `/insurance?tab=policies&focus=${id}` },
-  insurance_case: { label: "보험 사건", route: (id) => `/insurance/cases/${id}` },
-  appliance: { label: "가전", route: (id) => `/homecare?tab=appliances&focus=${id}` },
-  consumable: { label: "소모품", route: (id) => `/homecare?tab=stock&focus=${id}` },
+type Hit = components["schemas"]["SearchHit"];
+
+const KIND_LABEL: Record<Hit["kind"], string> = {
+  asset: "자산",
+  account: "계좌",
+  card: "카드",
+  expense_plan: "지출 계획",
+  insurance_policy: "보험 계약",
+  insurance_case: "보험 사건",
+  appliance: "가전",
+  consumable: "소모품",
 };
 
+/** What kind of record it is, and enough to tell it from one with a similar name. */
+function hitFacts({ kind, subtitle }: Hit) {
+  // The server already names an asset "자산" or "부채".
+  if (kind === "asset" && subtitle) return [subtitle];
+  const when = kind === "insurance_case" && subtitle;
+  return [KIND_LABEL[kind], when ? formatDateKo(when) : subtitle];
+}
+
 export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return open ? <SearchDialog onClose={onClose} /> : null;
+}
+
+function SearchDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
+  const online = useOnlineStatus();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -30,76 +50,86 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
     onCloseRef.current = onClose;
   }, [onClose]);
   const [query, setQuery] = useState("");
-  const [debounced, setDebounced] = useState("");
+  /** What is really looked up, a moment after the typing stops. */
+  const [term, setTerm] = useState("");
 
   useEffect(() => {
-    const id = window.setTimeout(() => setDebounced(query.trim()), 180);
-    return () => window.clearTimeout(id);
+    const timer = window.setTimeout(() => setTerm(query.trim()), 180);
+    return () => window.clearTimeout(timer);
   }, [query]);
 
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setDebounced("");
-    const prevActive = document.activeElement as HTMLElement | null;
-    const closeTop = () => onCloseRef.current();
+    const before = document.activeElement as HTMLElement | null;
+    const close = () => onCloseRef.current();
+    const unregisterBack = registerModalBackHandler(close);
     const unlockScroll = lockBodyScroll();
-    const unregisterBack = registerModalBackHandler(closeTop);
     const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 30);
     const onKeyDown = (e: KeyboardEvent) => {
+      // Keys that finish a Hangul syllable belong to the input.
+      if (e.isComposing || !isTopModalBackHandler(close)) return;
       if (e.key === "Escape") {
-        if (isTopModalBackHandler(closeTop)) {
-          e.preventDefault();
-          closeTop();
-        }
+        e.preventDefault();
+        close();
         return;
       }
-      if (e.key === "Tab" && panelRef.current) {
-        const focusables = Array.from(
-          panelRef.current.querySelectorAll<HTMLElement>(
-            'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-          ),
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (!first || !last) return;
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
+      const stops = Array.from(
+        panelRef.current?.querySelectorAll<HTMLElement>("input, button:not([disabled])") ?? [],
+      );
+      const current = document.activeElement as HTMLElement;
+      if (e.key === "Tab") {
+        // Focus goes around inside the dialog.
+        const [first, last] = [stops[0], stops[stops.length - 1]];
+        if (stops.includes(current) && current !== (e.shiftKey ? first : last)) return;
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        const list = stops.filter((el) => el.matches("input, .sb-row-open"));
+        const next = list[list.indexOf(current) + (e.key === "ArrowDown" ? 1 : -1)];
+        if (!next) return;
+        e.preventDefault();
+        next.focus();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       unregisterBack();
-      window.clearTimeout(focusTimer);
       unlockScroll();
+      window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKeyDown);
-      prevActive?.focus?.();
+      before?.focus?.();
     };
-  }, [open]);
+  }, []);
 
-  const { data, isFetching } = useQuery({
-    queryKey: ["global-search", debounced],
-    enabled: open && debounced.length >= 1,
+  const results = useQuery({
+    queryKey: ["global-search", term],
+    enabled: term.length >= 1,
     staleTime: 15_000,
+    // The list stays while the next letters are looked up.
+    placeholderData: keepPreviousData,
     queryFn: () =>
-      apiCall(() =>
-        apiClient.GET("/api/v1/search", {
-          params: { query: { q: debounced } },
-        }),
-      ),
+      apiCall(() => apiClient.GET("/api/v1/search", { params: { query: { q: term } } })),
   });
+  const hits = term ? (results.data?.items ?? []) : [];
 
-  if (!open) return null;
+  const openHit = ({ route }: Hit) => {
+    onClose();
+    navigate(route.startsWith("/") && !route.startsWith("//") ? route : "/");
+  };
+  /** Enter opens the only result, or moves on to the list when there are several. */
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (query.trim() !== term || results.isPlaceholderData) {
+      setTerm(query.trim());
+      return;
+    }
+    const [only, another] = hits;
+    if (only && !another) openHit(only);
+    else panelRef.current?.querySelector<HTMLElement>(".sb-row-open")?.focus();
+  };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-safe backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-start justify-center sm:px-4 sm:pt-20"
       role="dialog"
       aria-modal="true"
       aria-label="전체 검색"
@@ -109,93 +139,87 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
         aria-label="검색 닫기"
         tabIndex={-1}
         onClick={onClose}
-        className="fixed inset-0"
+        className="fixed inset-0 bg-black/45"
       />
       <div
         ref={panelRef}
-        className="relative z-10 mt-14 w-full max-w-xl overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-sheet)] sm:mt-20"
+        className="relative z-10 flex h-full w-full flex-col bg-[var(--surface)] pt-safe sm:h-auto sm:max-h-[70dvh] sm:max-w-xl sm:overflow-hidden sm:rounded-2xl sm:shadow-[var(--shadow-sheet)]"
       >
-        <div className="flex items-center gap-3 border-b border-[var(--border)] px-4 py-3.5">
-          <Search className="h-5 w-5 shrink-0 text-[var(--accent)]" />
+        <form
+          role="search"
+          onSubmit={submit}
+          className="flex h-14 shrink-0 items-center border-b border-[var(--border)] pr-2 pl-4.5"
+        >
+          <Search aria-hidden className="mr-2.5 h-5 w-5 shrink-0 text-[var(--text-muted)]" />
           <input
             ref={inputRef}
             type="search"
+            enterKeyHint="search"
+            autoComplete="off"
             aria-label="전체 검색"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="계좌, 카드, 지출, 보험, 가전·소모품 검색..."
-            className="w-full bg-transparent text-base text-[var(--text)] outline-none placeholder:text-[var(--text-muted)]"
+            placeholder="이름으로 찾기"
+            className="h-full min-w-0 flex-1 bg-transparent text-base text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] [&::-webkit-search-cancel-button]:hidden"
           />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="닫기"
-            className="rounded-full p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)]"
-          >
-            <X className="h-4 w-4" />
+          {query && (
+            <button
+              type="button"
+              className="sb-icon-btn"
+              aria-label="검색어 지우기"
+              onClick={() => {
+                setQuery("");
+                inputRef.current?.focus();
+              }}
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
+          <button type="button" className="sb-btn-ghost shrink-0" onClick={onClose}>
+            닫기
           </button>
-        </div>
+        </form>
 
-        <div className="max-h-[60dvh] overflow-y-auto p-2">
-          {!debounced && (
-            <div className="px-4 py-8 text-center text-sm text-[var(--text-muted)]">
-              찾고 싶은 항목 이름을 입력해 보세요. (예: 관리비, 실손, 정수기 필터, 주거래)
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4.5">
+          {!term ? (
+            <p className="py-4 text-[var(--text-muted)]">
+              계좌, 카드, 지출, 보험, 가전과 소모품을 한 번에 찾아요.
+            </p>
+          ) : results.isError ? (
+            <div className="py-3">
+              <ErrorBanner
+                message={errorMessageKo(results.error)}
+                onRetry={() => void results.refetch()}
+              />
             </div>
-          )}
-
-          {debounced && isFetching && !data && (
-            <div className="space-y-2 p-2">
-              <div className="sb-skeleton h-12 w-full" />
-              <div className="sb-skeleton h-12 w-full" />
+          ) : results.data ? (
+            <>
+              <p role="status" className={hits.length > 0 ? "sr-only" : "py-4"}>
+                {hits.length > 0
+                  ? `${hits.length}개를 찾았어요.`
+                  : `“${results.data.query}”에 맞는 항목이 없어요.`}
+              </p>
+              <Rows label="검색 결과">
+                {hits.map((hit) => (
+                  <Row
+                    key={`${hit.kind}-${hit.id}`}
+                    title={hit.title}
+                    sub={hitFacts(hit)}
+                    onOpen={() => openHit(hit)}
+                    chevron
+                  />
+                ))}
+              </Rows>
+            </>
+          ) : online ? (
+            <div aria-hidden className="space-y-3 py-4">
+              <div className="sb-skeleton h-9" />
+              <div className="sb-skeleton h-9" />
             </div>
+          ) : (
+            <p className="py-4 text-[var(--text-muted)]">인터넷에 연결하면 찾을 수 있어요.</p>
           )}
-
-          {debounced && data && data.items.length === 0 && (
-            <div className="px-4 py-8 text-center text-sm text-[var(--text-muted)]">
-              &ldquo;{debounced}&rdquo;에 맞는 항목을 찾지 못했어요.
-            </div>
-          )}
-
-          {data && data.items.length > 0 && (
-            <ul className="divide-y divide-[var(--border)]/60">
-              {data.items.map((item) => {
-                const meta = DOMAIN_META[item.kind] ?? {
-                  label: item.kind,
-                  route: () => item.route || "/",
-                };
-                const rawRoute = item.route || meta.route(item.id);
-                const targetRoute =
-                  rawRoute.startsWith("/") && !rawRoute.startsWith("//") ? rawRoute : "/";
-                return (
-                  <li key={`${item.kind}-${item.id}`}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        navigate(targetRoute);
-                      }}
-                      className="flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-left transition-colors hover:bg-[var(--surface-subtle)]"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <Badge tone="accent">{meta.label}</Badge>
-                          <span className="truncate text-sm font-semibold text-[var(--text)]">
-                            {item.title}
-                          </span>
-                        </div>
-                        {item.subtitle && (
-                          <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
-                            {item.subtitle}
-                          </p>
-                        )}
-                      </div>
-                      <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+          <div className="pb-safe" />
         </div>
       </div>
     </div>

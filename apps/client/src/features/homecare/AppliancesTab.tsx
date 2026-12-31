@@ -1,401 +1,143 @@
-import { useQueryClient, useQuery } from "@tanstack/react-query";
-import { useToast } from "../../shared/ToastProvider";
-import { useState, useEffect } from "react";
-import { type components } from "@sallimbook/api-client";
-import { allPages } from "../../shared/pages";
-import { apiCall, apiClient, newIdempotencyKey, errorMessageKo } from "../../platform/api";
-import { useWriteMutation } from "../../shared/useWriteMutation";
-import { invalidateHomecare } from "../../shared/invalidations";
-import { PageSkeleton, ErrorBanner, EmptyState, Badge } from "../../shared/Skeleton";
-import { Plus, FileText, Pencil, Trash2 } from "lucide-react";
-import { formatDateKo } from "../../shared/format";
-import { BottomSheet } from "../../shared/BottomSheet";
-import { DocumentSection } from "../../shared/DocumentSection";
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { daysBetween, formatDayKo, formatDaysLeftKo, todaySeoul } from "../../shared/format";
+import type { LinkTarget } from "../../shared/links";
+import { EmptyState, ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
+import { Row, Rows, Section, Status } from "../../shared/ui";
+import { homecareErrorKo } from "./actions";
+import { ApplianceSheet } from "./ApplianceSheets";
+import { EndedSheet } from "./EndedSheet";
+import { byName, type Adding, type Appliance } from "./homecare";
+import { appliancesOptions, replacementsOptions } from "./queries";
 
-export function AppliancesTab({ focusId }: { focusId: string | null }) {
-  const qc = useQueryClient();
-  const { toast } = useToast();
-  const [createOpen, setCreateOpen] = useState(false);
-  const [editingApp, setEditingApp] = useState<components["schemas"]["ApplianceResponse"] | null>(
-    null,
-  );
-  const [docApp, setDocApp] = useState<components["schemas"]["ApplianceResponse"] | null>(null);
+/** From here on the end of a warranty stands out, while there is time to call for a repair. */
+const WARRANTY_DAYS = 60;
 
-  const [name, setName] = useState("");
-  const [manufacturer, setManufacturer] = useState("");
-  const [location, setLocation] = useState("");
-  const [warrantyUntil, setWarrantyUntil] = useState("");
+/** Appliances in the house, each with its warranty, consumables and papers. */
+export function AppliancesTab({
+  target,
+  onFollowed,
+  added,
+  onAdded,
+  onAdd,
+}: {
+  target: LinkTarget | null;
+  onFollowed: () => void;
+  /** Appliance just added or taken back into use: its row is highlighted. */
+  added: string | null;
+  onAdded: (applianceId: string) => void;
+  onAdd: (next: Adding) => void;
+}) {
+  const query = useQuery(appliancesOptions);
+  // The detail lists what an appliance uses. Asked for here, it is there when the sheet opens.
+  useQuery(replacementsOptions);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [ended, setEnded] = useState<{ focus: string | null } | null>(null);
+  const today = todaySeoul();
 
-  const query = useQuery({
-    queryKey: ["homecare", "appliances"],
-    queryFn: () =>
-      allPages((cursor) =>
-        apiCall(() =>
-          apiClient.GET("/api/v1/appliances", {
-            params: { query: { cursor, status: "active", limit: 100 } },
-          }),
-        ),
-      ),
-  });
+  const everything = query.data?.items;
+  useEffect(() => {
+    if (!target || !everything) return;
+    onFollowed();
+    if (everything.some((item) => item.id === target.id && item.status === "active"))
+      setOpenId(target.id);
+    else setEnded({ focus: target.id });
+  }, [target, everything, onFollowed]);
 
-  const createMutation = useWriteMutation({
-    mutationFn: () =>
-      apiCall(() =>
-        apiClient.POST("/api/v1/appliances", {
-          params: { header: { "Idempotency-Key": newIdempotencyKey() } },
-          body: {
-            name: name.trim(),
-            manufacturer: manufacturer.trim() || null,
-            location: location.trim() || null,
-            warranty_until: warrantyUntil || null,
-          },
-        }),
-      ),
-    onSuccess: () => {
-      setName("");
-      setManufacturer("");
-      setLocation("");
-      setWarrantyUntil("");
-      setCreateOpen(false);
-      toast("가전을 등록했어요.");
-      void invalidateHomecare(qc);
-    },
-    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
-  });
-
-  if (query.isLoading) return <PageSkeleton />;
-  if (query.isError) {
-    return (
-      <ErrorBanner message={errorMessageKo(query.error)} onRetry={() => void query.refetch()} />
+  if (!everything) {
+    return query.isError ? (
+      <ErrorBanner message={homecareErrorKo(query.error)} onRetry={() => void query.refetch()} />
+    ) : (
+      <ListSkeleton />
     );
   }
 
-  const items = query.data?.items ?? [];
+  const items = byName(everything.filter((item) => item.status === "active"));
+  const past = everything.filter((item) => item.status === "ended");
+  const open = items.find((item) => item.id === openId);
 
   return (
-    <div className="space-y-4">
-      <div className="flex justify-end">
-        <button type="button" onClick={() => setCreateOpen(true)} className="sb-btn-primary">
-          <Plus className="h-4 w-4" />
-          가전 추가
-        </button>
-      </div>
-
+    <div className="space-y-3.5">
       {items.length === 0 ? (
         <EmptyState
-          title="등록된 가전이 없어요"
-          description="냉장고, 건조기, 정수기, 에어컨 등을 등록하고 구매 영수증과 보증 기간을 보관해 보세요."
+          title="아직 등록한 가전이 없어요"
+          description="정수기나 세탁기를 등록하면 보증 기간과 영수증, 바꿀 소모품을 한곳에서 볼 수 있어요."
+          action={
+            <button
+              type="button"
+              className="sb-btn-primary"
+              onClick={() => onAdd({ kind: "appliance" })}
+            >
+              가전 추가
+            </button>
+          }
         />
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {items.map((app) => (
-            <article
-              key={app.id}
-              className={`sb-card p-4 flex items-start justify-between gap-3 ${
-                focusId === app.id ? "ring-2 ring-[var(--accent)] border-[var(--accent)]" : ""
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {app.location && <Badge tone="neutral">{app.location}</Badge>}
-                  {app.warranty_status === "expired" && <Badge tone="neutral">보증 만료</Badge>}
-                  {app.warranty_status === "active" && <Badge tone="positive">보증 유효</Badge>}
-                </div>
-                <h3 className="mt-1.5 truncate text-base font-bold text-[var(--text)]">
-                  {app.name}
-                </h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                  {[app.manufacturer, app.model].filter(Boolean).join(" · ") || "제조사 미입력"}
-                  {app.warranty_until ? ` · 보증 ~${formatDateKo(app.warranty_until)}` : ""}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setDocApp(app)}
-                  className="sb-btn-secondary sb-btn-sm shrink-0"
-                >
-                  <FileText className="h-3.5 w-3.5" /> 서류
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingApp(app)}
-                  aria-label={`${app.name} 수정`}
-                  className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </article>
-          ))}
-        </div>
+        <Section title="쓰는 가전">
+          <Rows label="쓰는 가전">
+            {items.map((item) => (
+              <Row
+                key={item.id}
+                title={item.name}
+                sub={[
+                  item.location,
+                  [item.manufacturer, item.model].filter(Boolean).join(" "),
+                  warrantyNote(item, today),
+                ]}
+                focused={item.id === added}
+                onOpen={() => setOpenId(item.id)}
+                chevron
+              />
+            ))}
+          </Rows>
+        </Section>
       )}
 
-      <EditApplianceSheet
-        item={editingApp}
-        onClose={() => setEditingApp(null)}
-        onSaved={() => {
-          setEditingApp(null);
-          void invalidateHomecare(qc);
-        }}
-      />
-
-      <BottomSheet
-        open={Boolean(docApp)}
-        onClose={() => setDocApp(null)}
-        title={docApp ? `${docApp.name} 영수증·설명서` : "가전 서류"}
-      >
-        {docApp && (
-          <DocumentSection targetKind="appliance" targetId={docApp.id} title="첨부 서류" compact />
-        )}
-      </BottomSheet>
-
-      <BottomSheet open={createOpen} onClose={() => setCreateOpen(false)} title="새 가전 추가">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            createMutation.mutate();
-          }}
-          className="space-y-4"
+      {past.length > 0 && (
+        <button
+          type="button"
+          className="sb-btn-ghost w-full"
+          onClick={() => setEnded({ focus: null })}
         >
-          <div className="space-y-1">
-            <label htmlFor="app-name" className="sb-label">
-              가전 이름 *
-            </label>
-            <input
-              id="app-name"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="예: 거실 공기청정기, 주방 정수기"
-              className="sb-input"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label htmlFor="app-mfr" className="sb-label">
-                제조사
-              </label>
-              <input
-                id="app-mfr"
-                value={manufacturer}
-                onChange={(e) => setManufacturer(e.target.value)}
-                placeholder="LG전자, 삼성"
-                className="sb-input"
-              />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="app-loc" className="sb-label">
-                설치 위치
-              </label>
-              <input
-                id="app-loc"
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                placeholder="거실, 주방"
-                className="sb-input"
-              />
-            </div>
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="app-war" className="sb-label">
-              무상 보증 만료일 (선택)
-            </label>
-            <input
-              id="app-war"
-              type="date"
-              value={warrantyUntil}
-              onChange={(e) => setWarrantyUntil(e.target.value)}
-              className="sb-input"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className="sb-btn-secondary">
-              취소
-            </button>
-            <button type="submit" disabled={createMutation.disabled} className="sb-btn-primary">
-              저장
-            </button>
-          </div>
-        </form>
-      </BottomSheet>
+          보관한 가전 {past.length}개 보기
+        </button>
+      )}
+
+      {open && (
+        <ApplianceSheet
+          key={open.id}
+          item={open}
+          onClose={() => setOpenId(null)}
+          onLink={() => {
+            setOpenId(null);
+            onAdd({ kind: "link", applianceId: open.id });
+          }}
+        />
+      )}
+      {ended && (
+        <EndedSheet
+          kind="appliance"
+          title="보관한 가전"
+          items={past}
+          focus={ended.focus}
+          onClose={() => setEnded(null)}
+          onRestored={(id) => {
+            setEnded(null);
+            onAdded(id);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function EditApplianceSheet({
-  item,
-  onClose,
-  onSaved,
-}: {
-  item: components["schemas"]["ApplianceResponse"] | null;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const { toast } = useToast();
-  const [name, setName] = useState("");
-  const [manufacturer, setManufacturer] = useState("");
-  const [model, setModel] = useState("");
-  const [location, setLocation] = useState("");
-  const [warrantyUntil, setWarrantyUntil] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState(false);
-
-  useEffect(() => {
-    if (!item) return;
-    setName(item.name);
-    setManufacturer(item.manufacturer ?? "");
-    setModel(item.model ?? "");
-    setLocation(item.location ?? "");
-    setWarrantyUntil(item.warranty_until ?? "");
-    setConfirmDelete(false);
-  }, [item]);
-
-  const saveMutation = useWriteMutation({
-    mutationFn: () => {
-      if (!item) throw new Error("missing appliance");
-      return apiCall(() =>
-        apiClient.PATCH("/api/v1/appliances/{appliance_id}", {
-          params: {
-            path: { appliance_id: item.id },
-            header: { "If-Match": `"${item.version}"` },
-          },
-          body: {
-            name: name.trim(),
-            manufacturer: manufacturer.trim() || null,
-            model: model.trim() || null,
-            location: location.trim() || null,
-            warranty_until: warrantyUntil || null,
-          },
-        }),
-      );
-    },
-    onSuccess: () => {
-      toast("가전 정보를 수정했어요.");
-      onSaved();
-    },
-    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
-  });
-
-  const deleteMutation = useWriteMutation({
-    mutationFn: () => {
-      if (!item) throw new Error("missing appliance");
-      return apiCall(() =>
-        apiClient.DELETE("/api/v1/appliances/{appliance_id}", {
-          params: {
-            path: { appliance_id: item.id },
-            header: { "If-Match": `"${item.version}"` },
-          },
-        }),
-      );
-    },
-    onSuccess: () => {
-      toast("가전을 삭제했어요.");
-      onSaved();
-    },
-    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
-  });
-
-  if (!item) return null;
-
-  return (
-    <BottomSheet open={Boolean(item)} onClose={onClose} title="가전 정보 수정">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          saveMutation.mutate();
-        }}
-        className="space-y-4"
-      >
-        <div className="space-y-1">
-          <label htmlFor="eapp-name" className="sb-label">
-            가전 이름 *
-          </label>
-          <input
-            id="eapp-name"
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="sb-input"
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label htmlFor="eapp-mfr" className="sb-label">
-              제조사
-            </label>
-            <input
-              id="eapp-mfr"
-              value={manufacturer}
-              onChange={(e) => setManufacturer(e.target.value)}
-              className="sb-input"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="eapp-mod" className="sb-label">
-              모델명
-            </label>
-            <input
-              id="eapp-mod"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="sb-input"
-            />
-          </div>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label htmlFor="eapp-loc" className="sb-label">
-              설치 위치
-            </label>
-            <input
-              id="eapp-loc"
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              className="sb-input"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="eapp-war" className="sb-label">
-              보증 만료일
-            </label>
-            <input
-              id="eapp-war"
-              type="date"
-              value={warrantyUntil}
-              onChange={(e) => setWarrantyUntil(e.target.value)}
-              className="sb-input"
-            />
-          </div>
-        </div>
-        <div className="flex items-center justify-between gap-2 pt-2">
-          {confirmDelete ? (
-            <button
-              type="button"
-              disabled={deleteMutation.disabled}
-              onClick={() => deleteMutation.mutate()}
-              className="sb-btn-danger sb-btn-sm"
-            >
-              정말 삭제
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(true)}
-              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
-            >
-              <Trash2 className="h-3.5 w-3.5" /> 삭제
-            </button>
-          )}
-          <div className="flex gap-2">
-            <button type="button" onClick={onClose} className="sb-btn-secondary">
-              취소
-            </button>
-            <button type="submit" disabled={saveMutation.disabled} className="sb-btn-primary">
-              {saveMutation.isPending ? "저장 중..." : "저장"}
-            </button>
-          </div>
-        </div>
-      </form>
-    </BottomSheet>
-  );
+/** Nothing once it is over: an expired warranty is not something to act on. */
+function warrantyNote(
+  { warranty_until: until, warranty_status: status }: Appliance,
+  today: string,
+) {
+  if (!until || status !== "active") return null;
+  const daysLeft = daysBetween(today, until);
+  if (daysLeft > WARRANTY_DAYS) return `보증 ${formatDayKo(until, today)}까지`;
+  return <Status tone="warning">{`보증 ${formatDaysLeftKo(daysLeft)}`}</Status>;
 }
