@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -22,6 +23,7 @@ import io.github.jihoon22lee.sallimbook.reminders.ReminderScheduler
 class MainActivity : BridgeActivity() {
     companion object {
         const val EXTRA_DEEP_LINK_ROUTE = "sallimbook.deep_link.route"
+        private const val PHOTO_KEPT_MILLIS = 10 * 60_000L
     }
 
     private var secureWebView: SecureBridgeWebView? = null
@@ -116,6 +118,19 @@ class MainActivity : BridgeActivity() {
         } else {
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        removeUsedPhotos()
+    }
+
+    /** A photo taken for an attachment is read as soon as the camera closes. No copy stays here. */
+    private fun removeUsedPhotos() {
+        val before = System.currentTimeMillis() - PHOTO_KEPT_MILLIS
+        getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+            ?.listFiles { photo -> photo.lastModified() < before }
+            ?.forEach { it.delete() }
     }
 
     override fun onResume() {
