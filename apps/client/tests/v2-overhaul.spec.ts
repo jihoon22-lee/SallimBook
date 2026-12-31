@@ -247,6 +247,87 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     await expect(page.getByRole("dialog", { name: "자동차보험" })).toContainText("매년 3월 10일");
   });
 
+  test("A shown number and a half-typed card number survive a look at another app", async ({
+    page,
+  }) => {
+    // Installed before anything else, so ten minutes run every timer the page has set.
+    await page.clock.install({ time: "2026-12-15T09:00:00+09:00" });
+    await mockV2Api(page);
+    const lookElsewhere = async () => {
+      for (const state of ["hidden", "visible"]) {
+        await page.evaluate((visibilityState) => {
+          Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            value: visibilityState,
+          });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }, state);
+        await page.clock.fastForward("10:00");
+      }
+    };
+    const number = page.getByText("4000 0000 0000 0002");
+    await page.goto("/living?tab=cards");
+    await page.getByRole("button", { name: "생활비 주력카드", exact: true }).click();
+    await page.getByRole("button", { name: "카드번호 보기" }).click();
+    await expect(number).toBeVisible();
+    await lookElsewhere();
+    await expect(number).toBeVisible();
+
+    await page.getByRole("button", { name: "수정", exact: true }).click();
+    await page.getByRole("button", { name: "바꾸기", exact: true }).click();
+    const typed = page.getByRole("textbox", { name: "카드번호" });
+    await typed.fill("4000 0000 1");
+    await lookElsewhere();
+    await expect(typed).toHaveValue("4000 0000 1");
+
+    // Closing is what puts them away.
+    for (const left of [1, 0]) {
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(left);
+    }
+    await page.getByRole("button", { name: "생활비 주력카드", exact: true }).click();
+    await expect(page.getByRole("button", { name: "카드번호 보기" })).toBeVisible();
+    await expect(number).toHaveCount(0);
+  });
+
+  test("Attachments go by what a file is, and a refusal says why", async ({ page }) => {
+    await mockV2Api(page);
+    const declared: string[] = [];
+    await page.route("**/api/v1/documents", (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const { original_name, mime_type } = route.request().postDataJSON() as Record<string, string>;
+      declared.push(`${original_name}: ${mime_type}`);
+      return route.fulfill({ status: 201, json: { id: "document-1", version: 1 } });
+    });
+    let refusal: string | null = null;
+    await page.route("**/api/v1/documents/*/content", (route) =>
+      refusal
+        ? route.fulfill({ status: 422, json: { error: { code: refusal } } })
+        : route.fulfill({ json: { id: "document-1", version: 2 } }),
+    );
+    await page.goto(`/insurance/cases/${CASE_ID}`);
+    const attach = (name: string, mimeType: string, start: string) =>
+      page
+        .locator("input[type=file]")
+        .setInputFiles({ name, mimeType, buffer: Buffer.from(start, "latin1") });
+
+    await attach("카카오톡 사진.jpg", "image/jpeg", "\x89PNG\r\n\x1a\n");
+    await expect(page.getByText("서류를 첨부했어요.")).toBeVisible();
+    await attach("IMG_0001.HEIC", "", "\x00\x00\x00\x18ftypheic\x00\x00\x00\x00");
+    await expect.poll(() => declared).toHaveLength(2);
+    expect(declared).toEqual(["카카오톡 사진.jpg: image/png", "IMG_0001.HEIC: image/heic"]);
+
+    await attach("메모.pdf", "application/pdf", "PDF라고 적힌 글");
+    await expect(page.getByText(/PDF나 사진 파일만 올릴 수 있어요/)).toBeVisible();
+    expect(declared).toHaveLength(2);
+    refusal = "DOCUMENT_PASSWORD_REQUIRED";
+    await attach("증권.pdf", "application/pdf", "%PDF-1.7");
+    await expect(page.getByText(/열 때 비밀번호가 필요한 PDF예요/)).toBeVisible();
+    refusal = "DOCUMENT_MALWARE";
+    await attach("약관.pdf", "application/pdf", "%PDF-1.7");
+    await expect(page.getByText(/스크립트나 다른 파일이 들어 있는 PDF/)).toBeVisible();
+  });
+
   test("Income: one tap records what was expected and one takes it back", async ({ page }) => {
     await mockV2Api(page);
     await page.goto("/living?tab=income");

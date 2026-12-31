@@ -7664,7 +7664,7 @@
             "type": "boolean"
           },
           "mime_type": {
-            "$ref": "#/components/schemas/DocumentMime"
+            "$ref": "#/components/schemas/UploadMime"
           },
           "original_name": {
             "maxLength": 255,
@@ -20498,6 +20498,20 @@
         "title": "UpcomingPayments",
         "type": "object"
       },
+      "UploadMime": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/DocumentMime"
+          },
+          {
+            "enum": [
+              "image/heic",
+              "image/heif"
+            ],
+            "type": "string"
+          }
+        ]
+      },
       "VerificationState": {
         "enum": [
           "missing",
@@ -20533,7 +20547,7 @@
   },
   "info": {
     "title": "SallimBook API",
-    "version": "2.1.2"
+    "version": "2.2.0"
   },
   "openapi": "3.1.0",
   "paths": {

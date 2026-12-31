@@ -166,7 +166,6 @@ export function EditCardSheet({
   onRemoved: () => void;
 }) {
   const { toast } = useToast();
-  const { appLock } = useAuth();
   const [card, setCard] = useState(opened);
   const [draft, setDraft] = useState(() => draftOf(opened));
   const [number, setNumber] = useState(NO_CARD_NUMBER);
@@ -174,19 +173,7 @@ export function EditCardSheet({
     changeNumber ? "change" : "keep",
   );
   const [ending, setEnding] = useState(false);
-  const locked = appLock?.locked ?? false;
   const onError = (err: unknown) => toast({ message: errorMessageKo(err), tone: "error" });
-
-  useEffect(() => {
-    if (locked) setNumber(NO_CARD_NUMBER);
-  }, [locked]);
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") setNumber(NO_CARD_NUMBER);
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, []);
 
   const saveMutation = useWriteMutation({
     mutationFn: async () => {

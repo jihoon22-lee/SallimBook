@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { mockV2Api } from "./v2Fixture";
+import { CASE_ID, mockV2Api } from "./v2Fixture";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -48,7 +48,15 @@ async function nativeSettings(
       CapacitorCustomPlatform: { name: "android" },
       Capacitor: {
         PluginHeaders: [{ name: "SallimBookAuth", methods: [...methods, { name: "addListener" }] }],
-        nativeCallback: () => "synthetic-listener",
+        nativeCallback: (
+          _: string,
+          _method: string,
+          { eventName }: { eventName: string },
+          listener: (event: unknown) => void,
+        ) => {
+          if (eventName === "appLockChanged") Object.assign(window, { nativeTestLock: listener });
+          return "synthetic-listener";
+        },
         nativePromise: async (
           _: string,
           method: string,
@@ -59,6 +67,7 @@ async function nativeSettings(
             enabled: boolean;
             graceMillis: number;
             items: unknown[];
+            bodyText?: string;
           },
         ) => {
           calls.push(method);
@@ -107,12 +116,18 @@ async function nativeSettings(
               active = false;
               return success({ status: "signedOut", serverRevoked: false });
             case "apiRequest": {
-              if (!active || options.method !== "GET") throw new Error("Unexpected call");
+              const { method, headers } = options;
+              if (!active || (method !== "GET" && !/\/(reveal|documents)$/.test(options.path)))
+                throw new Error("Unexpected call");
               calls.push(new URL(options.path, location.origin).pathname);
               const network = sessionStorage.getItem("test-network");
               if (network === "lost") return failure("NETWORK_UNAVAILABLE");
               if (network === "expired") return failure("SESSION_EXPIRED");
-              const response = await fetch(options.path, { headers: options.headers });
+              const response = await fetch(options.path, {
+                method,
+                headers,
+                body: options.bodyText,
+              });
               return success({
                 status: response.status,
                 headers: { "content-type": "application/json" },
@@ -185,8 +200,10 @@ test("Android settings handle cancelled lock, grace period, permission denial an
   await expect(lock).not.toBeChecked();
   await lock.click();
   await expect(lock).toBeChecked();
-  await page.getByRole("radio", { name: "3분" }).click();
-  await expect(page.getByRole("radio", { name: "3분" })).toBeChecked();
+  for (const grace of ["3분", "1시간"]) {
+    await page.getByRole("radio", { name: grace, exact: true }).click();
+    await expect(page.getByRole("radio", { name: grace, exact: true })).toBeChecked();
+  }
   await button(page, "지금 잠그기").click();
   await lock.click();
   await expect(lock).not.toBeChecked();
@@ -203,6 +220,56 @@ test("Android settings handle cancelled lock, grace period, permission denial an
     "cleared",
   );
   expect(errors).toEqual([]);
+});
+
+test("Android hides a shown number when the app locks and keeps what is being typed", async ({
+  page,
+}) => {
+  await nativeSettings(page);
+  const setLock = (locked: boolean) =>
+    page.evaluate((next) => {
+      const { nativeTestLock } = window as Window & { nativeTestLock?: (state: object) => void };
+      nativeTestLock?.({ enabled: true, locked: next, graceMillis: 60000 });
+    }, locked);
+  await page.goto("/living?tab=cards");
+  await button(page, "생활비 주력카드").click();
+  await button(page, "카드번호 보기").click();
+  const number = page.getByText("4000 0000 0000 0002");
+  await expect(number).toBeVisible();
+  await button(page, "수정").click();
+  await button(page, "바꾸기").click();
+  const typed = page.getByRole("textbox", { name: "카드번호" });
+  await typed.fill("4000 0000 1");
+
+  await setLock(true);
+  await expect(number).toHaveCount(0);
+  await setLock(false);
+  await expect(typed).toHaveValue("4000 0000 1");
+  await page.keyboard.press("Escape");
+  await expect(button(page, "카드번호 보기")).toBeVisible();
+  await expect(number).toHaveCount(0);
+});
+
+test("Android takes a photo of a receipt with the camera and names it by the time", async ({
+  page,
+}) => {
+  await nativeSettings(page);
+  const names: string[] = [];
+  await page.route("**/api/v1/documents", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    names.push((route.request().postDataJSON() as { original_name: string }).original_name);
+    return route.fulfill({ status: 201, json: { id: "document-1", version: 1 } });
+  });
+  await page.goto(`/insurance/cases/${CASE_ID}`);
+  const camera = page.locator("input[capture]");
+  // Capacitor opens the camera for this exact type only.
+  await expect(camera).toHaveAttribute("accept", "image/*");
+  await camera.setInputFiles({
+    name: "JPEG_20261215_090000_8237492374.jpg",
+    mimeType: "image/jpeg",
+    buffer: Buffer.from("\xff\xd8\xff\xe1", "latin1"),
+  });
+  await expect.poll(() => names).toEqual(["촬영 2026-12-15 0900.jpg"]);
 });
 
 test("Android login, passkey reauthentication, native download fallback and local logout", async ({

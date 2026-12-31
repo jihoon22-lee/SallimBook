@@ -5676,7 +5676,7 @@ export interface components {
              * @default true
              */
             contains_no_card_data: boolean;
-            mime_type: components["schemas"]["DocumentMime"];
+            mime_type: components["schemas"]["UploadMime"];
             /** Original Name */
             original_name: string;
             /** Size Bytes */
@@ -10160,6 +10160,7 @@ export interface components {
             /** Unknown Count */
             unknown_count: number;
         };
+        UploadMime: components["schemas"]["DocumentMime"] | ("image/heic" | "image/heif");
         /** @enum {string} */
         VerificationState: "missing" | "carried_unconfirmed" | "verified";
         /** WebLoginResponse */
