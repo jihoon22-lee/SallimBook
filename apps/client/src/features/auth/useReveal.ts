@@ -12,8 +12,9 @@ export interface Revealed<T> {
 /**
  * A stored number shown on request. It lives only in this screen's state and goes away after the
  * allowed time, when the app leaves the foreground, when the app locks and when the screen closes.
+ * A new `version` of its record hides it as well: the number may be the one that was replaced.
  */
-export function useReveal<T>(load: () => Promise<Revealed<T>>) {
+export function useReveal<T>(load: () => Promise<Revealed<T>>, version: number) {
   const { appLock } = useAuth();
   const { toast } = useToast();
   const [shown, setShown] = useState<Revealed<T> | null>(null);
@@ -31,6 +32,7 @@ export function useReveal<T>(load: () => Promise<Revealed<T>>) {
   useEffect(() => {
     if (locked) hide();
   }, [locked, hide]);
+  useEffect(hide, [version, hide]);
 
   useEffect(() => {
     const onVisibility = () => {

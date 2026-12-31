@@ -1,15 +1,29 @@
-import { allPages } from "./pages";
-import type { ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 import type { components } from "@sallimbook/api-client";
+import { useAuth } from "../features/auth/AuthProvider";
 import { apiCall, apiClient } from "../platform/api";
+import { allPages } from "./pages";
 
 export type HouseholdPerson = components["schemas"]["PersonResponse"];
 
 export const PEOPLE_QUERY_KEY = ["people"] as const;
 
+const RELATIONS = ["member", "child", "parent", "other"];
+
+/** Everyone in the household, in one order everywhere: me, my spouse, children, parents, others. */
 export function useHouseholdPeople(enabled = true) {
+  const { member } = useAuth();
+  const me = member?.member_id;
+  const inOrder = useCallback(
+    (people: HouseholdPerson[]) => {
+      const place = (person: HouseholdPerson) =>
+        person.member_id === me ? -1 : RELATIONS.indexOf(person.relation);
+      return [...people].sort((a, b) => place(a) - place(b));
+    },
+    [me],
+  );
   return useQuery({
     queryKey: PEOPLE_QUERY_KEY,
     enabled,
@@ -24,6 +38,7 @@ export function useHouseholdPeople(enabled = true) {
       );
       return res.items;
     },
+    select: inOrder,
   });
 }
 
@@ -74,7 +89,6 @@ export function OwnerFilter({
   people,
   value,
   onChange,
-  currentMemberId,
   includeJoint = true,
   allLabel = "가족 전체",
   aside,
@@ -82,20 +96,12 @@ export function OwnerFilter({
   people: HouseholdPerson[] | undefined;
   value: OwnerFilterValue;
   onChange: (next: OwnerFilterValue) => void;
-  currentMemberId?: string;
   includeJoint?: boolean;
   allLabel?: string;
   /** What the list shows now, such as "17개, 11월 금액 기준", or the month control. */
   aside?: ReactNode;
 }) {
-  const order: Record<string, number> = { member: 1, child: 2, parent: 3, other: 4 };
-  const isMe = (p: HouseholdPerson) => p.member_id === currentMemberId || p.id === currentMemberId;
-  const sorted = (people ?? [])
-    .filter((p) => p.active || p.id === value)
-    .sort(
-      (a, b) =>
-        Number(isMe(b)) - Number(isMe(a)) || (order[a.relation] ?? 9) - (order[b.relation] ?? 9),
-    );
+  const listed = (people ?? []).filter((p) => p.active || p.id === value);
   return (
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3">
       <div className="relative">
@@ -109,7 +115,7 @@ export function OwnerFilter({
         >
           <option value="all">{allLabel}</option>
           {includeJoint && <option value="joint">공동</option>}
-          {sorted.map((p) => (
+          {listed.map((p) => (
             <option key={p.id} value={p.id}>
               {p.display_name}
             </option>

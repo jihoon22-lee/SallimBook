@@ -1,200 +1,227 @@
+import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { CheckCircle2, Circle } from "lucide-react";
+import type { components } from "@sallimbook/api-client";
+import { errorMessageKo } from "../../platform/api";
 import {
-  type OwnerFilterValue,
-  useHouseholdPeople,
+  addKrw,
+  currentMonthSeoul,
+  dayParts,
+  formatDayKo,
+  formatKrw,
+  formatMonthShortKo,
+} from "../../shared/format";
+import type { LinkTarget } from "../../shared/links";
+import {
   ownerMatches,
   personLabel,
+  useHouseholdPeople,
+  type OwnerFilterValue,
 } from "../../shared/OwnerFilterBar";
-import { useQueryClient, useQuery } from "@tanstack/react-query";
-import { useToast } from "../../shared/ToastProvider";
-import {
-  apiCall,
-  apiClient,
-  ApiError,
-  newIdempotencyKey,
-  errorMessageKo,
-} from "../../platform/api";
-import { useWriteMutation } from "../../shared/useWriteMutation";
-import { type components } from "@sallimbook/api-client";
-import {
-  todaySeoul,
-  addKrw,
-  parseKrwBigInt,
-  formatMonthKo,
-  formatKrw,
-  formatDateKo,
-} from "../../shared/format";
-import { PageSkeleton, ErrorBanner, EmptyState, Badge } from "../../shared/Skeleton";
-import { CheckCircle2, Circle } from "lucide-react";
+import { usePaidWith } from "../../shared/PaymentMethods";
+import { calendarOptions } from "../../shared/queries";
+import { EmptyState, ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
+import { Amount, DayLead, Row, Rows, Section, SectionColumns } from "../../shared/ui";
+import { ECONOMIC_KO } from "./moneyLabels";
+import { usePaidCheck } from "./paidCheck";
 
+type Payment = components["schemas"]["PlanCalendarItem"];
+
+/** What is paid in one month, by date: what is still to come first, then what is done. */
 export function PaymentCalendarTab({
   month,
   ownerFilter,
+  onShowEveryone,
+  target,
+  onOpenPlan,
+  onAdd,
 }: {
   month: string;
   ownerFilter: OwnerFilterValue;
+  onShowEveryone: () => void;
+  /** Plan a link points at: its detail opens. */
+  target: LinkTarget | null;
+  onOpenPlan: (planId: string) => void;
+  onAdd: () => void;
 }) {
-  const qc = useQueryClient();
-  const { toast } = useToast();
   const { data: people } = useHouseholdPeople();
+  const paidWith = usePaidWith();
+  const query = useQuery(calendarOptions(month));
+  const check = usePaidCheck(month);
+  const [opened, setOpened] = useState<string | null>(null);
 
-  const query = useQuery({
-    queryKey: ["expense-calendar", month],
-    queryFn: () =>
-      apiCall(() =>
-        apiClient.GET("/api/v1/expense-plans/calendar", {
-          params: { query: { month } },
-        }),
-      ),
-  });
+  const everything = query.data?.items;
+  const handled = useRef<LinkTarget | null>(null);
+  useEffect(() => {
+    if (!target || !everything || handled.current === target) return;
+    handled.current = target;
+    const item = everything.find((i) => i.rule_id === target.id);
+    if (item && !matches(ownerFilter, item)) onShowEveryone();
+    setOpened(target.id);
+    onOpenPlan(target.id);
+  }, [target, everything, ownerFilter, onShowEveryone, onOpenPlan]);
 
-  const toggleMutation = useWriteMutation({
-    mutationFn: async (item: components["schemas"]["PlanCalendarItem"]) => {
-      if (item.checked) {
-        const id = item.check_id,
-          version = item.check_version;
-        if (!id || !version) throw new ApiError(409, "VERSION_CONFLICT");
-        return apiCall(() =>
-          apiClient.DELETE("/api/v1/expense-plans/{plan_id}/paid-check", {
-            params: {
-              path: { plan_id: item.rule_id },
-              query: { month, check_id: id },
-              header: { "If-Match": `"${version}"`, "Idempotency-Key": newIdempotencyKey() },
-            },
-          }),
-        );
-      }
-      return apiCall(() =>
-        apiClient.POST("/api/v1/expense-plans/{plan_id}/paid-check", {
-          params: {
-            path: { plan_id: item.rule_id },
-            header: { "Idempotency-Key": newIdempotencyKey() },
-          },
-          body: { month, paid_on: todaySeoul() },
-        }),
-      );
-    },
-    onSuccess: async (_res, item) => {
-      void qc.invalidateQueries({ queryKey: ["activity"] });
-      await qc.invalidateQueries({ queryKey: ["expense-calendar", month] });
-      toast(item.checked ? `${item.title} 납부 체크를 해제했어요.` : `${item.title} 납부 완료!`);
-    },
-    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
-  });
-
-  if (query.isLoading) return <PageSkeleton />;
-  if (query.isError) {
-    return (
+  if (!everything) {
+    return query.isError ? (
       <ErrorBanner message={errorMessageKo(query.error)} onRetry={() => void query.refetch()} />
+    ) : (
+      <ListSkeleton />
     );
   }
-  const cal = query.data;
-  if (!cal) return null;
 
-  const items = cal.items.filter((it) =>
-    ownerMatches(ownerFilter, it.subject_member_id, it.subject_member_id ? "individual" : "joint"),
+  const monthKo = formatMonthShortKo(month, currentMonthSeoul());
+  const items = everything.filter((item) => matches(ownerFilter, item));
+  if (items.length === 0)
+    return (
+      <EmptyState
+        title={`${monthKo}에 낼 것이 없어요`}
+        description="지출 계획에 납부일을 적어 두면 날짜별로 모아 보여 줘요."
+        action={
+          <button type="button" className="sb-btn-primary" onClick={onAdd}>
+            지출 계획 추가
+          </button>
+        }
+      />
+    );
+
+  const remaining = items.filter((item) => !item.checked);
+  const done = items.filter((item) => item.checked);
+  const counted = (rows: Payment[]) => rows.filter((item) => item.budget_treatment === "included");
+  const unknown = counted(remaining).filter((item) => item.expected_amount_krw === null).length;
+  const list = (rows: Payment[]) => (
+    <Rows>
+      {rows.map((item, index) => (
+        <PaymentRow
+          key={item.rule_id}
+          item={item}
+          repeated={rows[index - 1]?.due_date === item.due_date}
+          detail={[
+            item.checked &&
+              item.paid_on &&
+              item.paid_on !== item.due_date &&
+              `${formatDayKo(item.paid_on)}에 체크`,
+            paidWith(item)?.name,
+            item.economic_type !== "expense" && ECONOMIC_KO[item.economic_type],
+            item.subject_member_id && personLabel(people, item.subject_member_id, "individual"),
+            item.budget_treatment !== "included" && "합계에서 뺌",
+          ]}
+          focused={item.rule_id === opened}
+          disabled={check.disabled}
+          onOpen={() => onOpenPlan(item.rule_id)}
+          onToggle={() => check.mutate(item)}
+        />
+      ))}
+    </Rows>
   );
-  const filteredTotalCount = items.length;
-  const filteredCheckedCount = items.filter((it) => it.checked).length;
-  const filteredTotalDue = addKrw(
-    items.filter((it) => it.budget_treatment === "included").map((it) => it.expected_amount_krw),
-  );
-  const filteredPaid = addKrw(
-    items
-      .filter((it) => it.budget_treatment === "included" && it.checked)
-      .map((it) => it.expected_amount_krw),
-  );
-  const filteredRemainingBig = parseKrwBigInt(filteredTotalDue) - parseKrwBigInt(filteredPaid);
-  const filteredRemaining = (filteredRemainingBig > 0n ? filteredRemainingBig : 0n).toString();
-  const displayChecked = ownerFilter === "all" ? cal.checked_count : filteredCheckedCount;
-  const displayTotal = ownerFilter === "all" ? cal.total_count : filteredTotalCount;
-  const displayPaid = ownerFilter === "all" ? cal.paid_krw : filteredPaid;
-  const displayRemaining = ownerFilter === "all" ? cal.remaining_krw : filteredRemaining;
-  const pct = displayTotal > 0 ? Math.round((displayChecked / displayTotal) * 100) : 0;
 
   return (
-    <div className="space-y-4">
-      <div className="sb-card p-5 space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <p className="text-xs font-semibold text-[var(--text-muted)]">
-              {formatMonthKo(cal.month)} 납부 진행률
-            </p>
-            <p className="mt-0.5 text-xl font-extrabold text-[var(--text)] tabular-nums">
-              {displayChecked} / {displayTotal}건 완료 ({pct}%)
-            </p>
-          </div>
-          <div className="text-right text-xs tabular-nums">
-            <p className="text-[var(--positive)] font-semibold">완료 {formatKrw(displayPaid)}</p>
-            <p className="text-[var(--text-muted)]">남음 {formatKrw(displayRemaining)}</p>
-          </div>
+    <div className="space-y-3.5">
+      <section aria-label={`${monthKo} 납부`} className="sb-section pb-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <h2 className="sb-section-title">
+            {remaining.length > 0 ? `${monthKo}에 남은 납부` : `${monthKo} 납부를 모두 마쳤어요`}
+          </h2>
+          <p className="text-xs text-[var(--text-muted)] tabular-nums">
+            {items.length}건 중 {done.length}건 냄
+          </p>
         </div>
-        <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+        <p className="mt-1 text-2xl font-bold tracking-tight tabular-nums">
+          {formatKrw(
+            addKrw(
+              counted(remaining.length > 0 ? remaining : done).map(
+                (item) => item.expected_amount_krw,
+              ),
+            ),
+          )}
+        </p>
+        {unknown > 0 && (
+          <p className="text-xs text-[var(--text-muted)]">
+            금액을 정하지 않은 {unknown}건은 빠져 있어요.
+          </p>
+        )}
+        <div
+          role="progressbar"
+          aria-label="납부를 체크한 건수"
+          aria-valuemin={0}
+          aria-valuemax={items.length}
+          aria-valuenow={done.length}
+          className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--surface-subtle)]"
+        >
           <div
-            className="h-full rounded-full bg-[var(--accent)] transition-all"
-            style={{ width: `${pct}%` }}
+            className="h-full rounded-full bg-[var(--accent)]"
+            style={{ width: `${(done.length / items.length) * 100}%` }}
           />
         </div>
-      </div>
+      </section>
 
-      {items.length === 0 ? (
-        <EmptyState
-          title="이번 달 납부 예정 항목이 없어요"
-          description="지출 계획 탭에서 매월 나가는 항목과 납부일을 등록해 보세요."
-        />
-      ) : (
-        <div className="sb-card divide-y divide-[var(--border)]/70">
-          {items.map((item) => (
-            <button
-              key={item.rule_id}
-              type="button"
-              aria-pressed={item.checked}
-              disabled={toggleMutation.disabled}
-              onClick={() => toggleMutation.mutate(item)}
-              className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[var(--surface-subtle)]/60"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                {item.checked ? (
-                  <CheckCircle2 className="h-5 w-5 shrink-0 text-[var(--accent)]" />
-                ) : (
-                  <Circle className="h-5 w-5 shrink-0 text-[var(--border-strong)]" />
-                )}
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={`truncate text-sm font-bold ${
-                        item.checked
-                          ? "text-[var(--text-muted)] line-through"
-                          : "text-[var(--text)]"
-                      }`}
-                    >
-                      {item.title}
-                    </span>
-                    <Badge tone="neutral">매월 {item.due_day}일</Badge>
-                    <Badge tone="neutral">
-                      {personLabel(
-                        people,
-                        item.subject_member_id,
-                        item.subject_member_id ? "individual" : "joint",
-                      )}
-                    </Badge>
-                  </div>
-                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                    {item.category}
-                    {item.paid_on ? ` · ${formatDateKo(item.paid_on)} 완료` : ""}
-                  </p>
-                </div>
-              </div>
-              <span
-                className={`shrink-0 text-sm font-extrabold tabular-nums ${
-                  item.checked ? "text-[var(--text-muted)]" : "text-[var(--text)]"
-                }`}
-              >
-                {formatKrw(item.expected_amount_krw)}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
+      <SectionColumns>
+        {remaining.length > 0 && <Section title="남은 납부">{list(remaining)}</Section>}
+        {done.length > 0 && <Section title="낸 것">{list(done)}</Section>}
+      </SectionColumns>
     </div>
+  );
+}
+
+function matches(filter: OwnerFilterValue, item: Payment) {
+  return ownerMatches(
+    filter,
+    item.subject_member_id,
+    item.subject_member_id ? "individual" : "joint",
+  );
+}
+
+function PaymentRow({
+  item,
+  repeated,
+  detail,
+  focused,
+  disabled,
+  onOpen,
+  onToggle,
+}: {
+  item: Payment;
+  /** The row above has the same date, so only screen readers hear it again. */
+  repeated: boolean;
+  detail: Array<string | false | null | undefined>;
+  focused: boolean;
+  disabled: boolean;
+  onOpen: () => void;
+  onToggle: () => void;
+}) {
+  const { day, weekday } = dayParts(item.due_date);
+  const Icon = item.checked ? CheckCircle2 : Circle;
+  return (
+    <Row
+      lead={
+        repeated ? (
+          <span className="w-8 shrink-0">
+            <span className="sr-only">
+              {day}일 {weekday}
+            </span>
+          </span>
+        ) : (
+          <DayLead day={day} weekday={weekday} />
+        )
+      }
+      title={item.title}
+      sub={detail}
+      amount={<Amount krw={item.expected_amount_krw} empty="금액 미정" />}
+      focused={focused}
+      onOpen={onOpen}
+      end={
+        <button
+          type="button"
+          aria-pressed={item.checked}
+          aria-label={`${item.title} 납부 체크`}
+          disabled={disabled}
+          onClick={onToggle}
+          className="sb-icon-btn sb-above -mr-2.5 -ml-1"
+        >
+          <Icon
+            className={`h-6 w-6 ${item.checked ? "text-[var(--accent)]" : "text-[var(--border-strong)]"}`}
+          />
+        </button>
+      }
+    />
   );
 }

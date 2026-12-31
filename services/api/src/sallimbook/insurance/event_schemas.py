@@ -275,7 +275,15 @@ class AllocationHistoryResponse(BaseModel):
     next_cursor: int | None
 
 
+class PayoutCase(BaseModel):
+    id: UUID
+    title: str = Field(repr=False)
+
+
 class PayoutListItem(EntityResponse):
+    cases: list[PayoutCase] = Field(
+        default_factory=list, description="이 입금을 배분한 사건. 여러 번 배분해도 한 번만 담는다."
+    )
     case_amount_krw: KrwString | None = Field(
         default=None, description="사건 필터로 조회한 경우 이 사건에 배분된 원수령액"
     )

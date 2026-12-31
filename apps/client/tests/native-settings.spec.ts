@@ -179,17 +179,18 @@ test("Android settings handle cancelled lock, grace period, permission denial an
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.name));
   await page.goto("/settings");
-  const lock = page.getByRole("checkbox", { name: "생체 앱 잠금 사용" });
+  const lock = page.getByRole("checkbox", { name: "앱 잠금" });
   await lock.click();
   await expect(page.getByText("작업이 취소되었어요.")).toBeVisible();
   await expect(lock).not.toBeChecked();
   await lock.click();
   await expect(lock).toBeChecked();
-  await button(page, "3분 유예").click();
+  await page.getByRole("radio", { name: "3분" }).click();
+  await expect(page.getByRole("radio", { name: "3분" })).toBeChecked();
   await button(page, "지금 잠그기").click();
   await lock.click();
   await expect(lock).not.toBeChecked();
-  const reminders = page.getByRole("checkbox", { name: "매일 오전 9시 챙길 일 알림 사용" });
+  const reminders = page.getByRole("checkbox", { name: "매일 오전 9시 알림" });
   await reminders.click();
   await expect(page.getByText(/알림 권한이 꺼져 있어요/)).toBeVisible();
   await expect(reminders).not.toBeChecked();
@@ -226,7 +227,7 @@ test("Android login, passkey reauthentication, native download fallback and loca
     "reauthenticate",
     "registerPasskey",
   ]);
-  await button(page, "전체 자료 내보내기 (ZIP)").click();
+  await button(page, "전체 자료 내려받기").click();
   await button(page, "열기").click();
   await expect.poll(calls).toContain("shareDownloadedFile");
   await button(page, "로그아웃").click();

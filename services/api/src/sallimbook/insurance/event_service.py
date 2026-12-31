@@ -55,6 +55,7 @@ from sallimbook.insurance.event_schemas import (
     ExpenseListResponse,
     ExpenseResponse,
     NodeSummaryResponse,
+    PayoutCase,
     PayoutListItem,
     PayoutListResponse,
     PayoutResponse,
@@ -1082,10 +1083,33 @@ def _payout_responses(session, principal, rows, *, detail=False, case_id=None):
             counts[payout_id] = count
             if total:
                 case_amounts[payout_id] = krw_string(total[0])
+    cases = defaultdict(list)
+    for payout_id, _, identifier, title in session.execute(
+        select(
+            PayoutAllocation.payout_id,
+            InsuranceCase.start_on,
+            InsuranceCase.id,
+            InsuranceCase.title,
+        )
+        .join(
+            InsuranceCase,
+            (InsuranceCase.household_id == PayoutAllocation.household_id)
+            & (InsuranceCase.id == PayoutAllocation.case_id),
+        )
+        .where(
+            PayoutAllocation.household_id == principal.household_id,
+            PayoutAllocation.payout_id.in_(ids),
+        )
+        .distinct()
+        .order_by(InsuranceCase.start_on, InsuranceCase.id)
+    ):
+        cases[payout_id].append(PayoutCase(id=identifier, title=title))
     schema = PayoutResponse if detail else PayoutListItem
+    computed = {"cash", "allocation_count", "allocations", "case_amount_krw", "cases"}
     return [
         schema(
-            **_values(row, schema, {"cash", "allocation_count", "allocations", "case_amount_krw"}),
+            **_values(row, schema, computed),
+            cases=cases[row.id],
             case_amount_krw=case_amounts.get(row.id),
             cash=sources[row.cash_record_id],
             allocation_count=counts.get(row.id, 0),

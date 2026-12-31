@@ -19,6 +19,12 @@ export const FREQUENCY_KO: Record<string, string> = {
   days: "일 주기",
 };
 
+export const AWARD_KO: Record<string, string> = {
+  opi: "OPI",
+  tai_h1: "TAI 상반기",
+  tai_h2: "TAI 하반기",
+};
+
 export const CARD_TYPE_KO: Record<string, string> = {
   credit: "신용",
   debit: "체크",

@@ -1,6 +1,19 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
-import { MEMBER_ME, PERSON_ME, POLICY_ID, CASE_ID, mockV2Api } from "./v2Fixture";
+import { expect, test, type Page } from "@playwright/test";
+import { CARD_ID, CASE_ID, MEMBER_ME, PERSON_ME, POLICY_ID, mockV2Api } from "./v2Fixture";
+
+async function expectNoSideways(page: Page, paths: string[]) {
+  // Often the first to open these screens, so the dev server still has to compile each of them.
+  test.slow();
+  for (const path of paths) {
+    await page.goto(path);
+    await expect(page.locator(".sb-skeleton")).toHaveCount(0);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow, path).toBe(false);
+  }
+}
 
 test.describe("SallimBook v2 Overhaul E2E", () => {
   test("Home shows what we have, what is left, what is due and what to look after", async ({
@@ -28,14 +41,42 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
 
   test("No screen is wider than the phone", async ({ page }) => {
     await mockV2Api(page);
-    for (const path of ["/", "/assets", "/assets?tab=monthly", "/assets?tab=compare", "/more"]) {
-      await page.goto(path);
-      await expect(page.locator(".sb-skeleton")).toHaveCount(0);
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      );
-      expect(overflow, path).toBe(false);
-    }
+    await expectNoSideways(page, [
+      "/",
+      "/assets",
+      "/assets?tab=monthly",
+      "/assets?tab=compare",
+      "/living",
+      "/living?tab=calendar",
+      "/living?tab=income",
+      "/living?tab=cards",
+      "/living?tab=flow",
+    ]);
+  });
+
+  test("No homecare or settings screen is wider than the phone", async ({ page }) => {
+    await mockV2Api(page);
+    await expectNoSideways(page, [
+      "/homecare",
+      "/homecare?tab=stock",
+      "/homecare?tab=orders",
+      "/homecare?tab=appliances",
+      "/more",
+      "/more/review",
+      "/activity",
+      "/reports/annual",
+      "/settings",
+    ]);
+  });
+
+  test("No insurance screen is wider than the phone", async ({ page }) => {
+    await mockV2Api(page);
+    await expectNoSideways(page, [
+      "/insurance",
+      "/insurance?tab=policies",
+      "/insurance?tab=payouts",
+      `/insurance/cases/${CASE_ID}`,
+    ]);
   });
 
   test("Each line on the home screen opens the item it is about", async ({ page }) => {
@@ -43,6 +84,9 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     await page.goto("/");
     await page.getByRole("link", { name: "발목 염좌 통원 치료 청구 서류" }).click();
     await expect(page).toHaveURL(new RegExp(`/insurance/cases/${CASE_ID}`));
+    const claim = page.getByRole("dialog", { name: "4세대 실손의료보험 청구" });
+    await expect(claim).toContainText("진단서 원본");
+    await expect(claim.getByRole("button", { name: "서류 냈어요" })).toBeEnabled();
     await page.goBack();
     await page.getByRole("link", { name: "11월 자산 금액 입력" }).click();
     await expect(page.getByRole("tab", { name: "월말 금액" })).toHaveAttribute(
@@ -50,6 +94,21 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
       "true",
     );
     await expect(page.getByText("11월", { exact: true })).toBeVisible();
+  });
+
+  test("An item opened by a link stays closed after a look at another tab", async ({ page }) => {
+    await mockV2Api(page);
+    await page.goto(`/living?tab=cards&focus=${CARD_ID}`);
+    const detail = page.getByRole("dialog", { name: "생활비 주력카드" });
+    await expect(detail).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+
+    await page.getByRole("tab", { name: "납부 일정" }).click();
+    await expect(page.getByRole("heading", { name: /납부/ }).first()).toBeVisible();
+    await page.getByRole("tab", { name: "카드", exact: true }).click();
+    await expect(page.getByText("14일 결제")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
   test("Home and assets still open from an answer without the newer fields", async ({ page }) => {
@@ -66,9 +125,9 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
   test("The theme chosen in settings wins over the device", async ({ page }) => {
     await mockV2Api(page);
     await page.goto("/settings");
-    await page.getByRole("button", { name: "라이트" }).click();
+    await page.getByRole("radio", { name: "밝게" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    await page.getByRole("button", { name: "다크" }).click();
+    await page.getByRole("radio", { name: "어둡게" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   });
 
@@ -88,8 +147,26 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     await page.keyboard.press("Escape");
     await expect(detail).toHaveCount(0);
 
+    // The amount and the editor each close back to the one detail under them.
+    await page.getByRole("button", { name: "주택담보대출", exact: true }).click();
+    for (const name of ["금액 고치기", "수정"]) {
+      await page.getByRole("button", { name, exact: true }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(2);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(1);
+    }
+    await page.keyboard.press("Escape");
+
     // Our own share only: the filter keeps the same groups.
-    await page.getByLabel("누구 것을 볼지").selectOption({ label: "지훈" });
+    const whose = page.getByLabel("누구 것을 볼지");
+    await expect(whose.getByRole("option")).toHaveText([
+      "가족 전체",
+      "공동",
+      "지훈",
+      "수진",
+      "어머니",
+    ]);
+    await whose.selectOption({ label: "지훈" });
     await expect(page.getByText("주택담보대출")).toBeVisible();
     await expect(page.getByText("우리집 생활비 통장")).toHaveCount(0);
     await page.getByLabel("누구 것을 볼지").selectOption({ label: "가족 전체" });
@@ -112,61 +189,124 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     await expect(page.getByText("6.51%")).toBeVisible();
   });
 
-  test("Money Flow: auto payment calendar 1-tap toggle & passwordless card reveal", async ({
-    page,
-  }) => {
+  test("Payments: the round button checks, the name opens the plan", async ({ page }) => {
     const state = await mockV2Api(page);
     await page.goto("/living?tab=calendar");
 
-    await expect(page.getByText("0 / 1건 완료 (0%)")).toBeVisible();
-    await page.getByRole("button", { name: /아파트 관리비/ }).click();
-    await expect(page.getByText("1 / 1건 완료 (100%)")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "12월에 남은 납부" })).toBeVisible();
+    await expect(page.getByText("1건 중 0건 냄")).toBeVisible();
+    await page.getByRole("button", { name: "아파트 관리비 납부 체크" }).click();
+    await expect(page.getByRole("heading", { name: "12월 납부를 모두 마쳤어요" })).toBeVisible();
     expect(state.isCalendarChecked()).toBe(true);
+    await page.getByRole("button", { name: "되돌리기" }).click();
+    await expect(page.getByText("1건 중 0건 냄")).toBeVisible();
+    expect(state.isCalendarChecked()).toBe(false);
 
-    // Cards tab: passwordless 1-tap PAN + CVC reveal
-    await page.getByRole("tab", { name: "카드" }).click();
-    await page.getByRole("button", { name: /생활비 주력카드/ }).click();
-    await page.getByRole("button", { name: "카드번호·CVC 보기" }).click();
+    // Opening the row must not mark it, and the detail leads to what pays for it.
+    await page.getByRole("button", { name: "아파트 관리비", exact: true }).click();
+    const plan = page.getByRole("dialog", { name: "아파트 관리비" });
+    await expect(plan.getByText("매월 25일")).toBeVisible();
+    expect(state.isCalendarChecked()).toBe(false);
+    await plan.getByRole("link").click();
+    await expect(page).toHaveURL(/\/assets$/);
+    await expect(page.getByRole("heading", { name: "이 계좌로 나가는 돈" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "이 계좌에서 결제되는 카드" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "아파트 관리비" })).toBeVisible();
+  });
+
+  test("Cards: the number, its copy and what the card pays for", async ({ page }) => {
+    await mockV2Api(page);
+    await page.goto("/living?tab=cards");
+    await expect(page.getByText("14일 결제")).toBeVisible();
+    await expect(page.getByText("4000 0000 0000 0002")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "생활비 주력카드", exact: true }).click();
+    await page.getByRole("button", { name: "카드번호 보기" }).click();
     await expect(page.getByText("4000 0000 0000 0002")).toBeVisible();
-    await expect(page.getByText("CVC 789")).toBeVisible();
+    await expect(page.getByText("12/29")).toBeVisible();
+    await expect(page.getByText("789", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "카드번호 숨기기" }).click();
+    await expect(page.getByText("4000 0000 0000 0002")).toHaveCount(0);
+
+    // Closing the editor leaves the card's detail open, once.
+    await page.getByRole("button", { name: "수정", exact: true }).click();
+    await page.getByRole("button", { name: "저장", exact: true }).click();
+    await expect(page.getByText("바뀐 내용이 없어요.")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+
+    await page.getByRole("link", { name: "자동차보험" }).click();
+    const plan = page.getByRole("dialog", { name: "자동차보험" });
+    await expect(plan).toContainText("매년 3월 10일");
+    await plan.getByRole("link", { name: "다이렉트 자동차보험" }).click();
+    await expect(page).toHaveURL(/\/insurance\?tab=policies/);
+    // The policy leads back to the plan that pays for it.
+    const policy = page.getByRole("dialog", { name: "다이렉트 자동차보험" });
+    await expect(policy).toContainText("50,000원");
+    await policy.getByRole("link", { name: "자동차보험" }).click();
+    await expect(page).toHaveURL(/\/living\?tab=plans/);
+    await expect(page.getByRole("dialog", { name: "자동차보험" })).toContainText("매년 3월 10일");
+  });
+
+  test("Income: one tap records what was expected and one takes it back", async ({ page }) => {
+    await mockV2Api(page);
+    await page.goto("/living?tab=income");
+    await expect(page.getByText("12월에 받은 수입이 아직 없어요.")).toBeVisible();
+
+    await page.getByRole("button", { name: "월급 받았어요" }).click();
+    await expect(page.getByText("월급 4,000,000원을 받은 수입에 적었어요.")).toBeVisible();
+    await expect(page.getByText("12월 15일에 받음")).toBeVisible();
+    await expect(page.getByRole("button", { name: "월급 받았어요" })).toHaveCount(0);
+
+    await page.getByRole("button", { name: "되돌리기" }).click();
+    await expect(page.getByRole("button", { name: "월급 받았어요" })).toBeVisible();
+    await expect(page.getByText("12월에 받은 수입이 아직 없어요.")).toBeVisible();
   });
 
   test("Insurance: policy reveal & one-stop Case Workspace quick-visit", async ({ page }) => {
     const state = await mockV2Api(page);
     await page.goto("/insurance?tab=policies");
+    // A premium nobody wrote down is not a premium of 0 won.
+    await expect(page.getByText("보험료를 적지 않은 1개는 합계에서 뺐어요.")).toBeVisible();
+    await expect(page.getByText("1234-5678-9012")).toHaveCount(0);
 
+    await page.getByRole("button", { name: "4세대 실손의료보험", exact: true }).click();
     await page.getByRole("button", { name: "증권번호 보기" }).click();
     await expect(page.getByText("1234-5678-9012")).toBeVisible();
+    await page.getByRole("button", { name: "증권번호 숨기기" }).click();
+    await expect(page.getByText("1234-5678-9012")).toHaveCount(0);
 
     await page.goto(`/insurance/cases/${CASE_ID}`);
-    await expect(page.getByText("발목 염좌 통원 치료")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "발목 염좌 통원 치료" })).toBeVisible();
+    await expect(page.getByText("27,500원")).toBeVisible();
     // Ensure NO "no card photo" upload checkbox exists
     await expect(page.getByText("카드 사진이 아님")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "진료 + 약국 한 번에 추가" }).click();
-    await page.getByLabel("병원 이름 *").fill("연세정형외과");
-    await page.getByLabel("병원비 (원)").fill("45000");
+    await page.getByRole("button", { name: "진료와 영수증 추가" }).click();
+    await page.getByLabel("병원 이름").fill("연세정형외과");
+    await page.getByLabel("병원비").fill("45000");
     await page.getByLabel("약국 이름 (선택)").fill("온누리약국");
-    await page.getByLabel("약제비 (원)").fill("12500");
-    await page.getByRole("button", { name: "한 번에 저장" }).click();
+    await page.getByLabel("약값 (선택)").fill("12500");
+    await page.getByRole("button", { name: "저장", exact: true }).click();
 
-    await expect(page.getByText("진료·약국 기록을 한 번에 저장했어요.")).toBeVisible();
+    await expect(page.getByText("진료와 영수증을 저장했어요.")).toBeVisible();
     expect(state.isQuickVisitCreated()).toBe(true);
+    // The page already shows what the visit added.
+    await expect(page.getByText("85,000원")).toBeVisible();
   });
 
   test("Homecare 1-tap replace with 5s Undo, Global Search & Annual Report", async ({ page }) => {
     const state = await mockV2Api(page);
     await page.goto("/homecare");
 
-    await page.getByRole("button", { name: "지금 교체 완료" }).click();
-    await expect(page.getByText(/나노필터 교체 완료!/)).toBeVisible();
+    await page.getByRole("button", { name: "나노필터 교체했어요" }).click();
+    await expect(page.getByText("나노필터 교체를 기록했어요.")).toBeVisible();
     await page.getByRole("button", { name: "되돌리기" }).click();
     await expect(page.getByText("교체 기록을 되돌렸어요.")).toBeVisible();
     expect(state.isReplacementCancelled()).toBe(true);
 
     // Global Search modal
     await page.getByRole("button", { name: "전체 검색 열기" }).click();
-    await page.getByPlaceholder("계좌, 카드, 지출, 보험, 가전·소모품 검색...").fill("발목");
+    await page.getByRole("searchbox", { name: "전체 검색" }).fill("발목");
     await page.getByRole("button", { name: /발목 염좌 통원 치료/ }).click();
     await expect(page).toHaveURL(new RegExp(`/insurance/cases/${CASE_ID}`));
 
@@ -175,6 +315,116 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     await expect(page.getByText("2026년", { exact: true })).toBeVisible();
     await expect(page.getByText("+35,000,000원")).toBeVisible();
     await expect(page.getByText("75.0%")).toBeVisible();
+  });
+
+  test("Homecare: what was just saved can be changed again before the list is refreshed", async ({
+    page,
+  }) => {
+    await mockV2Api(page);
+    let filter = {
+      id: "consumable-1",
+      name: "나노필터",
+      sku_or_model: null,
+      unit: "개",
+      stock_quantity: 2,
+      low_stock_threshold: 1,
+      low_stock: false,
+      status: "active",
+      ended_on: null,
+      note: null,
+      version: 3,
+    };
+    let listed = false;
+    const versions: Array<string | undefined> = [];
+    await page.route("**/api/v1/consumables**", (route) => {
+      const req = route.request();
+      if (req.method() === "GET") {
+        // Only the first list arrives; every refresh stays on its way.
+        if (listed) return;
+        listed = true;
+        return route.fulfill({ json: { items: [filter], next_cursor: null } });
+      }
+      versions.push(req.headers()["if-match"]);
+      const version = filter.version + 1;
+      if (req.method() === "PATCH") {
+        filter = { ...filter, ...req.postDataJSON(), version };
+        return route.fulfill({ json: filter });
+      }
+      filter = { ...filter, version };
+      return route.fulfill({
+        status: 201,
+        json: {
+          id: `movement-${version}`,
+          consumable_id: filter.id,
+          replacement_id: null,
+          stock_version: version,
+        },
+      });
+    });
+    await page.goto("/homecare?tab=stock");
+
+    await page.getByRole("button", { name: "나노필터", exact: true }).click();
+    await page.getByRole("button", { name: "수정" }).click();
+    await page.getByLabel("이름").fill("새 나노필터");
+    await page.getByRole("button", { name: "저장", exact: true }).click();
+    await page.getByLabel("산 수량").fill("4");
+    await page.getByRole("button", { name: "재고에 더하기" }).click();
+    await expect(page.getByText("새 나노필터 재고를 바꿨어요. 지금 6개")).toBeVisible();
+    const less = page.getByRole("button", { name: "새 나노필터 하나 빼기" });
+    await less.click();
+    await expect(page.getByText("새 나노필터 재고를 바꿨어요. 지금 5개")).toBeVisible();
+    await less.click();
+    await expect(page.getByText("새 나노필터 재고를 바꿨어요. 지금 4개")).toBeVisible();
+    // Only the last change can be taken back.
+    await expect(page.getByRole("button", { name: "되돌리기" })).toHaveCount(1);
+    expect(versions).toEqual(['"3"', '"4"', '"5"', '"6"']);
+  });
+
+  test("Search by keyboard: arrows walk the results, Enter opens one, Escape closes", async ({
+    page,
+  }) => {
+    await mockV2Api(page);
+    const hit = (kind: string, title: string, route: string) => ({
+      kind,
+      id: title,
+      title,
+      subtitle: null,
+      route,
+    });
+    const items = [
+      hit("consumable", "나노필터", "/homecare?tab=stock"),
+      hit("expense_plan", "필터 정기배송", "/living?tab=plans"),
+    ];
+    await page.route("**/api/v1/search**", (route) =>
+      route.fulfill({ json: { query: "필터", total: items.length, items } }),
+    );
+    await page.goto("/more");
+    await expect(page.getByRole("heading", { name: "더보기" })).toBeVisible();
+
+    const box = page.getByRole("searchbox", { name: "전체 검색" });
+    const last = page.getByRole("button", { name: "필터 정기배송" });
+    await page.keyboard.press("Control+k");
+    await expect(box).toBeFocused();
+    await page.keyboard.type("필터");
+    await expect(last).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("button", { name: "나노필터" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(last).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await expect(box).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(box).toHaveCount(0);
+
+    // With a single result, Enter in the box is enough.
+    items.shift();
+    await page.keyboard.press("Control+k");
+    await expect(box).toBeFocused();
+    await page.keyboard.type("정기배송");
+    await expect(last).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/living\?tab=plans/);
   });
 
   test("Offline read-only banner displays cleanly when network drops", async ({
@@ -208,9 +458,17 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     expect(state.getMgAccountNumber()).toBe("9002-1234-56789");
     expect(state.sawPeopleHeader()).toBe(true);
 
-    // Card list renders 4-digit grouped masked PAN
-    await page.goto("/living?tab=cards");
-    await expect(page.getByText(/•••• •••• •••• 0002/)).toBeVisible();
+    // A number on screen goes away once another one replaced it.
+    const detail = page.getByRole("dialog", { name: "새마을금고 저축통장" });
+    await detail.getByRole("button", { name: "계좌번호 보기" }).click();
+    await expect(detail.getByText("9002-1234-56789")).toBeVisible();
+    await detail.getByRole("button", { name: "수정", exact: true }).click();
+    await page.getByRole("textbox", { name: /계좌번호/ }).fill("9002-9876-54321");
+    await page.getByRole("button", { name: "저장", exact: true }).click();
+    await expect(detail.getByRole("button", { name: "계좌번호 보기" })).toBeVisible();
+    await expect(detail.getByText("9002-1234-56789")).toHaveCount(0);
+    await detail.getByRole("button", { name: "계좌번호 보기" }).click();
+    await expect(detail.getByText("9002-9876-54321")).toBeVisible();
   });
 
   test("v2.1.0: 422 Korean error, EditCaseSheet preserves diagnosis_note, CLAIM_STATE_KO, RecordPayout clear & retype, and zero-edit confirm", async ({
@@ -248,61 +506,56 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
       return route.fallback();
     });
 
+    const claimRows = [
+      {
+        id: CLAIM_REVIEW_ID,
+        claim_state: "reviewing",
+        submitted_on: "2026-11-22",
+        requested_krw: "57500",
+        decided_krw: null,
+        claim_reference: "CLM-1",
+      },
+      {
+        id: CLAIM_DECIDED_ID,
+        claim_state: "decided",
+        submitted_on: "2026-11-23",
+        requested_krw: "40000",
+        decided_krw: "35000",
+        claim_reference: "CLM-2",
+      },
+      {
+        id: CLAIM_CLOSED_ID,
+        claim_state: "closed",
+        submitted_on: "2026-11-24",
+        requested_krw: "20000",
+        decided_krw: "20000",
+        claim_reference: "CLM-3",
+      },
+    ].map((row) => ({
+      ...row,
+      household_id: MEMBER_ME.household_id,
+      case_id: CASE_ID,
+      policy_id: POLICY_ID,
+      decision_note: null,
+      expense_count: 0,
+      received_krw: "0",
+      returned_krw: "0",
+      net_received_krw: "0",
+      version: 1,
+    }));
     await page.route("**/api/v1/insurance/claims**", async (route) => {
-      if (route.request().method() === "GET") {
-        return route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            items: [
-              {
-                id: CLAIM_REVIEW_ID,
-                household_id: MEMBER_ME.household_id,
-                case_id: CASE_ID,
-                policy_id: POLICY_ID,
-                claim_state: "reviewing",
-                submitted_on: "2026-11-22",
-                requested_krw: "57500",
-                decided_krw: null,
-                claim_ref: "CLM-1",
-                decision_note: null,
-                evidence_summaries: [],
-                version: 1,
-              },
-              {
-                id: CLAIM_DECIDED_ID,
-                household_id: MEMBER_ME.household_id,
-                case_id: CASE_ID,
-                policy_id: POLICY_ID,
-                claim_state: "decided",
-                submitted_on: "2026-11-23",
-                requested_krw: "40000",
-                decided_krw: "35000",
-                claim_ref: "CLM-2",
-                decision_note: null,
-                evidence_summaries: [],
-                version: 1,
-              },
-              {
-                id: CLAIM_CLOSED_ID,
-                household_id: MEMBER_ME.household_id,
-                case_id: CASE_ID,
-                policy_id: POLICY_ID,
-                claim_state: "closed",
-                submitted_on: "2026-11-24",
-                requested_krw: "20000",
-                decided_krw: "20000",
-                claim_ref: "CLM-3",
-                decision_note: null,
-                evidence_summaries: [],
-                version: 1,
-              },
-            ],
-            next_cursor: null,
-          }),
-        });
-      }
-      return route.fallback();
+      if (route.request().method() !== "GET") return route.fallback();
+      const { pathname } = new URL(route.request().url());
+      const one = claimRows.find((row) => pathname.endsWith(row.id));
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          one
+            ? { ...one, expense_ids: [], evidence_summaries: [] }
+            : { items: claimRows, next_cursor: null },
+        ),
+      });
     });
 
     await page.route("**/api/v1/insurance/payouts", async (route) => {
@@ -349,28 +602,32 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
 
     // 2. CaseWorkspacePage: CLAIM_STATE_KO labels + RecordPayoutSheet clear & retype + EditCaseSheet preserves diagnosis_note
     await page.goto(`/insurance/cases/${CASE_ID}`);
-    await expect(page.getByText("심사 중")).toBeVisible();
-    await expect(page.getByText("지급 결정")).toBeVisible();
-    await expect(page.getByText("종결")).toBeVisible();
+    const claims = page.getByRole("list", { name: "보험 청구" });
+    await expect(claims.getByText("심사 중")).toBeVisible();
+    await expect(claims.getByText("지급 결정")).toBeVisible();
+    await expect(claims.getByText("종결")).toBeVisible();
 
     // RecordPayoutSheet: open on decided claim (prefilled 35,000), clear, type 32000, submit
-    const payoutButtons = page.getByRole("button", { name: "수령 기록" });
-    await payoutButtons.nth(1).click();
-    const payoutInput = page.getByLabel("수령 금액 (원) *");
+    await claims.getByRole("listitem").filter({ hasText: "지급 결정" }).getByRole("button").click();
+    await page.getByRole("button", { name: "받은 보험금 기록" }).click();
+    const payoutInput = page.getByLabel("받은 금액");
     await expect(payoutInput).toHaveValue("35,000");
     await payoutInput.fill("");
     await expect(payoutInput).toHaveValue("");
     await payoutInput.fill("32000");
-    await page.getByRole("button", { name: "수령 완료 저장" }).click();
-    await expect(page.getByText("보험금 수령을 기록했어요.")).toBeVisible();
+    await page.getByRole("button", { name: "저장", exact: true }).click();
+    await expect(page.getByText("받은 보험금을 적었어요.")).toBeVisible();
     expect(recordedPayoutAmount).toBe("32000");
+    // The claim stays open under the form, once.
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await page.getByRole("button", { name: "창 닫기" }).click();
 
     // EditCaseSheet: open, change only title, ensure diagnosis_note is preserved in PATCH payload
     await page.getByRole("button", { name: "발목 염좌 통원 치료 수정" }).click();
-    await expect(page.getByLabel("진단·메모 (선택)")).toHaveValue("정형외과 물리치료");
-    await page.getByLabel("사건 이름 *").fill("발목 염좌 물리치료");
+    await expect(page.getByLabel("진단과 메모 (선택)")).toHaveValue("정형외과 물리치료");
+    await page.getByLabel("사건 이름").fill("발목 염좌 물리치료");
     await page.getByRole("button", { name: "저장", exact: true }).click();
-    await expect(page.getByText("보험 사건을 수정했어요.")).toBeVisible();
+    await expect(page.getByText("사건을 저장했어요.")).toBeVisible();
     expect(patchedCaseBody).toMatchObject({
       title: "발목 염좌 물리치료",
       diagnosis_note: "정형외과 물리치료",

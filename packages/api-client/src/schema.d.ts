@@ -8158,6 +8158,16 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** PayoutCase */
+        PayoutCase: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+        };
         /** PayoutCorrection */
         PayoutCorrection: {
             /** Account Id */
@@ -8212,6 +8222,11 @@ export interface components {
              * @description 사건 필터로 조회한 경우 이 사건에 배분된 원수령액
              */
             case_amount_krw?: string | null;
+            /**
+             * Cases
+             * @description 이 입금을 배분한 사건. 여러 번 배분해도 한 번만 담는다.
+             */
+            cases?: components["schemas"]["PayoutCase"][];
             cash: components["schemas"]["CashResponse"];
             /** Correction Of Id */
             correction_of_id: string | null;
@@ -8270,6 +8285,11 @@ export interface components {
              * @description 사건 필터로 조회한 경우 이 사건에 배분된 원수령액
              */
             case_amount_krw?: string | null;
+            /**
+             * Cases
+             * @description 이 입금을 배분한 사건. 여러 번 배분해도 한 번만 담는다.
+             */
+            cases?: components["schemas"]["PayoutCase"][];
             cash: components["schemas"]["CashResponse"];
             /** Correction Of Id */
             correction_of_id: string | null;

@@ -1,97 +1,59 @@
-import { useParams, useNavigate } from "react-router";
-import { useQueryClient, useQuery } from "@tanstack/react-query";
-import { useToast } from "../../shared/ToastProvider";
-import { useHouseholdPeople, personLabel } from "../../shared/OwnerFilterBar";
-import { useState, useMemo } from "react";
-import { type components } from "@sallimbook/api-client";
-import { type ReverseTarget, RecordPayoutSheet, ReversePaymentSheet } from "./InsurancePayments";
-import { loadWorkspace } from "./workspace";
-import { allPages } from "../../shared/pages";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import { CornerDownRight, Plus } from "lucide-react";
+import type { components } from "@sallimbook/api-client";
 import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
-import { invalidateInsurance } from "../../shared/invalidations";
-import { PageSkeleton, ErrorBanner, Badge } from "../../shared/Skeleton";
-import { parseKrwBigInt, formatDateKo, formatKrw, addKrw } from "../../shared/format";
-import { HeaderAction, PageHeader } from "../../shared/ui";
-import { Pencil, Receipt, Pill, Building2, FileCheck2, CheckCircle2 } from "lucide-react";
-import { VISIT_KIND_KO, CLAIM_STATE_KO } from "./caseLabels";
 import { DocumentSection } from "../../shared/DocumentSection";
-import { EditCaseSheet } from "./EditCaseSheet";
-import { QuickVisitSheet, EditNodeSheet, EditExpenseSheet } from "./VisitSheets";
-import { CreateClaimSheet, EditClaimSheet } from "./ClaimSheets";
-import { EditPayoutSheet } from "./EditPayoutSheet";
+import { formatDayKo, formatKrw, parseKrwBigInt, todaySeoul } from "../../shared/format";
+import { useLinkTarget, type LinkTarget } from "../../shared/links";
+import { personLabel, useHouseholdPeople } from "../../shared/OwnerFilterBar";
+import { ErrorBanner, PageSkeleton } from "../../shared/Skeleton";
+import {
+  Amount,
+  Fact,
+  Facts,
+  HeaderAction,
+  PageHeader,
+  Row,
+  Rows,
+  Section,
+  SectionColumns,
+  Status,
+} from "../../shared/ui";
+import { awaitsPayment, BENEFIT_KO, claimState, unpaidKrw, VISIT_KIND_KO } from "./caseLabels";
+import { EditCaseSheet } from "./CaseSheets";
+import { ClaimSheet, CreateClaimSheet, type Receipt } from "./ClaimSheets";
+import { PayoutSheet, RecordPayoutSheet } from "./PayoutSheets";
+import { policiesOptions, workspaceOptions } from "./queries";
+import { ReceiptSheet } from "./ReceiptSheet";
+import { AddReceiptSheet, EditVisitSheet, QuickVisitSheet } from "./VisitSheets";
+
+type Schema = components["schemas"];
+type Workspace = Schema["CaseWorkspaceResponse"];
+type Visit = Schema["MedicalNodeResponse"];
+type Expense = Schema["ExpenseListItem"];
+
+/** The one sheet that is open. Records are named by id, so a sheet always shows what is stored. */
+type Sheet =
+  | { kind: "case" | "add-visit" | "add-claim" | "add-payout" }
+  | { kind: "receipt" | "claim" | "payout"; id: string }
+  | { kind: "visit" | "add-receipt"; visit: Visit };
 
 export function CaseWorkspacePage() {
-  const { id: caseId = "" } = useParams();
+  const { id = "" } = useParams();
+  return <CasePage key={id} caseId={id} />;
+}
+
+function CasePage({ caseId }: { caseId: string }) {
   const navigate = useNavigate();
-  const qc = useQueryClient();
-  const { toast } = useToast();
-  const { data: people } = useHouseholdPeople();
-
-  const [quickVisitOpen, setQuickVisitOpen] = useState(false);
-  const [claimOpen, setClaimOpen] = useState(false);
-  const [editingCase, setEditingCase] = useState<components["schemas"]["CaseResponse"] | null>(
-    null,
-  );
-  const [editingNode, setEditingNode] = useState<
-    components["schemas"]["MedicalNodeResponse"] | null
-  >(null);
-  const [editingExpense, setEditingExpense] = useState<
-    components["schemas"]["ExpenseListItem"] | null
-  >(null);
-  const [editingClaim, setEditingClaim] = useState<components["schemas"]["ClaimListItem"] | null>(
-    null,
-  );
-  const [payoutClaim, setPayoutClaim] = useState<components["schemas"]["ClaimListItem"] | null>(
-    null,
-  );
-  const [editingPayout, setEditingPayout] = useState<
-    components["schemas"]["PayoutListItem"] | null
-  >(null);
-
-  const [directOpen, setDirectOpen] = useState(false);
-  const [reverse, setReverse] = useState<ReverseTarget | null>(null);
-  const workspace = useQuery({
-    queryKey: ["insurance", "workspace", caseId],
-    enabled: !!caseId,
-    queryFn: () => loadWorkspace(caseId),
-    retry: false,
-  });
-
-  const policiesQuery = useQuery({
-    queryKey: ["insurance", "policies"],
-    enabled: claimOpen || directOpen || !!payoutClaim || !!workspace.data?.claims.items.length,
-    queryFn: () =>
-      allPages((cursor) =>
-        apiCall(() =>
-          apiClient.GET("/api/v1/insurance/policies", {
-            params: { query: { cursor, limit: 100 } },
-          }),
-        ),
-      ),
-  });
-
-  const invalidateCase = (extra?: readonly (readonly unknown[])[]) => {
-    void invalidateInsurance(qc, extra);
-  };
-
-  const expenses = useMemo(
-    () => (workspace.data?.expenses.items ?? []).filter((e) => e.cash.state === "active"),
-    [workspace.data?.expenses.items],
-  );
-
-  const expensesByNodeId = useMemo(() => {
-    const map = new Map<string, typeof expenses>();
-    for (const expense of expenses) {
-      if (!expense.node_id) continue;
-      const bucket = map.get(expense.node_id);
-      if (bucket) bucket.push(expense);
-      else map.set(expense.node_id, [expense]);
-    }
-    return map;
-  }, [expenses]);
+  const target = useLinkTarget();
+  const workspace = useQuery(workspaceOptions(caseId));
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  useFocusedSheet(target, workspace.isFetching ? undefined : workspace.data, setSheet);
 
   if (workspace.isPending) return <PageSkeleton />;
-  const loadError = workspace.isError ? (
+  const error = workspace.isError && (
     <ErrorBanner
       message={
         (workspace.data
@@ -100,472 +62,492 @@ export function CaseWorkspacePage() {
       }
       onRetry={() => void workspace.refetch()}
     />
-  ) : null;
+  );
   if (!workspace.data)
     return (
       <>
         <PageHeader title="보험 사건" back="/insurance" />
-        {loadError}
+        {error}
       </>
     );
-  const { case: icase, summary } = workspace.data;
-  const nodes = workspace.data.nodes.items;
-  const claims = workspace.data.claims.items;
-  const payouts = workspace.data.payouts.items;
-  const outstanding = claims.filter(
-    (c) =>
-      c.claim_state !== "withdrawn" &&
-      c.claim_state !== "closed" &&
-      c.decided_krw != null &&
-      parseKrwBigInt(c.decided_krw) > parseKrwBigInt(c.net_received_krw),
-  );
-  const unpaid = outstanding.reduce(
-    (sum, c) => sum + parseKrwBigInt(c.decided_krw) - parseKrwBigInt(c.net_received_krw),
-    0n,
-  );
-  const policies = policiesQuery.data?.items ?? [];
-  const policyById = new Map(policies.map((p) => [p.id, p]));
 
-  const netMedBig = parseKrwBigInt(summary.net_medical_krw);
-  const netRecBig = parseKrwBigInt(summary.net_received_krw);
-  const recoveryPct =
-    netMedBig > 0n
-      ? ((netRecBig * 100n + netMedBig / 2n) / netMedBig).toString() + "%"
-      : "산정 불가";
+  const { case: item, summary, nodes, claims, payouts } = workspace.data;
+  const visits = orderVisits(nodes.items);
+  const expenses = workspace.data.expenses.items.filter((row) => row.cash.state === "active");
+  const visitOf = (expense: Expense) => nodes.items.find((node) => node.id === expense.node_id);
+  const nameOf = (expense: Expense) => {
+    const visit = visitOf(expense);
+    return expense.provider_name || visit?.provider_name || visit?.label || "영수증";
+  };
+  const ofVisit = (visit: Visit) => expenses.filter((row) => row.node_id === visit.id);
+  const receipts: Receipt[] = [
+    ...visits.flatMap(({ visit }) => ofVisit(visit)),
+    ...expenses.filter((row) => !visitOf(row)),
+  ].map((row) => ({
+    id: row.id,
+    name: nameOf(row),
+    on: row.cash.occurred_on,
+    amount: row.cash.amount_krw,
+  }));
+  const close = () => setSheet(null);
+  const openClaim = (id: string) => setSheet({ kind: "claim", id });
+  const openReceipt = (id: string) => setSheet({ kind: "receipt", id });
+  const openPayout = (id: string) => setSheet({ kind: "payout", id });
+  const waiting = claims.items.filter(awaitsPayment);
+  const openedReceipt =
+    sheet?.kind === "receipt" ? expenses.find((row) => row.id === sheet.id) : undefined;
 
   return (
     <>
       <PageHeader
-        title={icase.title}
+        title={item.title}
         back="/insurance"
         actions={
-          <HeaderAction label={`${icase.title} 수정`} onClick={() => setEditingCase(icase)}>
+          <HeaderAction label={`${item.title} 수정`} onClick={() => setSheet({ kind: "case" })}>
             수정
           </HeaderAction>
         }
       />
-      <p className="flex flex-wrap gap-x-2.5 pb-3 text-xs text-[var(--text-muted)]">
-        <span>{personLabel(people, icase.patient_member_id, "individual")}</span>
-        <span>{formatDateKo(icase.start_on)} 시작</span>
-        {icase.diagnosis_note && <span>{icase.diagnosis_note}</span>}
-      </p>
+      <CaseFacts item={item} />
       <div className="space-y-3.5">
-        {loadError}
-        {policiesQuery.isError && (
-          <ErrorBanner
-            message={"보험계약을 불러오지 못했어요. " + errorMessageKo(policiesQuery.error)}
-            onRetry={() => void policiesQuery.refetch()}
-          />
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => setQuickVisitOpen(true)} className="sb-btn-primary">
-            진료 + 약국 한 번에 추가
-          </button>
-          <button type="button" onClick={() => setClaimOpen(true)} className="sb-btn-secondary">
-            보험 청구 등록
-          </button>
-        </div>
+        {error}
+        <SectionColumns>
+          <Burden summary={summary} />
+          <Section
+            title="진료와 영수증"
+            aside={
+              <AddButton
+                label="진료와 영수증 추가"
+                onClick={() => setSheet({ kind: "add-visit" })}
+              />
+            }
+          >
+            {visits.length === 0 && expenses.length === 0 ? (
+              <EmptyLine>병원비와 약값을 한 번에 적을 수 있어요.</EmptyLine>
+            ) : (
+              <Rows label="진료와 영수증">
+                {visits.map(({ visit, nested }) => {
+                  const rows = ofVisit(visit);
+                  if (rows.length === 0)
+                    return (
+                      <VisitRow
+                        key={visit.id}
+                        visit={visit}
+                        nested={nested}
+                        name={visit.provider_name || visit.label}
+                        amount={null}
+                        onOpen={() => setSheet({ kind: "add-receipt", visit })}
+                      />
+                    );
+                  return rows.map((row) => (
+                    <VisitRow
+                      key={row.id}
+                      visit={visit}
+                      nested={nested}
+                      name={nameOf(row)}
+                      on={row.cash.occurred_on}
+                      amount={row.cash.amount_krw}
+                      onOpen={() => openReceipt(row.id)}
+                    />
+                  ));
+                })}
+                {expenses
+                  .filter((row) => !visitOf(row))
+                  .map((row) => (
+                    <VisitRow
+                      key={row.id}
+                      name={nameOf(row)}
+                      on={row.cash.occurred_on}
+                      amount={row.cash.amount_krw}
+                      onOpen={() => openReceipt(row.id)}
+                    />
+                  ))}
+              </Rows>
+            )}
+          </Section>
 
-        {/* KPI Summary Grid */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="sb-card p-4">
-            <p className="text-xs text-[var(--text-muted)]">순 의료비 지출</p>
-            <p className="mt-1 text-lg font-extrabold text-[var(--text)] tabular-nums">
-              {formatKrw(summary.net_medical_krw)}
-            </p>
-          </div>
-          <div className="sb-card p-4">
-            <p className="text-xs text-[var(--text-muted)]">실제 수령 보험금</p>
-            <p className="mt-1 text-lg font-extrabold text-[var(--positive)] tabular-nums">
-              {formatKrw(summary.net_received_krw)}
-            </p>
-          </div>
-          <div className="sb-card p-4">
-            <p className="text-xs text-[var(--text-muted)]">최종 본인부담</p>
-            <p className="mt-1 text-lg font-extrabold text-[var(--accent-text)] tabular-nums">
-              {formatKrw(summary.net_burden_krw)}
-            </p>
-          </div>
-          <div className="sb-card p-4">
-            <p className="text-xs text-[var(--text-muted)]">보험 회수율</p>
-            <p className="mt-1 text-lg font-extrabold text-[var(--text)] tabular-nums">
-              {recoveryPct}
-            </p>
-          </div>
-        </div>
+          <Section
+            title="보험 청구"
+            aside={
+              <AddButton label="보험 청구 추가" onClick={() => setSheet({ kind: "add-claim" })} />
+            }
+          >
+            <Claims workspace={workspace.data} onOpen={openClaim} />
+            <Unclaimed
+              workspace={workspace.data}
+              receipts={receipts}
+              onClaim={() => setSheet({ kind: "add-claim" })}
+            />
+          </Section>
 
-        <details className="sb-card p-4 text-sm">
-          <summary className="cursor-pointer font-semibold">
-            정산 근거 · 환불 {formatKrw(summary.medical_refunded_krw)} · 보험사 반환{" "}
-            {formatKrw(summary.insurance_returned_krw)}
-          </summary>
-          <p className="mt-2 text-xs">
-            의료비 {formatKrw(summary.medical_paid_krw)}에서 환불액을 빼고, 사건별 순수령액을
-            차감해요. 보험금은 입금일에 한 번만 수입에 반영해요.
-          </p>
-          {summary.benefits.map((row) => (
-            <p key={row.benefit_type} className="mt-1 text-xs">
-              {{ reimbursement: "실손", fixed: "정액", other: "기타" }[row.benefit_type]} 수령{" "}
-              {formatKrw(row.received_krw)} · 반환 {formatKrw(row.returned_krw)} · 순수령{" "}
-              {formatKrw(row.net_received_krw)}
-            </p>
-          ))}
-        </details>
-        {/* Visit Tree & Expenses */}
-        <section className="sb-card p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Receipt className="h-4.5 w-4.5 text-[var(--accent)]" />
-              <h2 className="text-base font-bold text-[var(--text)]">
-                진료·약국 내역 ({expenses.length}건)
-              </h2>
-            </div>
-          </div>
-
-          {nodes.length === 0 && expenses.length === 0 ? (
-            <p className="py-5 text-center text-sm text-[var(--text-muted)]">
-              상단의 &ldquo;진료 + 약국 한 번에 추가&rdquo;를 눌러 병원비와 약제비를 빠르게 기록해
-              보세요.
-            </p>
-          ) : (
-            <div className="space-y-2.5">
-              {nodes.map((node) => {
-                const nodeExpenses = expensesByNodeId.get(node.id) ?? [];
-                const isPharmacy = node.kind === "prescription" || node.kind === "pharmacy";
-                return (
-                  <div
-                    key={node.id}
-                    className={`rounded-2xl border border-[var(--border)] p-3.5 space-y-2 ${
-                      isPharmacy ? "ml-5 bg-[var(--surface-subtle)]/50" : "bg-[var(--surface)]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        {isPharmacy ? (
-                          <Pill className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                        ) : (
-                          <Building2 className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                        )}
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-bold text-[var(--text)]">
-                            {node.provider_name || node.label}
-                          </p>
-                          <p className="text-xs text-[var(--text-muted)]">
-                            {VISIT_KIND_KO[node.kind] ?? (isPharmacy ? "약국" : "병원 진료")} ·{" "}
-                            {formatDateKo(node.start_on)}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="text-sm font-extrabold text-[var(--text)] tabular-nums">
-                          {formatKrw(addKrw(nodeExpenses.map((e) => e.cash.amount_krw)))}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setEditingNode(node)}
-                          aria-label={`${node.provider_name || node.label} 수정`}
-                          className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    {nodeExpenses.length > 0 && (
-                      <div className="divide-y divide-[var(--border)]/60 rounded-xl bg-[var(--surface-subtle)]/70 px-3">
-                        {nodeExpenses.map((ex) => (
-                          <div
-                            key={ex.id}
-                            className="flex items-center justify-between gap-2 py-2 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <span className="font-medium text-[var(--text)]">
-                                {formatDateKo(ex.cash.occurred_on)}
-                                {ex.cash.note ? ` · ${ex.cash.note}` : ""}
-                              </span>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <span className="font-bold text-[var(--text)] tabular-nums">
-                                {formatKrw(ex.cash.amount_krw)}
-                              </span>
-                              <button
-                                type="button"
-                                className="sb-btn-ghost sb-btn-sm"
-                                onClick={() => setReverse({ kind: "refund", item: ex })}
-                              >
-                                환불
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingExpense(ex)}
-                                aria-label="의료비 정정·취소"
-                                className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
-                              >
-                                <Pencil className="h-3 w-3" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* Claims & 1-Step Payout */}
-        <section className="sb-card p-5 space-y-3">
-          <div className="flex items-center gap-2">
-            <FileCheck2 className="h-4.5 w-4.5 text-[var(--accent)]" />
-            <h2 className="text-base font-bold text-[var(--text)]">
-              보험 청구 및 수령 ({claims.length}건)
-            </h2>
-          </div>
-
-          <button type="button" className="sb-btn-secondary" onClick={() => setDirectOpen(true)}>
-            청구 없이 보험금 수령
-          </button>
-          {outstanding.length > 0 && (
-            <p className="text-xs text-[var(--text-secondary)]">
-              결정액보다 순수령액이 적은 청구 {outstanding.length}건 · 확인할 차액{" "}
-              {formatKrw(unpaid)}. 실제 지급 및 반환 내역을 확인해 주세요.
-            </p>
-          )}
-          {claims.length === 0 ? (
-            <p className="py-5 text-center text-sm text-[var(--text-muted)]">
-              진료비 기록을 묶어서 보험 청구를 등록하면 청구 금액이 자동으로 합산돼요.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {claims.map((claim) => {
-                const st = CLAIM_STATE_KO[claim.claim_state] ?? {
-                  label: claim.claim_state,
-                  tone: "neutral" as const,
-                };
-                const pol = policyById.get(claim.policy_id);
-                return (
-                  <div
-                    key={claim.id}
-                    className="rounded-2xl border border-[var(--border)] p-4 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge tone={st.tone}>{st.label}</Badge>
-                          {pol && (
-                            <Badge tone="neutral">
-                              {pol.insurer} · {pol.product_name}
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="mt-1.5 text-sm font-bold text-[var(--text)] tabular-nums">
-                          청구 {formatKrw(claim.requested_krw)} · 수령{" "}
-                          <span className="text-[var(--positive)]">
-                            {formatKrw(claim.net_received_krw)}
-                          </span>
-                        </p>
-                        {claim.submitted_on && (
-                          <p className="text-xs text-[var(--text-muted)]">
-                            청구일 {formatDateKo(claim.submitted_on)}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setEditingClaim(claim)}
-                          aria-label="청구 상태·금액 수정"
-                          className="sb-btn-secondary sb-btn-sm"
-                        >
-                          <Pencil className="h-3.5 w-3.5" /> 수정
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPayoutClaim(claim)}
-                          className="sb-btn-primary sb-btn-sm"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          보험금 수령 기록
-                        </button>
-                      </div>
-                    </div>
-
-                    {claim.expense_count > 0 && (
-                      <div className="rounded-xl bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-                        연결된 진료·약국 영수증{" "}
-                        <strong className="text-[var(--text)]">{claim.expense_count}건</strong>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {payouts.length > 0 && (
-            <div className="space-y-2 border-t border-[var(--border)] pt-3">
-              <h3 className="text-xs font-bold text-[var(--text-secondary)]">
-                이 사건 수령 보험금 ({payouts.length}건)
-              </h3>
-              <div className="divide-y divide-[var(--border)]/70 rounded-xl border border-[var(--border)]">
-                {payouts.map((po) => (
-                  <div
-                    key={po.id}
-                    className="flex items-center justify-between gap-2 px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-[var(--text)]">
-                        {po.insurer_note || "보험금 수령"}
-                      </p>
-                      <p className="text-xs text-[var(--text-muted)]">
-                        {formatDateKo(po.cash.occurred_on)}
-                        {po.allocation_count > 1 && <> · 원입금 {formatKrw(po.cash.amount_krw)}</>}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <span className="text-sm font-bold text-[var(--positive)] tabular-nums">
-                        {po.case_amount_krw != null
-                          ? "+" + formatKrw(po.case_amount_krw)
-                          : po.allocation_count === 1
-                            ? "+" + formatKrw(po.cash.amount_krw)
-                            : "배분액 확인 필요"}
-                      </span>
-                      <button
-                        type="button"
-                        className="sb-btn-ghost sb-btn-sm"
-                        onClick={() => setReverse({ kind: "return", item: po })}
-                      >
-                        반환
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingPayout(po)}
-                        aria-label="수령 보험금 정정·취소"
-                        className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Case Attachments (50MB PDF / Images, NO card-photo checkbox) */}
-        <DocumentSection targetKind="case" targetId={caseId} title="진단서·영수증 첨부 서류" />
-
-        <EditCaseSheet
-          item={editingCase}
-          onClose={() => setEditingCase(null)}
-          onSaved={(deleted) => {
-            setEditingCase(null);
-            if (deleted) navigate("/insurance", { replace: true });
-            invalidateCase();
-          }}
-        />
-
-        {/* Quick Visit + Pharmacy Sheet */}
-        <QuickVisitSheet
-          open={quickVisitOpen}
-          caseId={caseId}
-          onClose={() => setQuickVisitOpen(false)}
-          onSaved={() => {
-            setQuickVisitOpen(false);
-            toast("진료·약국 기록을 한 번에 저장했어요.");
-            invalidateCase();
-          }}
-        />
-
-        {/* Create Claim Sheet with Auto-Summed Expenses */}
-        <CreateClaimSheet
-          open={claimOpen}
-          caseId={caseId}
-          policies={policies}
-          expenses={expenses}
-          onClose={() => setClaimOpen(false)}
-          onSaved={() => {
-            setClaimOpen(false);
-            toast("보험 청구를 등록했어요.");
-            invalidateCase();
-          }}
-        />
-
-        {/* Edit Node Sheet */}
-        <EditNodeSheet
-          caseId={caseId}
-          node={editingNode}
-          onClose={() => setEditingNode(null)}
-          onSaved={() => {
-            setEditingNode(null);
-            invalidateCase();
-          }}
-        />
-
-        {/* Edit/Void Medical Expense Sheet */}
-        <EditExpenseSheet
-          expense={editingExpense}
-          onClose={() => setEditingExpense(null)}
-          onSaved={() => {
-            setEditingExpense(null);
-            invalidateCase();
-          }}
-        />
-
-        {/* Edit Claim Sheet */}
-        <EditClaimSheet
-          claim={editingClaim}
-          onClose={() => setEditingClaim(null)}
-          onSaved={() => {
-            setEditingClaim(null);
-            invalidateCase();
-          }}
-        />
-
-        {/* Direct 1-Step Payout Sheet */}
-        {(directOpen || payoutClaim) && (
-          <RecordPayoutSheet
-            claim={payoutClaim}
-            caseId={caseId}
-            policies={policies}
-            claims={claims}
-            onClose={() => {
-              setPayoutClaim(null);
-              setDirectOpen(false);
-            }}
-            onSaved={() => {
-              setPayoutClaim(null);
-              setDirectOpen(false);
-              toast("보험금 수령을 기록했어요.");
-              invalidateCase();
-            }}
-          />
-        )}
-        {reverse && (
-          <ReversePaymentSheet
-            target={reverse}
-            caseId={caseId}
-            onClose={() => setReverse(null)}
-            onSaved={() => {
-              setReverse(null);
-              invalidateCase();
-            }}
-          />
-        )}
-
-        {/* Edit/Void Payout Sheet */}
-        <EditPayoutSheet
-          payout={editingPayout}
-          onClose={() => setEditingPayout(null)}
-          onSaved={() => {
-            setEditingPayout(null);
-            invalidateCase([["income"]]);
-          }}
-        />
+          <Section
+            title="받은 보험금"
+            aside={
+              <AddButton
+                label="받은 보험금 추가"
+                onClick={() => setSheet({ kind: "add-payout" })}
+              />
+            }
+          >
+            <Payouts items={payouts.items} onOpen={openPayout} />
+          </Section>
+          <DocumentSection targetKind="case" targetId={caseId} title="진단서와 영수증 파일" />
+        </SectionColumns>
       </div>
+
+      {sheet?.kind === "case" && (
+        <EditCaseSheet
+          caseId={caseId}
+          onClose={close}
+          onRemoved={() => void navigate("/insurance", { replace: true })}
+        />
+      )}
+      {sheet?.kind === "add-visit" && <QuickVisitSheet caseId={caseId} onClose={close} />}
+      {sheet?.kind === "add-receipt" && (
+        <AddReceiptSheet
+          visit={sheet.visit}
+          onClose={close}
+          onEditVisit={() => setSheet({ kind: "visit", visit: sheet.visit })}
+        />
+      )}
+      {sheet?.kind === "visit" && (
+        <EditVisitSheet visit={sheet.visit} onClose={close} onRemoved={close} />
+      )}
+      {sheet?.kind === "receipt" && (
+        <ReceiptSheet
+          expenseId={sheet.id}
+          item={openedReceipt}
+          visit={openedReceipt && visitOf(openedReceipt)}
+          onClose={close}
+          onReplaced={openReceipt}
+          onOpenClaim={openClaim}
+          onClaim={() => setSheet({ kind: "add-claim" })}
+        />
+      )}
+      {sheet?.kind === "add-claim" && (
+        <CreateClaimSheet
+          caseId={caseId}
+          patientId={item.patient_member_id}
+          receipts={receipts}
+          claims={claims.items}
+          onClose={close}
+        />
+      )}
+      {sheet?.kind === "claim" && (
+        <ClaimSheet
+          caseId={caseId}
+          claimId={sheet.id}
+          item={claims.items.find((row) => row.id === sheet.id)}
+          receipts={receipts}
+          onClose={close}
+          onOpenReceipt={openReceipt}
+          onOpenPayout={openPayout}
+        />
+      )}
+      {sheet?.kind === "add-payout" && (
+        <RecordPayoutSheet
+          caseId={caseId}
+          claim={waiting.length === 1 ? waiting[0] : undefined}
+          onClose={close}
+        />
+      )}
+      {sheet?.kind === "payout" && (
+        <PayoutSheet
+          payoutId={sheet.id}
+          caseId={caseId}
+          onClose={close}
+          onReplaced={openPayout}
+          onOpenClaim={openClaim}
+        />
+      )}
     </>
   );
+}
+
+/** Opens what a link points at: a claim, a receipt, a visit or a deposit of this case. */
+function useFocusedSheet(
+  target: LinkTarget | null,
+  workspace: Workspace | undefined,
+  open: (next: Sheet) => void,
+) {
+  const handled = useRef<LinkTarget | null>(null);
+  useEffect(() => {
+    if (!target || !workspace || handled.current === target) return;
+    handled.current = target;
+    const { id } = target;
+    const { claims, expenses, nodes, payouts } = workspace;
+    if (claims.items.some((row) => row.id === id)) return open({ kind: "claim", id });
+    if (expenses.items.some((row) => row.id === id)) return open({ kind: "receipt", id });
+    if (payouts.items.some((row) => row.id === id)) return open({ kind: "payout", id });
+    const visit = nodes.items.find((row) => row.id === id);
+    if (visit) {
+      const receipt = expenses.items.find((row) => row.node_id === id);
+      return open(receipt ? { kind: "receipt", id: receipt.id } : { kind: "add-receipt", visit });
+    }
+    // A share of a deposit is only known by asking. An address that fits nothing opens nothing.
+    apiCall(() =>
+      apiClient.GET("/api/v1/insurance/payout-allocations/{allocation_id}", {
+        params: { path: { allocation_id: id } },
+      }),
+    )
+      .then((share) => {
+        if (share.case_id === workspace.case.id) open({ kind: "payout", id: share.payout_id });
+      })
+      .catch(() => undefined);
+  }, [target, workspace, open]);
+}
+
+/** Newest visit first, each followed by the pharmacies that belong to it. */
+function orderVisits(nodes: Visit[]): Array<{ visit: Visit; nested: boolean }> {
+  const known = new Set(nodes.map((node) => node.id));
+  const isTop = (node: Visit) => !node.parent_id || !known.has(node.parent_id);
+  const newest = (a: Visit, b: Visit) =>
+    (b.start_on ?? "").localeCompare(a.start_on ?? "") ||
+    b.created_at.localeCompare(a.created_at) ||
+    b.sort_order - a.sort_order;
+  const below = (parent: Visit): Visit[] =>
+    nodes
+      .filter((node) => node.parent_id === parent.id)
+      .sort((a, b) => a.sort_order - b.sort_order)
+      .flatMap((node) => [node, ...below(node)]);
+  return nodes
+    .filter(isTop)
+    .sort(newest)
+    .flatMap((visit) => [
+      { visit, nested: false },
+      ...below(visit).map((node) => ({ visit: node, nested: true })),
+    ]);
+}
+
+function CaseFacts({ item }: { item: Schema["CaseResponse"] }) {
+  const { data: people } = useHouseholdPeople();
+  const today = todaySeoul();
+  return (
+    <div className="flex flex-wrap gap-x-2.5 pb-3 text-xs text-[var(--text-muted)]">
+      <Link
+        to={`/insurance?tab=policies&who=${item.patient_member_id}`}
+        aria-label={`${personLabel(people, item.patient_member_id, "individual")} 보험 보기`}
+        // The page header covers the space above, so the touch area grows downwards.
+        className="sb-inline-btn after:-bottom-6.5"
+      >
+        {personLabel(people, item.patient_member_id, "individual")}
+      </Link>
+      <span>
+        {formatDayKo(item.start_on, today)}
+        {item.end_on ? `부터 ${formatDayKo(item.end_on, today)}까지` : " 시작"}
+      </span>
+      {item.financial_state === "settled" && <span>정산 끝남</span>}
+      {item.diagnosis_note && <span>{item.diagnosis_note}</span>}
+    </div>
+  );
+}
+
+/** What the family paid itself, and how it adds up. */
+function Burden({ summary }: { summary: Schema["CaseSummaryResponse"] }) {
+  const burden = parseKrwBigInt(summary.net_burden_krw);
+  const paid = parseKrwBigInt(summary.net_medical_krw);
+  const received = parseKrwBigInt(summary.net_received_krw);
+  const kinds = summary.benefits.filter((row) => row.net_received_krw !== "0");
+  return (
+    <Section title={burden < 0n ? "보험금으로 더 받은 돈" : "우리 집이 부담한 돈"} className="pb-3">
+      <p className="mt-0.5 text-2xl font-bold tracking-tight tabular-nums">
+        {formatKrw(burden < 0n ? -burden : burden)}
+      </p>
+      <Facts>
+        <Fact label="낸 병원비와 약값">{formatKrw(summary.medical_paid_krw)}</Fact>
+        {summary.medical_refunded_krw !== "0" && (
+          <Fact label="환불받은 돈">{formatKrw(summary.medical_refunded_krw)}</Fact>
+        )}
+        <Fact label="받은 보험금">
+          {formatKrw(summary.insurance_received_krw)}
+          {kinds.length > 1 && (
+            <span className="block text-xs font-normal text-[var(--text-muted)]">
+              {kinds
+                .map((row) => `${BENEFIT_KO[row.benefit_type]} ${formatKrw(row.net_received_krw)}`)
+                .join(", ")}
+            </span>
+          )}
+        </Fact>
+        {summary.insurance_returned_krw !== "0" && (
+          <Fact label="보험사에 돌려준 돈">{formatKrw(summary.insurance_returned_krw)}</Fact>
+        )}
+      </Facts>
+      {paid > 0n && received > 0n && (
+        <p className="sb-hint">
+          낸 돈의 {String((received * 100n + paid / 2n) / paid)}%를 보험금으로 받았어요.
+        </p>
+      )}
+    </Section>
+  );
+}
+
+function VisitRow({
+  visit,
+  nested = false,
+  name,
+  on,
+  amount,
+  onOpen,
+}: {
+  visit?: Visit;
+  /** Belongs to the visit above it, as a pharmacy does. */
+  nested?: boolean;
+  name: string;
+  on?: string | null;
+  amount: string | null;
+  onOpen: () => void;
+}) {
+  const day = on ?? visit?.start_on;
+  return (
+    <Row
+      lead={
+        nested && (
+          <CornerDownRight aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+        )
+      }
+      title={name}
+      sub={[
+        day && formatDayKo(day),
+        visit && VISIT_KIND_KO[visit.kind],
+        visit?.note && <span className="line-clamp-1">{visit.note}</span>,
+      ]}
+      amount={<Amount krw={amount} empty="영수증 적기" />}
+      onOpen={onOpen}
+    />
+  );
+}
+
+function Claims({ workspace, onOpen }: { workspace: Workspace; onOpen: (id: string) => void }) {
+  const claims = workspace.claims.items;
+  const policies = useQuery({ ...policiesOptions, enabled: claims.length > 0 });
+  const today = todaySeoul();
+  if (claims.length === 0) return null;
+  const sorted = [...claims].sort((a, b) =>
+    (b.submitted_on ?? "").localeCompare(a.submitted_on ?? ""),
+  );
+  return (
+    <Rows label="보험 청구">
+      {sorted.map((claim) => {
+        const state = claimState(claim);
+        const unpaid = unpaidKrw(claim);
+        const received = claim.net_received_krw !== "0";
+        return (
+          <Row
+            key={claim.id}
+            title={
+              policies.data?.items.find((row) => row.id === claim.policy_id)?.product_name ??
+              "보험 청구"
+            }
+            sub={[
+              claim.submitted_on && `${formatDayKo(claim.submitted_on, today)} 청구`,
+              <Status key="state" tone={state.tone}>
+                {state.label}
+              </Status>,
+              unpaid > 0n && (
+                <Status key="unpaid" tone="warning">
+                  {formatKrw(unpaid)} 덜 받음
+                </Status>
+              ),
+              claim.claim_state === "documents_required" && claim.decision_note,
+            ]}
+            amount={<Amount krw={received ? claim.net_received_krw : claim.requested_krw} />}
+            amountSub={received ? "받음" : claim.requested_krw != null && "청구"}
+            onOpen={() => onOpen(claim.id)}
+          />
+        );
+      })}
+    </Rows>
+  );
+}
+
+/**
+ * Offers to claim what surely has not been claimed. The page knows how many receipts each claim
+ * holds but not which, so it stays silent when the numbers leave room for doubt.
+ */
+function Unclaimed({
+  workspace,
+  receipts,
+  onClaim,
+}: {
+  workspace: Workspace;
+  receipts: Receipt[];
+  onClaim: () => void;
+}) {
+  const { case: item, claims, summary } = workspace;
+  const claimed = claims.items
+    .filter((claim) => claim.claim_state !== "withdrawn")
+    .reduce((count, claim) => count + claim.expense_count, 0);
+  if (claims.items.length === 0 && receipts.length === 0)
+    return <EmptyLine>영수증을 적으면 골라서 청구를 적을 수 있어요.</EmptyLine>;
+  const left = receipts.length - claimed;
+  if (left <= 0 || item.financial_state === "settled" || summary.net_medical_krw === "0")
+    return claims.items.length === 0 ? <EmptyLine>적은 청구가 없어요.</EmptyLine> : null;
+  return (
+    <div
+      className={`flex items-center justify-between gap-3 py-2.5 ${
+        claims.items.length > 0 ? "border-t border-[var(--border)]" : ""
+      }`}
+    >
+      <p className="text-[var(--text-secondary)]">
+        {claimed === 0
+          ? `청구하지 않은 영수증이 ${left}건 있어요.`
+          : "청구하지 않은 영수증이 있어요."}
+      </p>
+      <button type="button" className="sb-btn-secondary shrink-0" onClick={onClaim}>
+        청구하기
+      </button>
+    </div>
+  );
+}
+
+function Payouts({
+  items,
+  onOpen,
+}: {
+  items: Schema["PayoutListItem"][];
+  onOpen: (id: string) => void;
+}) {
+  const today = todaySeoul();
+  if (items.length === 0) return <EmptyLine>아직 받은 보험금이 없어요.</EmptyLine>;
+  return (
+    <Rows label="받은 보험금">
+      {items.map((payout) => {
+        const shared = payout.allocation_count > 1;
+        const here =
+          payout.case_amount_krw ?? (payout.allocation_count === 1 ? payout.cash.amount_krw : null);
+        return (
+          <Row
+            key={payout.id}
+            title={payout.insurer_note || "보험금"}
+            sub={[
+              payout.cash.occurred_on && formatDayKo(payout.cash.occurred_on, today),
+              shared && here !== payout.cash.amount_krw && (
+                <span key="whole">입금 {formatKrw(payout.cash.amount_krw)} 중</span>
+              ),
+            ]}
+            amount={<Amount krw={here} empty="열어서 확인" />}
+            onOpen={() => onOpen(payout.id)}
+          />
+        );
+      })}
+    </Rows>
+  );
+}
+
+function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className="sb-btn-ghost -my-2 -mr-2.5 text-[var(--accent-text)]"
+    >
+      <Plus className="h-4.5 w-4.5" />
+      추가
+    </button>
+  );
+}
+
+function EmptyLine({ children }: { children: string }) {
+  return <p className="py-3 text-[var(--text-muted)]">{children}</p>;
 }

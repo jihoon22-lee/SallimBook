@@ -1,17 +1,19 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
 import { apiCall, apiClient, errorMessageKo, newIdempotencyKey } from "../platform/api";
-import { todaySeoul, formatKrw } from "./format";
+import { todaySeoul } from "./format";
 import { invalidateFinancial } from "./invalidations";
 import { allPages } from "./pages";
+import { accountsOptions, cardsOptions } from "./queries";
 import { ErrorBanner } from "./Skeleton";
 import { useToast } from "./ToastProvider";
+import { Amount, Field, Row, Rows } from "./ui";
 import { useWriteMutation } from "./useWriteMutation";
 
 type Input = components["schemas"]["PaymentSwitchInput"];
 type Method = Pick<Input, "source_kind" | "source_id">;
-type Link = components["schemas"]["PaymentLinksResponse"];
+type Links = components["schemas"]["PaymentLinksResponse"];
 type SwitchRow = components["schemas"]["PlanPaymentSwitchRow"];
 type Payment = { account_id?: string | null; card_id?: string | null };
 
@@ -26,6 +28,29 @@ export function paymentFields(value: string) {
   return {
     account_id: value.startsWith("account:") ? value.slice(8) : null,
     card_id: value.startsWith("card:") ? value.slice(5) : null,
+  };
+}
+
+/** Name and address of the account or card something is paid with. */
+export function usePaidWith() {
+  const accounts = useQuery(accountsOptions).data?.items;
+  const cards = useQuery(cardsOptions).data?.items;
+  return ({ account_id, card_id }: Payment): { name: string; to: string } | null => {
+    if (account_id && accounts) {
+      const account = accounts.find((item) => item.id === account_id);
+      return {
+        name: account?.asset.name ?? "종료한 계좌",
+        to: `/assets?focus=${account_id}`,
+      };
+    }
+    if (card_id && cards) {
+      const card = cards.find((item) => item.id === card_id);
+      return {
+        name: card ? card.alias || card.product_name : "종료한 카드",
+        to: `/living?tab=cards&focus=${card_id}`,
+      };
+    }
+    return null;
   };
 }
 
@@ -44,63 +69,51 @@ export function PaymentMethodSelect({
   exclude?: string;
   label?: string;
 }) {
-  const accounts = useQuery({
-    queryKey: ["accounts"],
-    enabled,
-    queryFn: () =>
-      allPages((cursor) =>
-        apiCall(() =>
-          apiClient.GET("/api/v1/accounts", {
-            params: { query: { cursor, status: "active", limit: 200 } },
-          }),
-        ),
-      ),
-  });
-  const cards = useQuery({
-    queryKey: ["cards"],
-    enabled: enabled && !accountOnly,
-    queryFn: () =>
-      allPages((cursor) =>
-        apiCall(() =>
-          apiClient.GET("/api/v1/cards", {
-            params: { query: { cursor, status: "active", limit: 100 } },
-          }),
-        ),
-      ),
-  });
-  const options = [
-    ...(accounts.data?.items ?? []).map((row) => ({
-      value: "account:" + row.id,
-      name: "계좌 · " + row.asset.name + " (" + row.institution_name + ")",
-    })),
-    ...(accountOnly
-      ? []
-      : (cards.data?.items ?? []).map((row) => ({
-          value: "card:" + row.id,
-          name: "카드 · " + (row.alias || row.product_name) + " (" + row.issuer_name + ")",
-        }))),
-  ].filter((item) => item.value !== exclude);
+  const id = useId();
+  const accounts = useQuery({ ...accountsOptions, enabled });
+  const cards = useQuery({ ...cardsOptions, enabled: enabled && !accountOnly });
+  const groups = [
+    {
+      label: "계좌",
+      options: (accounts.data?.items ?? []).map((row) => ({
+        value: "account:" + row.id,
+        name: `${row.asset.name} (${row.institution_name})`,
+      })),
+    },
+    {
+      label: "카드",
+      options: accountOnly
+        ? []
+        : (cards.data?.items ?? []).map((row) => ({
+            value: "card:" + row.id,
+            name: `${row.alias || row.product_name} (${row.issuer_name})`,
+          })),
+    },
+  ]
+    .map((group) => ({ ...group, options: group.options.filter((o) => o.value !== exclude) }))
+    .filter((group) => group.options.length > 0);
+  const known = groups.some((group) => group.options.some((o) => o.value === value));
   const error = accounts.error ?? (accountOnly ? null : cards.error);
   return (
-    <div className="space-y-1">
-      <label className="block text-xs font-semibold text-[var(--text-secondary)]">
-        {label ?? (accountOnly ? "결제계좌" : "결제수단")}
-        <select
-          className="sb-input mt-1"
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-        >
-          <option value="">선택 안 함</option>
-          {value && !options.some((o) => o.value === value) && (
-            <option value={value}>기존 결제수단 유지</option>
-          )}
-          {options.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.name}
-            </option>
-          ))}
-        </select>
-      </label>
+    <Field label={label ?? (accountOnly ? "결제계좌" : "결제수단")} htmlFor={id}>
+      <select
+        id={id}
+        className="sb-input"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">정하지 않음</option>
+        {value && !known && <option value={value}>지금 결제수단 그대로</option>}
+        {groups.map((group) => (
+          <optgroup key={group.label} label={group.label}>
+            {group.options.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.name}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
       {error && (
         <ErrorBanner
           message={errorMessageKo(error)}
@@ -110,10 +123,11 @@ export function PaymentMethodSelect({
           }}
         />
       )}
-    </div>
+    </Field>
   );
 }
 
+/** Before an account or card is closed: what is still paid with it, and moving that elsewhere. */
 export function PaymentSwitchPanel({
   source,
   disabled,
@@ -121,15 +135,17 @@ export function PaymentSwitchPanel({
 }: {
   source: Method;
   disabled: boolean;
-  onArchive: (links: Link) => void;
+  onArchive: (links: Links) => void;
 }) {
   const today = todaySeoul();
   const qc = useQueryClient();
   const { toast } = useToast();
   const [target, setTarget] = useState("");
   const [effective, setEffective] = useState(today);
+  const dateId = useId();
   const id = source.source_id;
   const kind = source.source_kind;
+  const noun = kind === "card" ? "카드" : "계좌";
   const links = useQuery({
     queryKey: ["payment-links", kind, id, today],
     staleTime: 0,
@@ -205,8 +221,8 @@ export function PaymentSwitchPanel({
           },
         }),
       ),
-    onSuccess: async () => {
-      toast("선택한 계획의 결제수단을 변경했어요.");
+    onSuccess: async (_res, row) => {
+      toast(`${row.title}의 결제수단을 바꿨어요.`);
       await invalidateFinancial(qc, [
         ["expense-plans"],
         ["expense-calendar"],
@@ -233,25 +249,31 @@ export function PaymentSwitchPanel({
         }}
       />
     );
-  if (!usage || plans.isPending) return <p role="status">연결된 납부 내역을 확인하고 있어요.</p>;
+  if (!usage || plans.isPending)
+    return (
+      <p role="status" className="py-3 text-[var(--text-muted)]">
+        이 {noun}를 쓰는 지출을 찾고 있어요.
+      </p>
+    );
   const busy = disabled || apply.disabled || links.isFetching || plans.isFetching;
   return (
-    <section className="sb-card-subtle space-y-3 p-4 text-sm">
-      <h3 className="font-bold">사용 종료 전 확인 · {usage.as_of_date}</h3>
-      <p>
-        지출 계획 {usage.plan_count}건 · 미납 일정 {usage.obligations.total_count}건 · 연결 카드{" "}
-        {usage.active_card_count}장
-      </p>
+    <section className="space-y-3 pt-2">
+      <h3 className="font-semibold text-[var(--text)]">
+        {linked.length > 0
+          ? `이 ${noun}로 내는 지출이 ${linked.length}건 있어요`
+          : `이 ${noun}로 내는 지출은 없어요`}
+      </h3>
       {linked.length > 0 && (
         <>
-          <ul className="max-h-36 overflow-y-auto text-xs">
+          <Rows label={`이 ${noun}로 내는 지출`}>
             {linked.map((period) => (
-              <li key={period.id} className="py-1">
-                {period.title} · {formatKrw(period.expected_amount_krw)} · {period.effective_from}
-                부터
-              </li>
+              <Row
+                key={period.id}
+                title={period.title}
+                amount={<Amount krw={period.expected_amount_krw} empty="금액 미정" />}
+              />
             ))}
-          </ul>
+          </Rows>
           <PaymentMethodSelect
             label="변경할 결제수단"
             value={target}
@@ -259,79 +281,88 @@ export function PaymentSwitchPanel({
             exclude={kind + ":" + id}
           />
           {!!target && (
-            <label className="block text-xs">
-              변경 적용일
+            <Field label="언제부터 바꿀까요?" htmlFor={dateId}>
               <input
-                className="sb-input mt-1"
+                id={dateId}
+                className="sb-input"
                 type="date"
                 min={today}
                 value={effective}
                 onChange={(e) => setEffective(e.target.value)}
               />
-            </label>
+            </Field>
           )}
-          {target && effective >= today && (
-            <div className="space-y-2">
-              <strong>결제수단 변경 미리보기</strong>
-              {preview.isError ? (
-                <ErrorBanner
-                  message={errorMessageKo(preview.error)}
-                  onRetry={() => void preview.refetch()}
-                />
-              ) : preview.isPending ? (
-                <p>대상 확인 중…</p>
-              ) : !preview.data.items.length ? (
-                <p>적용일 이후에 변경할 계획이 없어요.</p>
-              ) : (
-                preview.data.items.map((row) => (
-                  <div key={row.id} className="space-y-1 border-t border-[var(--border)] pt-2">
-                    <p className="font-semibold">{row.title}</p>
-                    <p className="text-xs">
-                      변경 예정 {row.periods.length}개 기간 · 납부 일정{" "}
-                      {row.update_occurrence_count}건
-                    </p>
-                    <p className="text-xs">
-                      유지할 일정 · 과거 {row.preserved_past_count}건 · 납부 완료{" "}
-                      {row.preserved_paid_count}건 · 직접 수정 {row.preserved_manual_count}건
-                    </p>
-                    {row.blocked_reason ? (
-                      <p className="text-xs">최초 적용일 다음 날부터 변경할 수 있어요.</p>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={busy || preview.isFetching}
-                        className="sb-btn-secondary"
-                        onClick={() => apply.mutate(row)}
-                      >
-                        {row.title} 변경 적용
-                      </button>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          )}
+          {!!target &&
+            effective >= today &&
+            (preview.isError ? (
+              <ErrorBanner
+                message={errorMessageKo(preview.error)}
+                onRetry={() => void preview.refetch()}
+              />
+            ) : preview.isPending ? (
+              <p role="status" className="text-[var(--text-muted)]">
+                바꿀 지출을 찾고 있어요.
+              </p>
+            ) : preview.data.items.length === 0 ? (
+              <p className="text-[var(--text-secondary)]">그날 이후에 바꿀 지출이 없어요.</p>
+            ) : (
+              <Rows label="결제수단을 바꿀 지출">
+                {preview.data.items.map((row) => (
+                  <Row
+                    key={row.id}
+                    title={row.title}
+                    sub={switchNote(row)}
+                    end={
+                      !row.blocked_reason && (
+                        <button
+                          type="button"
+                          aria-label={`${row.title} 변경 적용`}
+                          disabled={busy || preview.isFetching}
+                          className="sb-btn-secondary"
+                          onClick={() => apply.mutate(row)}
+                        >
+                          변경 적용
+                        </button>
+                      )
+                    }
+                  />
+                ))}
+              </Rows>
+            ))}
         </>
       )}
       {usage.active_card_count > 0 && (
-        <p className="text-xs">
-          연결된 카드는 카드 수정 화면에서 결제계좌를 변경해 주세요. 카드로 납부하는 계획은 해당
-          카드에서 관리해요.
+        <p className="text-[var(--text-secondary)]">
+          이 계좌에서 결제되는 카드가 {usage.active_card_count}장 있어요. 결제계좌는 카드 수정에서
+          바꿀 수 있어요.
         </p>
       )}
-      {usage.requires_confirmation && (
-        <p className="text-xs text-[var(--text-secondary)]">
-          사용을 종료해도 남은 연결은 자동으로 변경되지 않아요.
-        </p>
-      )}
+      <p className="text-xs text-[var(--text-muted)]">
+        {usage.requires_confirmation
+          ? "바꾸지 않은 연결은 그대로 남아요. 지난 기록도 지워지지 않아요."
+          : "지난 기록은 지워지지 않아요."}
+      </p>
       <button
         type="button"
-        className="sb-btn-danger"
+        className="sb-btn-danger w-full"
         disabled={busy}
         onClick={() => onArchive(usage)}
       >
-        {usage.requires_confirmation ? "남은 연결 확인 후 사용 종료" : "사용 종료 확인"}
+        {usage.requires_confirmation ? "그대로 두고 사용 종료" : "사용 종료"}
       </button>
     </section>
+  );
+}
+
+function switchNote(row: SwitchRow): string | undefined {
+  if (row.blocked_reason) return "시작한 다음 날부터 바꿀 수 있어요.";
+  const kept = row.preserved_past_count + row.preserved_paid_count + row.preserved_manual_count;
+  return (
+    [
+      row.update_occurrence_count > 0 && `남은 납부 ${row.update_occurrence_count}건이 바뀌어요.`,
+      kept > 0 && `지난 납부와 직접 고친 ${kept}건은 그대로예요.`,
+    ]
+      .filter(Boolean)
+      .join(" ") || undefined
   );
 }

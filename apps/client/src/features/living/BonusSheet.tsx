@@ -1,217 +1,142 @@
-import { type components } from "@sallimbook/api-client";
-import { useToast } from "../../shared/ToastProvider";
-import { useHouseholdPeople } from "../../shared/OwnerFilterBar";
-import { useMemo, useState, useEffect } from "react";
-import { currentMonthSeoul, sanitizeKrwInput, formatKrwInputDisplay } from "../../shared/format";
-import { useWriteMutation } from "../../shared/useWriteMutation";
-import {
-  ApiError,
-  apiCall,
-  apiClient,
-  newIdempotencyKey,
-  errorMessageKo,
-} from "../../platform/api";
+import { useState } from "react";
+import type { components } from "@sallimbook/api-client";
+import { apiCall, apiClient, errorMessageKo, newIdempotencyKey } from "../../platform/api";
 import { BottomSheet } from "../../shared/BottomSheet";
-import { Trash2 } from "lucide-react";
+import { currentMonthSeoul, sanitizeKrwInput } from "../../shared/format";
+import { useToast } from "../../shared/ToastProvider";
+import { ConfirmButton, Field, MoneyInput, SheetFooter } from "../../shared/ui";
+import { useWriteMutation } from "../../shared/useWriteMutation";
+import { MemberSelect, useEarners } from "./MemberSelect";
+import { AWARD_KO } from "./moneyLabels";
 
+export type Bonus = components["schemas"]["BonusResponse"];
+type AwardKind = Bonus["award_kind"];
+
+/** Adds an award, or edits one. An open edit keeps its version, so a later change ends in a 409. */
 export function BonusSheet({
-  target,
+  bonus: opened,
   defaultMemberId,
   onClose,
   onSaved,
 }: {
-  target: {
-    mode: "create" | "edit";
-    bonus?: components["schemas"]["BonusResponse"];
-  } | null;
+  bonus?: Bonus;
   defaultMemberId: string;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (recordId: string) => void;
 }) {
   const { toast } = useToast();
-  const { data: people } = useHouseholdPeople();
-  const bonus = target?.bonus ?? null;
-
-  const memberPeople = useMemo(
-    () => (people ?? []).filter((p) => p.active && p.member_id),
-    [people],
+  const { resolve } = useEarners(defaultMemberId);
+  const [bonus] = useState(opened);
+  const [memberId, setMemberId] = useState(bonus?.member_id ?? "");
+  const [year, setYear] = useState(() =>
+    String(bonus?.performance_year ?? currentMonthSeoul().slice(0, 4)),
   );
+  const [awardKind, setAwardKind] = useState<AwardKind>(bonus?.award_kind ?? "opi");
+  const [paymentMonth, setPaymentMonth] = useState(bonus?.payment_month ?? "");
+  const [netCash, setNetCash] = useState(bonus?.net_cash_krw ?? "");
+  const [gross, setGross] = useState(bonus?.gross_krw ?? "");
+  const [grant, setGrant] = useState(bonus?.stock_grant_value_krw ?? "");
+  const [rate, setRate] = useState(bonus?.payout_rate_percent ?? "");
+  const [received, setReceived] = useState(bonus?.received ?? false);
+  const [note, setNote] = useState(bonus?.note ?? "");
 
-  const seoulYear = Number(currentMonthSeoul().slice(0, 4)) || 2026;
-  const [memberId, setMemberId] = useState(defaultMemberId);
-  const [year, setYear] = useState(String(seoulYear));
-  const [awardKind, setAwardKind] =
-    useState<components["schemas"]["BonusInput"]["award_kind"]>("opi");
-  const [paymentMonth, setPaymentMonth] = useState("");
-  const [netCash, setNetCash] = useState("");
-  const [gross, setGross] = useState("");
-  const [grant, setGrant] = useState("");
-  const [rate, setRate] = useState("");
-  const [received, setReceived] = useState(false);
-  const [note, setNote] = useState("");
-  const [confirmRemove, setConfirmRemove] = useState(false);
-
-  useEffect(() => {
-    if (!target) return;
-    if (bonus) {
-      setMemberId(bonus.member_id);
-      setYear(String(bonus.performance_year));
-      setAwardKind(bonus.award_kind);
-      setPaymentMonth(bonus.payment_month ?? "");
-      setNetCash(bonus.net_cash_krw ?? "");
-      setGross(bonus.gross_krw ?? "");
-      setGrant(bonus.stock_grant_value_krw ?? "");
-      setRate(bonus.payout_rate_percent ?? "");
-      setReceived(bonus.received);
-      setNote(bonus.note ?? "");
-    } else {
-      setMemberId(defaultMemberId || "");
-      setYear(String(seoulYear));
-      setAwardKind("opi");
-      setPaymentMonth("");
-      setNetCash("");
-      setGross("");
-      setGrant("");
-      setRate("");
-      setReceived(false);
-      setNote("");
-    }
-    setConfirmRemove(false);
-  }, [target, bonus, defaultMemberId, seoulYear]);
-
-  const resolvedMemberId = memberId || memberPeople[0]?.member_id || defaultMemberId;
-
-  const mutation = useWriteMutation<unknown, unknown, boolean>({
+  const mutation = useWriteMutation({
     mutationFn: (active: boolean) => {
-      const cleanNet = sanitizeKrwInput(netCash);
-      const cleanGross = sanitizeKrwInput(gross);
-      if (active && received && (!paymentMonth.trim() || !cleanNet)) {
-        throw new ApiError(
-          422,
-          "VALIDATION_ERROR",
-          "수령 완료로 기록할 때는 지급월과 실수령액을 모두 입력해 주세요.",
-        );
-      }
       const terms = {
-        member_id: resolvedMemberId,
-        performance_year: Number(year) || bonus?.performance_year || seoulYear,
+        member_id: resolve(memberId),
+        performance_year: Number(year),
         award_kind: awardKind,
-        payment_month: paymentMonth.trim() || null,
-        net_cash_krw: cleanNet || null,
-        gross_krw: cleanGross || null,
+        payment_month: paymentMonth || null,
+        net_cash_krw: sanitizeKrwInput(netCash) || null,
+        gross_krw: sanitizeKrwInput(gross) || null,
         stock_grant_value_krw: sanitizeKrwInput(grant) || null,
         payout_rate_percent: rate.trim() || null,
         received,
         active,
         note: note.trim() || null,
       };
-      if (bonus) {
+      if (!bonus)
         return apiCall(() =>
-          apiClient.PUT("/api/v1/income-planning/bonuses/{record_id}", {
-            params: {
-              path: { record_id: bonus.id },
-              header: {
-                "If-Match": `"${bonus.version}"`,
-                "Idempotency-Key": newIdempotencyKey(),
-              },
-            },
-            body: {
-              ...terms,
-              reason: active ? "상여 정보 수정" : "상여 기록 삭제",
-            },
+          apiClient.POST("/api/v1/income-planning/bonuses", {
+            params: { header: { "Idempotency-Key": newIdempotencyKey() } },
+            body: terms,
           }),
         );
-      }
       return apiCall(() =>
-        apiClient.POST("/api/v1/income-planning/bonuses", {
-          params: { header: { "Idempotency-Key": newIdempotencyKey() } },
-          body: terms,
+        apiClient.PUT("/api/v1/income-planning/bonuses/{record_id}", {
+          params: {
+            path: { record_id: bonus.id },
+            header: { "If-Match": `"${bonus.version}"`, "Idempotency-Key": newIdempotencyKey() },
+          },
+          body: { ...terms, reason: active ? "상여 정보 수정" : "상여 기록 삭제" },
         }),
       );
     },
-    onSuccess: (_res, active) => {
+    onSuccess: ({ id }, active) => {
       toast(
-        !active
-          ? "상여 기록을 삭제했어요."
-          : bonus
-            ? "상여 정보를 수정했어요."
-            : "상여·성과급을 등록했어요.",
+        !active ? "상여를 지웠어요." : bonus ? "상여를 고쳤어요." : "상여·성과급을 추가했어요.",
       );
-      onSaved();
+      onSaved(id);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
 
   return (
     <BottomSheet
-      open={Boolean(target)}
+      open
       onClose={onClose}
       title={bonus ? "상여·성과급 수정" : "상여·성과급 추가"}
+      footer={
+        <SheetFooter
+          formId="bonus"
+          submitLabel="저장"
+          pending={mutation.isPending}
+          disabled={mutation.disabled}
+        />
+      }
     >
       <form
+        id="bonus"
+        className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           mutation.mutate(true);
         }}
-        className="space-y-4"
       >
         <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label htmlFor="bn-who" className="sb-label">
-              구성원
-            </label>
-            <select
-              id="bn-who"
-              value={resolvedMemberId}
-              onChange={(e) => setMemberId(e.target.value)}
-              className="sb-input"
-            >
-              {memberPeople.map((p) => (
-                <option key={p.id} value={p.member_id ?? p.id}>
-                  {p.display_name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="bn-kind" className="sb-label">
-              구분
-            </label>
-            <select
-              id="bn-kind"
-              value={awardKind}
-              onChange={(e) =>
-                setAwardKind(e.target.value as components["schemas"]["BonusInput"]["award_kind"])
-              }
-              className="sb-input"
-            >
-              <option value="opi">OPI (성과급)</option>
-              <option value="tai_h1">TAI 상반기</option>
-              <option value="tai_h2">TAI 하반기</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label htmlFor="bn-year" className="sb-label">
-              성과 연도 *
-            </label>
+          <Field label="성과 연도" htmlFor="bn-year">
             <input
               id="bn-year"
               type="number"
+              inputMode="numeric"
               required
-              min={2020}
+              min={2000}
               max={2099}
               value={year}
               onChange={(e) => setYear(e.target.value)}
-              className="sb-input text-center tabular-nums"
+              className="sb-input tabular-nums"
             />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="bn-pm" className="sb-label">
-              지급월 {received ? "*" : "(선택)"}
-            </label>
+          </Field>
+          <Field label="구분" htmlFor="bn-kind">
+            <select
+              id="bn-kind"
+              value={awardKind}
+              onChange={(e) => setAwardKind(e.target.value as AwardKind)}
+              className="sb-input"
+            >
+              {Object.entries(AWARD_KO).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+        <Field label="통장에 들어온 금액" htmlFor="bn-net" optional={!received}>
+          <MoneyInput id="bn-net" required={received} value={netCash} onChange={setNetCash} />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="받는 달" htmlFor="bn-pm" optional={!received}>
             <input
               id="bn-pm"
               type="month"
@@ -220,126 +145,69 @@ export function BonusSheet({
               onChange={(e) => setPaymentMonth(e.target.value)}
               className="sb-input"
             />
-          </div>
+          </Field>
+          <MemberSelect id="bn-who" value={resolve(memberId)} onChange={setMemberId} />
         </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label htmlFor="bn-net" className="sb-label">
-              실수령액 (원) {received ? "*" : ""}
-            </label>
+        <div>
+          <label className="sb-check">
             <input
-              id="bn-net"
-              inputMode="numeric"
-              required={received}
-              value={formatKrwInputDisplay(netCash)}
-              onChange={(e) => setNetCash(sanitizeKrwInput(e.target.value))}
-              placeholder="3,000,000"
-              className="sb-input text-right tabular-nums"
+              type="checkbox"
+              checked={received}
+              onChange={(e) => setReceived(e.target.checked)}
             />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="bn-gross" className="sb-label">
-              세전 금액 (선택)
-            </label>
-            <input
-              id="bn-gross"
-              inputMode="numeric"
-              value={formatKrwInputDisplay(gross)}
-              onChange={(e) => setGross(sanitizeKrwInput(e.target.value))}
-              placeholder="4,000,000"
-              className="sb-input text-right tabular-nums"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label htmlFor="bn-grant" className="sb-label">
-              주식 지급액 (원 · 선택)
-            </label>
-            <input
-              id="bn-grant"
-              inputMode="numeric"
-              value={formatKrwInputDisplay(grant)}
-              onChange={(event) => setGrant(sanitizeKrwInput(event.target.value))}
-              className="sb-input text-right tabular-nums"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="bn-rate" className="sb-label">
-              지급률 (% · 선택)
-            </label>
-            <input
-              id="bn-rate"
-              inputMode="decimal"
-              value={rate}
-              placeholder="37.5"
-              onChange={(event) => setRate(event.target.value)}
-              className="sb-input text-right tabular-nums"
-            />
-          </div>
-        </div>
-        <p className="text-xs text-[var(--text-muted)]">
-          지급률은 소수 둘째 자리까지 입력할 수 있어요. 수령 완료 시 현금 실수령액만 실제 수입에
-          반영해요.
-        </p>
-
-        <div className="space-y-1">
-          <label htmlFor="bn-note" className="sb-label">
-            메모 (선택)
+            받았어요
           </label>
+          <p className="sb-hint !mt-0">
+            받았다고 적으면 통장에 들어온 금액만 그달 수입에 더해요. 주식은 더하지 않아요.
+          </p>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="세전 금액" htmlFor="bn-gross" optional>
+            <MoneyInput id="bn-gross" value={gross} onChange={setGross} />
+          </Field>
+          <Field label="지급률" htmlFor="bn-rate" optional>
+            <div className="relative">
+              <input
+                id="bn-rate"
+                inputMode="decimal"
+                value={rate}
+                onChange={(e) => setRate(e.target.value)}
+                placeholder="37.5"
+                className="sb-input pr-9 text-right tabular-nums"
+              />
+              <span
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+              >
+                %
+              </span>
+            </div>
+          </Field>
+        </div>
+        <Field label="주식으로 받은 금액" htmlFor="bn-grant" optional>
+          <MoneyInput id="bn-grant" value={grant} onChange={setGrant} />
+        </Field>
+        <Field label="메모" htmlFor="bn-note" optional>
           <input
             id="bn-note"
             value={note}
             onChange={(e) => setNote(e.target.value)}
             className="sb-input"
           />
-        </div>
-
-        <label className="flex items-center gap-2.5 rounded-xl bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
-          <input
-            type="checkbox"
-            checked={received}
-            onChange={(e) => setReceived(e.target.checked)}
-            className="h-4 w-4 accent-[var(--accent)]"
-          />
-          <span>수령 완료</span>
-        </label>
-
-        <div className="flex items-center justify-between gap-2 pt-2">
-          {bonus ? (
-            confirmRemove ? (
-              <button
-                type="button"
-                disabled={mutation.disabled}
-                onClick={() => mutation.mutate(false)}
-                className="sb-btn-danger sb-btn-sm"
-              >
-                정말 삭제
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmRemove(true)}
-                className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
-              >
-                <Trash2 className="h-3.5 w-3.5" /> 삭제
-              </button>
-            )
-          ) : (
-            <span />
-          )}
-          <div className="flex gap-2">
-            <button type="button" onClick={onClose} className="sb-btn-secondary">
-              취소
-            </button>
-            <button type="submit" disabled={mutation.disabled} className="sb-btn-primary">
-              {mutation.isPending ? "저장 중..." : "저장"}
-            </button>
-          </div>
-        </div>
+        </Field>
       </form>
+      {bonus && (
+        <div className="mt-3 border-t border-[var(--border)] pt-2">
+          <ConfirmButton
+            label="삭제"
+            confirmLabel="정말 삭제"
+            pendingLabel="삭제 중..."
+            pending={mutation.isPending}
+            disabled={mutation.disabled}
+            onConfirm={() => mutation.mutate(false)}
+          />
+        </div>
+      )}
     </BottomSheet>
   );
 }

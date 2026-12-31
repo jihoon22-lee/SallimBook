@@ -1,21 +1,108 @@
-import { useToast } from "../../shared/ToastProvider";
-import { useHouseholdPeople, OwnerSelect } from "../../shared/OwnerFilterBar";
-import { useState, useEffect } from "react";
-import { type components } from "@sallimbook/api-client";
+import { useId, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import type { components } from "@sallimbook/api-client";
+import { apiCall, apiClient, errorMessageKo, newIdempotencyKey } from "../../platform/api";
+import { BottomSheet } from "../../shared/BottomSheet";
 import {
+  addDaysIso,
   currentMonthSeoul,
+  formatDayKo,
   sanitizeKrwInput,
   todaySeoul,
-  formatKrwInputDisplay,
-  addDaysIso,
 } from "../../shared/format";
-import { useWriteMutation } from "../../shared/useWriteMutation";
-import { apiCall, apiClient, newIdempotencyKey, errorMessageKo } from "../../platform/api";
-import { paymentFields, PaymentMethodSelect, paymentSelection } from "../../shared/PaymentMethods";
-import { BottomSheet } from "../../shared/BottomSheet";
-import { ECONOMIC_KO } from "./moneyLabels";
 import { planAnchor } from "../../shared/household";
-import { Trash2 } from "lucide-react";
+import { OwnerSelect, useHouseholdPeople } from "../../shared/OwnerFilterBar";
+import { paymentFields, PaymentMethodSelect, paymentSelection } from "../../shared/PaymentMethods";
+import { allAssetsOptions, expensePlansOptions } from "../../shared/queries";
+import { useToast } from "../../shared/ToastProvider";
+import { Choice, ConfirmButton, Field, MoneyInput, SheetFooter } from "../../shared/ui";
+import { useWriteMutation } from "../../shared/useWriteMutation";
+import { FREQUENCY_KO } from "./moneyLabels";
+
+type Plan = components["schemas"]["PlanResponse"];
+type Terms = components["schemas"]["PlanVersionResponse"];
+
+const ECONOMIC: Array<{ value: Terms["economic_type"]; label: string }> = [
+  { value: "expense", label: "소비" },
+  { value: "loan", label: "대출 상환" },
+  { value: "asset_transfer", label: "저축·이체" },
+];
+const DEFAULT_CATEGORY = "생활비";
+const CATEGORIES = ["주거·관리비", "통신비", "보험료", "교육비", "구독료", "교통비", "저축"];
+
+interface Draft {
+  title: string;
+  amount: string;
+  frequency: Terms["frequency"];
+  interval: string;
+  annualMonth: string;
+  dueDay: string;
+  payment: string;
+  economicType: Terms["economic_type"];
+  loanId: string;
+  category: string;
+  subjectId: string;
+  note: string;
+  excluded: boolean;
+}
+
+function emptyDraft(): Draft {
+  return {
+    title: "",
+    amount: "",
+    frequency: "monthly",
+    interval: "1",
+    annualMonth: String(Number(currentMonthSeoul().slice(5, 7))),
+    dueDay: "",
+    payment: "",
+    economicType: "expense",
+    loanId: "",
+    category: "",
+    subjectId: "",
+    note: "",
+    excluded: false,
+  };
+}
+
+function draftOf(terms: Terms): Draft {
+  return {
+    title: terms.title,
+    amount: terms.expected_amount_krw ?? "",
+    frequency: terms.frequency,
+    interval: String(terms.interval_count),
+    annualMonth: String(
+      terms.annual_month ?? Number((terms.anchor_date ?? todaySeoul()).slice(5, 7)),
+    ),
+    dueDay: terms.due_day ? String(terms.due_day) : "",
+    payment: paymentSelection(terms),
+    economicType: terms.economic_type,
+    loanId: terms.loan_asset_id ?? "",
+    category: terms.category,
+    subjectId: terms.subject_member_id ?? "",
+    note: terms.note ?? "",
+    excluded: terms.budget_treatment !== "included",
+  };
+}
+
+/** What both a new plan and a change send. Dates of the schedule are added by each. */
+function termsOf(draft: Draft) {
+  const day = Number(draft.dueDay);
+  const annualMonth = Math.min(12, Math.max(1, Number(draft.annualMonth) || 1));
+  return {
+    title: draft.title.trim(),
+    category: draft.category.trim() || DEFAULT_CATEGORY,
+    expected_amount_krw: sanitizeKrwInput(draft.amount) || null,
+    frequency: draft.frequency,
+    interval_count: Math.max(1, Number(draft.interval) || 1),
+    annual_month: draft.frequency === "annual" ? annualMonth : null,
+    due_day: draft.frequency !== "days" && day >= 1 && day <= 31 ? day : null,
+    ...paymentFields(draft.payment),
+    economic_type: draft.economicType,
+    loan_asset_id: draft.economicType === "loan" ? draft.loanId || null : null,
+    subject_member_id: draft.subjectId || null,
+    note: draft.note.trim() || null,
+  };
+}
 
 export function CreateExpensePlanSheet({
   open,
@@ -24,241 +111,81 @@ export function CreateExpensePlanSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (planId: string) => void;
 }) {
   const { toast } = useToast();
-  const { data: people } = useHouseholdPeople();
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState("주거·관리비");
-  const [amount, setAmount] = useState("");
-  const [economicType, setEconomicType] =
-    useState<components["schemas"]["PlanCreate"]["economic_type"]>("expense");
-  const [frequency, setFrequency] =
-    useState<components["schemas"]["PlanCreate"]["frequency"]>("monthly");
-  const [dueDay, setDueDay] = useState("25");
-  const [annualMonth, setAnnualMonth] = useState(() =>
-    String(Number(currentMonthSeoul().slice(5, 7)) || 1),
-  );
-  const [intervalCount, setIntervalCount] = useState("1");
-  const [subjectId, setSubjectId] = useState("");
-  const [payment, setPayment] = useState("");
+  const [draft, setDraft] = useState(emptyDraft);
 
   const mutation = useWriteMutation({
     mutationFn: () => {
-      const cleanAmt = sanitizeKrwInput(amount);
-      const parsedDay = Number(dueDay);
-      const parsedInterval = Math.max(1, Number(intervalCount) || 1);
-      const parsedAnnualMonth = Math.min(12, Math.max(1, Number(annualMonth) || 1));
+      const terms = termsOf(draft);
+      const today = todaySeoul();
       return apiCall(() =>
         apiClient.POST("/api/v1/expense-plans", {
           params: { header: { "Idempotency-Key": newIdempotencyKey() } },
           body: {
-            title: title.trim(),
-            category: category.trim() || "생활비",
-            amount_mode: cleanAmt ? "fixed" : "variable",
-            expected_amount_krw: cleanAmt || null,
-            economic_type: economicType,
-            frequency,
-            interval_count: parsedInterval,
-            annual_month: frequency === "annual" ? parsedAnnualMonth : null,
-            anchor_date: frequency === "days" ? todaySeoul() : null,
-            ...paymentFields(payment),
+            ...terms,
+            amount_mode: terms.expected_amount_krw ? "fixed" : "variable",
+            anchor_date: terms.frequency === "days" ? today : null,
             plan_kind: "recurring",
-            budget_treatment: "included",
+            budget_treatment: draft.excluded ? "reference_only" : "included",
             tracking_mode: "plan_only",
-            due_day: frequency !== "days" && parsedDay >= 1 && parsedDay <= 31 ? parsedDay : null,
-            subject_member_id: subjectId || null,
-            effective_from: todaySeoul(),
+            effective_from: today,
           },
         }),
       );
     },
-    onSuccess: () => {
-      setTitle("");
-      setAmount("");
-      setPayment("");
-      setIntervalCount("1");
-      setFrequency("monthly");
-      setSubjectId("");
-      toast("지출 계획을 추가했어요.");
-      onCreated();
+    onSuccess: ({ id }) => {
+      toast(`${draft.title.trim()} 지출 계획을 추가했어요.`);
+      setDraft(emptyDraft());
+      onCreated(id);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
 
   return (
-    <BottomSheet open={open} onClose={onClose} title="새 지출 계획 추가">
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title="지출 계획 추가"
+      footer={
+        <SheetFooter
+          formId="plan-create"
+          submitLabel="저장"
+          pending={mutation.isPending}
+          disabled={mutation.disabled}
+        />
+      }
+    >
       <form
+        id="plan-create"
         onSubmit={(e) => {
           e.preventDefault();
           mutation.mutate();
         }}
-        className="space-y-4"
       >
-        <div className="space-y-1">
-          <label htmlFor="ep-title" className="sb-label">
-            항목 이름 *
-          </label>
-          <input
-            id="ep-title"
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="예: 아파트 관리비, 통신비, 적금"
-            className="sb-input"
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label htmlFor="ep-cat" className="sb-label">
-              카테고리
-            </label>
-            <input
-              id="ep-cat"
-              required
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              placeholder="예: 주거·관리비"
-              className="sb-input"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="ep-amt" className="sb-label">
-              예상 금액 (원)
-            </label>
-            <input
-              id="ep-amt"
-              inputMode="numeric"
-              value={formatKrwInputDisplay(amount)}
-              onChange={(e) => setAmount(sanitizeKrwInput(e.target.value))}
-              placeholder="250,000"
-              className="sb-input text-right tabular-nums"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2.5">
-          <div className="space-y-1">
-            <label htmlFor="ep-eco" className="sb-label">
-              성격
-            </label>
-            <select
-              id="ep-eco"
-              value={economicType}
-              onChange={(e) =>
-                setEconomicType(
-                  e.target.value as components["schemas"]["PlanCreate"]["economic_type"],
-                )
-              }
-              className="sb-input"
-            >
-              {Object.entries(ECONOMIC_KO).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="ep-freq" className="sb-label">
-              주기
-            </label>
-            <select
-              id="ep-freq"
-              value={frequency}
-              onChange={(e) => {
-                setIntervalCount("1");
-                setFrequency(e.target.value as components["schemas"]["PlanCreate"]["frequency"]);
-              }}
-              className="sb-input"
-            >
-              <option value="monthly">매월</option>
-              <option value="annual">매년</option>
-              <option value="days">일 주기</option>
-            </select>
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="ep-day" className="sb-label">
-              {frequency === "days" ? "주기(일)" : "납부일"}
-            </label>
-            {frequency === "days" ? (
-              <input
-                id="ep-day"
-                type="number"
-                min={1}
-                max={365}
-                value={intervalCount}
-                onChange={(e) => setIntervalCount(e.target.value)}
-                className="sb-input text-center tabular-nums"
-              />
-            ) : (
-              <input
-                id="ep-day"
-                type="number"
-                min={1}
-                max={31}
-                value={dueDay}
-                onChange={(e) => setDueDay(e.target.value)}
-                className="sb-input text-center tabular-nums"
-              />
-            )}
-          </div>
-        </div>
-
-        {frequency === "annual" && (
-          <div className="space-y-1">
-            <label htmlFor="ep-annual-month" className="sb-label">
-              연간 납부월
-            </label>
-            <select
-              id="ep-annual-month"
-              value={annualMonth}
-              onChange={(e) => setAnnualMonth(e.target.value)}
-              className="sb-input"
-            >
-              {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
-                <option key={m} value={String(m)}>
-                  매년 {m}월
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        <div className="space-y-1">
-          <label htmlFor="ep-owner" className="sb-label">
-            대상자
-          </label>
-          <OwnerSelect id="ep-owner" people={people} value={subjectId} onChange={setSubjectId} />
-        </div>
-        <PaymentMethodSelect enabled={open} value={payment} onChange={setPayment} />
-
-        <div className="flex justify-end gap-2 pt-2">
-          <button type="button" onClick={onClose} className="sb-btn-secondary">
-            취소
-          </button>
-          <button type="submit" disabled={mutation.disabled} className="sb-btn-primary">
-            {mutation.isPending ? "저장 중..." : "계획 추가"}
-          </button>
-        </div>
+        <PlanFields prefix="ep" draft={draft} onChange={setDraft} />
       </form>
     </BottomSheet>
   );
 }
 
+/** Mounted per plan and keeps the version it opened with, so a later change ends in a 409. */
 export function EditExpensePlanSheet({
-  plan,
+  plan: opened,
   onClose,
   onSaved,
+  onRemoved,
 }: {
-  plan: components["schemas"]["PlanResponse"] | null;
+  plan: Plan;
   onClose: () => void;
   onSaved: () => void;
+  onRemoved: () => void;
 }) {
   const { toast } = useToast();
-  const { data: people } = useHouseholdPeople();
-  const latest = plan?.versions.at(-1);
+  const [plan] = useState(opened);
+  const latest = plan.versions.at(-1);
+  const [draft, setDraft] = useState(() => (latest ? draftOf(latest) : emptyDraft()));
   const today = todaySeoul();
   const effectiveFrom =
     latest && latest.effective_from >= today
@@ -266,80 +193,43 @@ export function EditExpensePlanSheet({
         ? addDaysIso(latest.effective_from, 1)
         : latest.effective_from
       : today;
-
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState("");
-  const [amount, setAmount] = useState("");
-  const [economicType, setEconomicType] =
-    useState<components["schemas"]["PlanChange"]["economic_type"]>("expense");
-  const [frequency, setFrequency] =
-    useState<components["schemas"]["PlanChange"]["frequency"]>("monthly");
-  const [intervalCount, setIntervalCount] = useState("1");
-  const [annualMonth, setAnnualMonth] = useState("1");
-  const [dueDay, setDueDay] = useState("");
-  const [subjectId, setSubjectId] = useState("");
-  const [payment, setPayment] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState(false);
-
-  useEffect(() => {
-    if (!latest) return;
-    setTitle(latest.title);
-    setCategory(latest.category);
-    setAmount(latest.expected_amount_krw ?? "");
-    setEconomicType(latest.economic_type);
-    setFrequency(latest.frequency);
-    setIntervalCount(String(latest.interval_count ?? 1));
-    setAnnualMonth(
-      String(latest.annual_month ?? Number((latest.anchor_date ?? todaySeoul()).slice(5, 7))),
-    );
-    setDueDay(latest.due_day ? String(latest.due_day) : "");
-    setSubjectId(latest.subject_member_id ?? "");
-    setPayment(paymentSelection(latest));
-    setConfirmDelete(false);
-  }, [latest]);
+  const headers = () => ({
+    path: { plan_id: plan.id },
+    header: { "If-Match": `"${plan.version}"`, "Idempotency-Key": newIdempotencyKey() },
+  });
+  const onError = (err: unknown) => toast({ message: errorMessageKo(err), tone: "error" });
 
   const saveMutation = useWriteMutation({
     mutationFn: () => {
-      if (!plan || !latest) throw new Error("missing plan");
-      const cleanAmt = sanitizeKrwInput(amount);
-      const parsedDay = Number(dueDay);
-      const parsedInterval = Math.max(1, Number(intervalCount) || 1);
-      const parsedAnnualMonth = Math.min(12, Math.max(1, Number(annualMonth) || 1));
-
+      if (!latest) throw new Error("missing plan terms");
+      const terms = termsOf(draft);
       return apiCall(() =>
         apiClient.PATCH("/api/v1/expense-plans/{plan_id}", {
-          params: {
-            path: { plan_id: plan.id },
-            header: {
-              "If-Match": `"${plan.version}"`,
-              "Idempotency-Key": newIdempotencyKey(),
-            },
-          },
+          params: headers(),
           body: {
-            title: title.trim(),
-            category: category.trim() || "생활비",
+            ...terms,
             amount_mode:
-              cleanAmt === (latest.expected_amount_krw ?? "")
+              terms.expected_amount_krw === latest.expected_amount_krw
                 ? latest.amount_mode
-                : cleanAmt
+                : terms.expected_amount_krw
                   ? "fixed"
                   : "variable",
-            expected_amount_krw: cleanAmt || null,
-            economic_type: economicType,
-            frequency,
-            interval_count: parsedInterval,
-            plan_kind: frequency === "monthly" ? latest.plan_kind : "recurring",
-            budget_treatment: latest.budget_treatment,
+            anchor_date: planAnchor(
+              latest,
+              terms.frequency,
+              terms.annual_month ?? 1,
+              effectiveFrom,
+              terms.due_day ?? 0,
+            ),
+            plan_kind: terms.frequency === "monthly" ? latest.plan_kind : "recurring",
+            budget_treatment: !draft.excluded
+              ? "included"
+              : latest.budget_treatment === "included"
+                ? "reference_only"
+                : latest.budget_treatment,
             tracking_mode: latest.tracking_mode,
-            anchor_date: planAnchor(latest, frequency, parsedAnnualMonth, effectiveFrom, parsedDay),
-            annual_month: frequency === "annual" ? parsedAnnualMonth : null,
-            ...paymentFields(payment),
             currency_reference: latest.currency_reference ?? null,
             foreign_amount_reference: latest.foreign_amount_reference ?? null,
-            loan_asset_id: economicType === "loan" ? (latest.loan_asset_id ?? null) : null,
-            note: latest.note ?? null,
-            due_day: frequency !== "days" && parsedDay >= 1 && parsedDay <= 31 ? parsedDay : null,
-            subject_member_id: subjectId || null,
             effective_from: effectiveFrom,
             reason: "지출 계획 수정",
           },
@@ -347,224 +237,312 @@ export function EditExpensePlanSheet({
       );
     },
     onSuccess: () => {
-      toast("지출 계획을 수정했어요.");
+      toast("지출 계획을 저장했어요.");
       onSaved();
     },
-    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+    onError,
+  });
+
+  const endMutation = useWriteMutation({
+    mutationFn: () =>
+      apiCall(() =>
+        apiClient.POST("/api/v1/expense-plans/{plan_id}/end", {
+          params: headers(),
+          body: { effective_on: today, reason: "지출 계획 종료" },
+        }),
+      ),
+    onSuccess: () => {
+      toast("지출 계획을 종료했어요. 지난 납부 기록은 남아 있어요.");
+      onRemoved();
+    },
+    onError,
   });
 
   const deleteMutation = useWriteMutation({
-    mutationFn: () => {
-      if (!plan) throw new Error("missing plan");
-      return apiCall(() =>
-        apiClient.DELETE("/api/v1/expense-plans/{plan_id}", {
-          params: {
-            path: { plan_id: plan.id },
-            header: {
-              "If-Match": `"${plan.version}"`,
-              "Idempotency-Key": newIdempotencyKey(),
-            },
-          },
-        }),
-      );
-    },
+    mutationFn: () =>
+      apiCall(() => apiClient.DELETE("/api/v1/expense-plans/{plan_id}", { params: headers() })),
     onSuccess: () => {
       toast("지출 계획을 삭제했어요.");
-      onSaved();
+      onRemoved();
     },
-    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+    onError,
   });
 
-  if (!plan || !latest) return null;
-
+  if (!latest) return null;
+  const busy = saveMutation.disabled || endMutation.disabled || deleteMutation.disabled;
   return (
-    <BottomSheet open={Boolean(plan)} onClose={onClose} title="지출 계획 수정">
+    <BottomSheet
+      open
+      onClose={onClose}
+      title="지출 계획 수정"
+      footer={
+        <SheetFooter
+          formId="plan-edit"
+          submitLabel="저장"
+          pending={saveMutation.isPending}
+          disabled={busy}
+        />
+      }
+    >
       <form
+        id="plan-edit"
         onSubmit={(e) => {
           e.preventDefault();
           saveMutation.mutate();
         }}
-        className="space-y-4"
       >
-        <div className="space-y-1">
-          <p className="mb-2 text-xs text-[var(--text-muted)]">
-            {latest && latest.effective_from > today
-              ? "마지막 적용 예정인 계획을 수정합니다. "
-              : ""}
-            변경 적용일 {effectiveFrom}
-            {latest &&
-            latest.interval_count > 1 &&
-            latest.frequency !== "days" &&
-            frequency === latest.frequency
-              ? ` · 기존 주기 ${latest.interval_count}${frequency === "annual" ? "년" : "개월"} 유지`
-              : ""}
-          </p>
-          <label htmlFor="eep-title" className="sb-label">
-            항목 이름 *
-          </label>
-          <input
-            id="eep-title"
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="sb-input"
-          />
-        </div>
+        <PlanFields
+          prefix="eep"
+          draft={draft}
+          onChange={setDraft}
+          kept={draft.frequency === latest.frequency ? latest : undefined}
+        />
+        <p className="sb-hint mt-3">
+          {effectiveFrom === today
+            ? "오늘부터 바뀐 내용으로 계산하고, 지난 기록은 그대로 둬요."
+            : `${formatDayKo(effectiveFrom, today)}부터 적용할 내용을 고쳐요.`}
+        </p>
+      </form>
+      <div className="mt-3 -ml-2.5 flex flex-wrap border-t border-[var(--border)] pt-2 pl-2.5">
+        <ConfirmButton
+          label="종료"
+          confirmLabel="오늘부터 종료"
+          tone="neutral"
+          pending={endMutation.isPending}
+          disabled={busy}
+          onConfirm={() => endMutation.mutate()}
+        />
+        <ConfirmButton
+          label="삭제"
+          confirmLabel="정말 삭제"
+          pendingLabel="삭제 중..."
+          pending={deleteMutation.isPending}
+          disabled={busy}
+          onConfirm={() => deleteMutation.mutate()}
+        />
+      </div>
+    </BottomSheet>
+  );
+}
 
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label htmlFor="eep-cat" className="sb-label">
-              카테고리
-            </label>
-            <input
-              id="eep-cat"
-              required
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              className="sb-input"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="eep-amt" className="sb-label">
-              예상 금액 (원)
-            </label>
-            <input
-              id="eep-amt"
-              inputMode="numeric"
-              value={formatKrwInputDisplay(amount)}
-              onChange={(e) => setAmount(sanitizeKrwInput(e.target.value))}
-              className="sb-input text-right tabular-nums"
-            />
-          </div>
-        </div>
+function PlanFields({
+  prefix,
+  draft,
+  onChange,
+  kept,
+}: {
+  prefix: string;
+  draft: Draft;
+  onChange: (next: Draft) => void;
+  /** Terms whose interval of several months or years stays as it is. */
+  kept?: Terms;
+}) {
+  const { data: people } = useHouseholdPeople();
+  const plans = useQuery(expensePlansOptions);
+  const assets = useQuery({ ...allAssetsOptions, enabled: draft.economicType === "loan" });
+  const listId = useId();
+  const set = (patch: Partial<Draft>) => onChange({ ...draft, ...patch });
+  const used = (plans.data?.items ?? []).flatMap((plan) => plan.versions.at(-1)?.category ?? []);
+  const categories = [...new Set([...used, ...CATEGORIES])];
+  const loans = (assets.data?.items ?? []).filter(
+    (asset) => asset.kind === "liability" && (!asset.ended_on || asset.id === draft.loanId),
+  );
+  const longer = kept && kept.frequency !== "days" && kept.interval_count > 1;
+  return (
+    <div className="space-y-4">
+      <Field label="이름" htmlFor={`${prefix}-title`}>
+        <input
+          id={`${prefix}-title`}
+          required
+          value={draft.title}
+          onChange={(e) => set({ title: e.target.value })}
+          placeholder="아파트 관리비"
+          className="sb-input"
+        />
+      </Field>
+      <Field
+        label="금액"
+        htmlFor={`${prefix}-amt`}
+        hint="달마다 다르면 비워 두거나 평균을 적어 주세요."
+      >
+        <MoneyInput
+          id={`${prefix}-amt`}
+          value={draft.amount}
+          onChange={(amount) => set({ amount })}
+        />
+      </Field>
 
-        <div className="grid grid-cols-3 gap-2.5">
-          <div className="space-y-1">
-            <label htmlFor="eep-eco" className="sb-label">
-              성격
-            </label>
+      <div>
+        <div
+          className={`grid gap-3 ${draft.frequency === "annual" ? "grid-cols-3" : "grid-cols-2"}`}
+        >
+          <Field label="주기" htmlFor={`${prefix}-freq`}>
             <select
-              id="eep-eco"
-              value={economicType}
+              id={`${prefix}-freq`}
+              value={draft.frequency}
               onChange={(e) =>
-                setEconomicType(
-                  e.target.value as components["schemas"]["PlanChange"]["economic_type"],
-                )
+                set({ frequency: e.target.value as Draft["frequency"], interval: "1" })
               }
               className="sb-input"
             >
-              {Object.entries(ECONOMIC_KO).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
+              <option value="monthly">{FREQUENCY_KO.monthly}</option>
+              <option value="annual">{FREQUENCY_KO.annual}</option>
+              <option value="days">며칠마다</option>
             </select>
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="eep-freq" className="sb-label">
-              주기
-            </label>
-            <select
-              id="eep-freq"
-              value={frequency}
-              onChange={(e) => {
-                setIntervalCount("1");
-                setFrequency(e.target.value as components["schemas"]["PlanChange"]["frequency"]);
-              }}
-              className="sb-input"
-            >
-              <option value="monthly">매월</option>
-              <option value="annual">매년</option>
-              <option value="days">일 주기</option>
-            </select>
-          </div>
-          {frequency === "days" ? (
-            <div className="space-y-1">
-              <label htmlFor="eep-int" className="sb-label">
-                간격 (일)
-              </label>
-              <input
-                id="eep-int"
-                type="number"
-                min={1}
+          </Field>
+          {draft.frequency === "annual" && (
+            <Field label="월" htmlFor={`${prefix}-annual-month`}>
+              <select
+                id={`${prefix}-annual-month`}
+                value={draft.annualMonth}
+                onChange={(e) => set({ annualMonth: e.target.value })}
+                className="sb-input"
+              >
+                {Array.from({ length: 12 }, (_, idx) => (
+                  <option key={idx} value={String(idx + 1)}>
+                    {idx + 1}월
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {draft.frequency === "days" ? (
+            <Field label="며칠마다" htmlFor={`${prefix}-day`}>
+              <DayInput
+                id={`${prefix}-day`}
                 max={365}
-                value={intervalCount}
-                onChange={(e) => setIntervalCount(e.target.value)}
-                className="sb-input text-center tabular-nums"
+                required
+                value={draft.interval}
+                onChange={(interval) => set({ interval })}
               />
-            </div>
+            </Field>
           ) : (
-            <div className="space-y-1">
-              <label htmlFor="eep-day" className="sb-label">
-                납부일
-              </label>
-              <input
-                id="eep-day"
-                type="number"
-                min={1}
+            <Field label="납부일" htmlFor={`${prefix}-day`}>
+              <DayInput
+                id={`${prefix}-day`}
                 max={31}
-                value={dueDay}
-                onChange={(e) => setDueDay(e.target.value)}
-                className="sb-input text-center tabular-nums"
+                value={draft.dueDay}
+                onChange={(dueDay) => set({ dueDay })}
               />
-            </div>
+            </Field>
           )}
         </div>
+        <p className="sb-hint">
+          {longer
+            ? `${kept.interval_count}${kept.frequency === "annual" ? "년" : "개월"}마다 내는 주기는 그대로 둬요.`
+            : draft.frequency === "days"
+              ? "오늘을 첫날로 세요."
+              : Number(draft.dueDay) > 28
+                ? "그 날이 없는 달에는 마지막 날로 계산해요."
+                : "납부일을 적으면 납부 일정에 나와요."}
+        </p>
+      </div>
 
-        {frequency === "annual" && (
-          <div className="space-y-1">
-            <label htmlFor="eep-annual-month" className="sb-label">
-              연간 납부월 (1~12월)
-            </label>
-            <input
-              id="eep-annual-month"
-              type="number"
-              min={1}
-              max={12}
-              value={annualMonth}
-              onChange={(e) => setAnnualMonth(e.target.value)}
-              className="sb-input text-center tabular-nums"
-            />
-          </div>
-        )}
+      <PaymentMethodSelect value={draft.payment} onChange={(payment) => set({ payment })} />
 
-        <div className="space-y-1">
-          <label htmlFor="eep-owner" className="sb-label">
-            대상자
-          </label>
-          <OwnerSelect id="eep-owner" people={people} value={subjectId} onChange={setSubjectId} />
-        </div>
-        <PaymentMethodSelect enabled={!!plan} value={payment} onChange={setPayment} />
+      <Field label="구분">
+        <Choice
+          label="구분"
+          options={ECONOMIC}
+          value={draft.economicType}
+          onChange={(economicType) => set({ economicType })}
+        />
+      </Field>
+      {draft.economicType === "loan" && loans.length > 0 && (
+        <Field label="갚는 대출" htmlFor={`${prefix}-loan`} optional>
+          <select
+            id={`${prefix}-loan`}
+            value={draft.loanId}
+            onChange={(e) => set({ loanId: e.target.value })}
+            className="sb-input"
+          >
+            <option value="">정하지 않음</option>
+            {loans.map((loan) => (
+              <option key={loan.id} value={loan.id}>
+                {loan.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
 
-        <div className="flex items-center justify-between gap-2 pt-2">
-          {confirmDelete ? (
-            <button
-              type="button"
-              disabled={deleteMutation.disabled}
-              onClick={() => deleteMutation.mutate()}
-              className="sb-btn-danger sb-btn-sm"
-            >
-              {deleteMutation.isPending ? "삭제 중..." : "정말 삭제"}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(true)}
-              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
-            >
-              <Trash2 className="h-3.5 w-3.5" /> 삭제
-            </button>
-          )}
-          <div className="flex gap-2">
-            <button type="button" onClick={onClose} className="sb-btn-secondary">
-              취소
-            </button>
-            <button type="submit" disabled={saveMutation.disabled} className="sb-btn-primary">
-              {saveMutation.isPending ? "저장 중..." : "저장"}
-            </button>
-          </div>
-        </div>
-      </form>
-    </BottomSheet>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="분류" htmlFor={`${prefix}-cat`}>
+          <input
+            id={`${prefix}-cat`}
+            list={listId}
+            value={draft.category}
+            onChange={(e) => set({ category: e.target.value })}
+            placeholder={DEFAULT_CATEGORY}
+            className="sb-input"
+          />
+          <datalist id={listId}>
+            {categories.map((category) => (
+              <option key={category} value={category} />
+            ))}
+          </datalist>
+        </Field>
+        <Field label="대상자" htmlFor={`${prefix}-owner`}>
+          <OwnerSelect
+            id={`${prefix}-owner`}
+            people={people}
+            value={draft.subjectId}
+            onChange={(subjectId) => set({ subjectId })}
+          />
+        </Field>
+      </div>
+      <Field label="메모" htmlFor={`${prefix}-note`} optional>
+        <input
+          id={`${prefix}-note`}
+          value={draft.note}
+          onChange={(e) => set({ note: e.target.value })}
+          className="sb-input"
+        />
+      </Field>
+      <label className="sb-check !-mt-0.5">
+        <input
+          type="checkbox"
+          checked={draft.excluded}
+          onChange={(e) => set({ excluded: e.target.checked })}
+        />
+        한 달 합계에 넣지 않기
+      </label>
+    </div>
+  );
+}
+
+function DayInput({
+  id,
+  max,
+  value,
+  onChange,
+  required,
+}: {
+  id: string;
+  max: number;
+  value: string;
+  onChange: (next: string) => void;
+  required?: boolean;
+}) {
+  return (
+    <div className="relative">
+      <input
+        id={id}
+        type="number"
+        inputMode="numeric"
+        min={1}
+        max={max}
+        required={required}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="sb-input pr-9 text-right tabular-nums"
+      />
+      <span
+        aria-hidden
+        className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+      >
+        일
+      </span>
+    </div>
   );
 }
