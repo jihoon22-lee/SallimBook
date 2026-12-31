@@ -24,9 +24,6 @@ export function EndedSheet({
   const latest = [...items].sort((a, b) => (b.ended_on ?? "").localeCompare(a.ended_on ?? ""));
   return (
     <BottomSheet open onClose={onClose} title={title}>
-      {focus && !items.some((item) => item.id === focus) && (
-        <p className="py-3 text-[var(--text-secondary)]">삭제했거나 찾을 수 없는 항목이에요.</p>
-      )}
       <Rows label={title}>
         {latest.map((item) => (
           <Row

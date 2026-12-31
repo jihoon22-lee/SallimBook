@@ -2,6 +2,7 @@ import type { components } from "@sallimbook/api-client";
 import { BottomSheet } from "../../shared/BottomSheet";
 import {
   currentMonthSeoul,
+  formatDateKo,
   formatDayKo,
   formatKrw,
   formatKrwSigned,
@@ -44,7 +45,10 @@ export function HoldingSheet({
     ? `${account.institution_name} ${ACCOUNT_TYPE_KO[account.account_type] ?? ""}`.trim()
     : ASSET_CATEGORY_KO[item.category];
   const canEdit = Boolean(account ?? asset);
-  const takesContribution = account && INVESTMENT_ACCOUNT_TYPES.has(account.account_type);
+  const takesContribution =
+    account &&
+    (INVESTMENT_ACCOUNT_TYPES.has(account.account_type) || Boolean(account.contributed_krw));
+  const endedOn = (account?.asset ?? asset)?.ended_on;
 
   return (
     <BottomSheet
@@ -60,8 +64,8 @@ export function HoldingSheet({
         )
       }
     >
-      <div className="flex items-end justify-between gap-3 pb-3">
-        <div className="min-w-0">
+      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 pb-3">
+        <div>
           <p className="text-xs text-[var(--text-muted)]">
             {item.basis_month
               ? `${formatMonthShortKo(item.basis_month, current)} 금액`
@@ -120,6 +124,7 @@ export function HoldingSheet({
           )
         )}
         {!item.included && <Fact label="우리 집 합계">넣지 않음</Fact>}
+        {endedOn && <Fact label="종료">{formatDateKo(endedOn)}</Fact>}
         {account?.purpose && <Fact label="용도">{account.purpose}</Fact>}
         {!account && asset?.note && <Fact label="메모">{asset.note}</Fact>}
       </Facts>

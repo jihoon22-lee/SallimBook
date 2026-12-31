@@ -55,20 +55,24 @@ export function LiveComparisonSection({ ownerFilter }: { ownerFilter: OwnerFilte
   });
   const data = valid ? query.data : undefined;
 
-  const items = (data?.items ?? []).filter((item) =>
-    ownerMatches(ownerFilter, item.owner_member_id, item.ownership_kind),
-  );
+  const items = (data?.items ?? [])
+    .filter((item) => ownerMatches(ownerFilter, item.owner_member_id, item.ownership_kind))
+    .map(withNetChange);
+  // A parent's things are kept out of the household total, yet choosing them asks for exactly those.
+  const allSeparate =
+    ownerFilter !== "all" && items.length > 0 && items.every((item) => !item.included);
   const size = (item: Item) => {
     const delta = parseKrwBigInt(item.net_assets_delta_krw);
     return delta < 0n ? -delta : delta;
   };
-  const counted = items.filter((item) => item.included);
+  const counted = allSeparate ? items : items.filter((item) => item.included);
   const changed = counted
     .filter((item) => item.net_assets_delta_krw !== null && size(item) > 0n)
     .sort((a, b) => (size(b) > size(a) ? 1 : size(b) < size(a) ? -1 : 0));
   const unknown = counted.filter((item) => item.net_assets_delta_krw === null);
   const same = counted.filter((item) => item.net_assets_delta_krw !== null && size(item) === 0n);
-  const separate = items.filter((item) => !item.included);
+  const separate = allSeparate ? [] : items.filter((item) => !item.included);
+  const own = allSeparate ? separateTotals(items) : null;
 
   const presets = [
     { label: "한 달 전", month: shiftMonth(to, -1) },
@@ -130,10 +134,11 @@ export function LiveComparisonSection({ ownerFilter }: { ownerFilter: OwnerFilte
           <NetChange
             from={formatMonthShortKo(data.from_month, current)}
             to={formatMonthShortKo(data.to_month, current)}
-            fromKrw={data.from_net_assets_krw}
-            toKrw={data.to_net_assets_krw}
-            delta={data.net_delta_krw}
-            percent={data.change_percent}
+            fromKrw={own ? own.from : data.from_net_assets_krw}
+            toKrw={own ? own.to : data.to_net_assets_krw}
+            delta={own ? own.delta : data.net_delta_krw}
+            percent={own ? null : data.change_percent}
+            note={own && "우리 집 합계에는 넣지 않은 항목이에요."}
           />
           {items.length === 0 && <EmptyState title="두 달에 있던 항목이 없어요" />}
           {changed.length > 0 && (
@@ -168,7 +173,7 @@ export function LiveComparisonSection({ ownerFilter }: { ownerFilter: OwnerFilte
                 {separate.map((item) => (
                   <ChangeRow
                     key={item.asset_id}
-                    item={{ ...item, net_assets_delta_krw: item.delta_krw }}
+                    item={item}
                     owner={personLabel(people, item.owner_member_id, item.ownership_kind)}
                   />
                 ))}
@@ -204,6 +209,38 @@ export function LiveComparisonSection({ ownerFilter }: { ownerFilter: OwnerFilte
   );
 }
 
+/**
+ * The server leaves the net change of an item outside the household total empty. Here it is what
+ * its own amounts say, and a loan that got smaller is a gain there too.
+ */
+function withNetChange(item: Item): Item {
+  if (item.included || item.delta_krw === null) return item;
+  const delta = parseKrwBigInt(item.delta_krw);
+  return {
+    ...item,
+    net_assets_delta_krw: (item.kind === "liability" ? -delta : delta).toString(),
+  };
+}
+
+/** Totals of items that are all outside the household total, unknown while no amount is known. */
+function separateTotals(items: Item[]) {
+  const net = (field: "from_amount_krw" | "to_amount_krw") => {
+    const known = items.filter((item) => item[field] !== null);
+    return known.length === 0
+      ? null
+      : known.reduce((total, item) => {
+          const amount = parseKrwBigInt(item[field]);
+          return item.kind === "liability" ? total - amount : total + amount;
+        }, 0n);
+  };
+  const [from, to] = [net("from_amount_krw"), net("to_amount_krw")];
+  return {
+    from: from === null ? null : from.toString(),
+    to: to === null ? null : to.toString(),
+    delta: from === null || to === null ? null : (to - from).toString(),
+  };
+}
+
 function NetChange({
   from,
   to,
@@ -211,6 +248,7 @@ function NetChange({
   toKrw,
   delta,
   percent,
+  note,
 }: {
   from: string;
   to: string;
@@ -218,6 +256,7 @@ function NetChange({
   toKrw: string | null;
   delta: string | null;
   percent: string | null;
+  note: string | null;
 }) {
   return (
     <Section title="순자산 변화" className="pb-4">
@@ -254,6 +293,7 @@ function NetChange({
           </div>
         ))}
       </dl>
+      {note && <p className="mt-2 text-xs text-[var(--text-muted)]">{note}</p>}
     </Section>
   );
 }

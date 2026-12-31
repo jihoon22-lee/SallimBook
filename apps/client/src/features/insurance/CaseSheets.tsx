@@ -11,11 +11,12 @@ import {
 import { BottomSheet } from "../../shared/BottomSheet";
 import { todaySeoul } from "../../shared/format";
 import { OwnerSelect, useHouseholdPeople } from "../../shared/OwnerFilterBar";
+import { SheetLoading } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 import { Choice, ConfirmButton, Field, SheetFooter } from "../../shared/ui";
 import { useWriteMutation } from "../../shared/useWriteMutation";
 import { useAuth } from "../auth/AuthProvider";
-import { ChangedNotice, SheetLoading } from "./parts";
+import { ChangedNotice } from "./parts";
 import { caseOptions, refreshInsurance, useOpened } from "./queries";
 
 type Case = components["schemas"]["CaseResponse"];
@@ -65,7 +66,7 @@ export function CreateCaseSheet({
         }),
       ),
     onSuccess: (created) => {
-      toast("사건을 만들었어요. 영수증을 이어서 적을 수 있어요.");
+      toast("사건을 만들었어요.");
       onCreated(created.id);
       void refreshInsurance(qc);
     },

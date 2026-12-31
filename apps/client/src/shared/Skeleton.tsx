@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import type { UseQueryResult } from "@tanstack/react-query";
+import { errorMessageKo } from "../platform/api";
 import { useOnlineStatus } from "../platform/offlineCache";
 
 export function CardSkeleton({ rows = 3 }: { rows?: number }) {
@@ -42,6 +44,48 @@ export function PageSkeleton() {
       <ListSkeleton />
     </div>
   );
+}
+
+type Read = Pick<UseQueryResult, "data" | "error" | "isError" | "refetch">;
+
+/** A sheet still waiting for its record, or unable to load it. */
+export function SheetLoading({ query }: { query: Read }) {
+  const online = useOnlineStatus();
+  if (query.isError)
+    return (
+      <ErrorBanner message={errorMessageKo(query.error)} onRetry={() => void query.refetch()} />
+    );
+  if (!online) return <p className="py-3 text-[var(--text-muted)]">연결하면 볼 수 있어요.</p>;
+  return (
+    <div className="space-y-4 py-1" role="status" aria-label="불러오는 중">
+      <div className="sb-skeleton h-12" />
+      <div className="sb-skeleton h-12" />
+      <div className="sb-skeleton h-12" />
+    </div>
+  );
+}
+
+/**
+ * Says that part of what is shown here is missing, so that a fact nobody could read never looks
+ * like one that was left empty, and reads that part again.
+ */
+export function MissingParts({ queries }: { queries: Read[] }) {
+  const online = useOnlineStatus();
+  const failed = queries.filter((query) => query.isError);
+  if (failed.length > 0)
+    return (
+      <div className="mb-3">
+        <ErrorBanner
+          message="일부 내용을 불러오지 못했어요."
+          onRetry={() => failed.forEach((query) => void query.refetch())}
+        />
+      </div>
+    );
+  if (!online && queries.some((query) => query.data === undefined))
+    return (
+      <p className="mb-3 text-xs text-[var(--text-muted)]">연결하면 나머지 내용도 볼 수 있어요.</p>
+    );
+  return null;
 }
 
 /** Says what belongs here and offers the way to add it. */

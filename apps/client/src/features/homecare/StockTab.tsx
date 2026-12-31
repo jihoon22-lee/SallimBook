@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Minus, Plus } from "lucide-react";
-import type { LinkTarget } from "../../shared/links";
+import { useLinkedItem, type LinkTarget } from "../../shared/links";
 import { EmptyState, ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
 import { Row, Rows, Section, Status } from "../../shared/ui";
 import { homecareErrorKo, useStockChange } from "./actions";
@@ -13,13 +13,11 @@ import { consumablesOptions, replacementsOptions } from "./queries";
 /** How many of each consumable are left, whichever appliance uses it. */
 export function StockTab({
   target,
-  onFollowed,
   added,
   onAdded,
   onAdd,
 }: {
   target: LinkTarget | null;
-  onFollowed: () => void;
   /** Consumable just added or taken back into use: its row is highlighted. */
   added: string | null;
   onAdded: (consumableId: string) => void;
@@ -31,13 +29,10 @@ export function StockTab({
   const [ended, setEnded] = useState<{ focus: string | null } | null>(null);
 
   const everything = query.data?.items;
-  useEffect(() => {
-    if (!target || !everything) return;
-    onFollowed();
-    if (everything.some((item) => item.id === target.id && item.status === "active"))
-      setOpenId(target.id);
-    else setEnded({ focus: target.id });
-  }, [target, everything, onFollowed]);
+  useLinkedItem(target, [query], {
+    find: (id) => everything?.find((item) => item.id === id),
+    open: ({ id, status }) => (status === "active" ? setOpenId(id) : setEnded({ focus: id })),
+  });
 
   if (!everything) {
     return query.isError ? (

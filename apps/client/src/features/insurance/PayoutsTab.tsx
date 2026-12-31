@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
 import { addKrw, currentMonthSeoul, formatDayKo, todaySeoul } from "../../shared/format";
-import type { LinkTarget } from "../../shared/links";
+import { useLinkedItem, type LinkTarget } from "../../shared/links";
 import { EmptyState, ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
 import { Amount, Row, Rows, Section, SectionColumns } from "../../shared/ui";
 import { PayoutSheet } from "./PayoutSheets";
 import { payoutsOptions } from "./queries";
 
-/** Benefits that arrived, by year. Each opens with its case, claim and account. */
+/** Benefits that arrived and what went back, by year. Each opens with its case and account. */
 export function PayoutsTab({
   target,
   added,
@@ -24,26 +24,19 @@ export function PayoutsTab({
   const [detailId, setDetailId] = useState<string | null>(null);
 
   const items = query.data?.items;
-  const handled = useRef<LinkTarget | null>(null);
-  useEffect(() => {
-    if (!target || !items || handled.current === target) return;
-    handled.current = target;
-    const { id } = target;
-    const payout = items.find((item) => item.id === id || item.cash.id === id);
-    if (payout) {
-      setDetailId(payout.id);
-      return;
-    }
-    // Money that went back to the insurer has an income record of its own, and so does a payout
-    // written since this list was read.
-    apiCall(() =>
-      apiClient.GET("/api/v1/income/{record_id}/insurance-source", {
-        params: { path: { record_id: id } },
-      }),
-    )
-      .then((source) => setDetailId(source.payout_id))
-      .catch(() => undefined);
-  }, [target, items]);
+  useLinkedItem(target, [query], {
+    find: (id) => items?.find((item) => item.id === id || item.cash.id === id)?.id,
+    // Money that went back to the insurer has an income record of its own.
+    lookUp: async (id) => {
+      const source = await apiCall(() =>
+        apiClient.GET("/api/v1/income/{record_id}/insurance-source", {
+          params: { path: { record_id: id } },
+        }),
+      );
+      return source.payout_id;
+    },
+    open: setDetailId,
+  });
 
   if (!items) {
     return query.isError ? (
@@ -54,12 +47,27 @@ export function PayoutsTab({
   }
 
   const today = todaySeoul();
-  const yearOf = (item: (typeof items)[number]) =>
-    (item.cash.occurred_on ?? item.cash.period_month).slice(0, 4);
-  const sorted = [...items].sort((a, b) =>
-    (b.cash.occurred_on ?? "").localeCompare(a.cash.occurred_on ?? ""),
-  );
-  const years = [...new Set(sorted.map(yearOf))];
+  const dayOf = (cash: (typeof items)[number]["cash"]) => cash.occurred_on ?? cash.period_month;
+  const moves = items
+    .flatMap((payout) => [
+      {
+        id: payout.id,
+        payout,
+        on: dayOf(payout.cash),
+        krw: payout.cash.amount_krw,
+        back: false,
+      },
+      // Money can go back in a later year than it came. Lists kept by earlier versions lack it.
+      ...(payout.returns ?? []).map((row) => ({
+        id: row.id,
+        payout,
+        on: row.occurred_on ?? dayOf(payout.cash),
+        krw: `-${row.amount_krw}`,
+        back: true,
+      })),
+    ])
+    .sort((a, b) => b.on.localeCompare(a.on));
+  const years = [...new Set(moves.map((move) => move.on.slice(0, 4)))];
   return (
     <div className="pt-3.5">
       {items.length === 0 ? (
@@ -75,7 +83,7 @@ export function PayoutsTab({
       ) : (
         <SectionColumns>
           {years.map((year) => {
-            const rows = sorted.filter((item) => yearOf(item) === year);
+            const rows = moves.filter((move) => move.on.startsWith(year));
             const title = year === currentMonthSeoul().slice(0, 4) ? "올해" : `${year}년`;
             return (
               <Section
@@ -83,27 +91,29 @@ export function PayoutsTab({
                 title={title}
                 aside={
                   <Amount
-                    krw={addKrw(rows.map((item) => item.cash.amount_krw))}
+                    krw={addKrw(rows.map((move) => move.krw))}
                     className="text-lg font-bold"
                   />
                 }
               >
                 <Rows label={`${title} 받은 보험금`}>
-                  {rows.map((item) => (
+                  {rows.map(({ id, payout, on, krw, back }) => (
                     <Row
-                      key={item.id}
+                      key={id}
                       title={
-                        item.cases?.map((row) => row.title).join(", ") ||
-                        item.insurer_note ||
+                        payout.cases?.map((row) => row.title).join(", ") ||
+                        payout.insurer_note ||
                         "보험금"
                       }
                       sub={[
-                        item.cash.occurred_on && formatDayKo(item.cash.occurred_on, today),
-                        Boolean(item.cases?.length) && item.insurer_note,
+                        formatDayKo(on, today),
+                        back
+                          ? "보험사에 돌려준 돈"
+                          : Boolean(payout.cases?.length) && payout.insurer_note,
                       ]}
-                      amount={<Amount krw={item.cash.amount_krw} />}
-                      focused={item.id === added}
-                      onOpen={() => setDetailId(item.id)}
+                      amount={<Amount krw={krw} />}
+                      focused={id === added}
+                      onOpen={() => setDetailId(payout.id)}
                     />
                   ))}
                 </Rows>

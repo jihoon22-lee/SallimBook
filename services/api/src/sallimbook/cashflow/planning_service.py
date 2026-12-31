@@ -117,18 +117,28 @@ def _write(session, principal, payload, key, *, model, kind, record_id=None, if_
             if kind == "expected"
             else ("member_id", "performance_year", "award_kind")
         )
-        query = select(model.id).where(
+        query = select(model).where(
             model.household_id == principal.household_id,
             *(getattr(model, name) == getattr(payload, name) for name in unique),
         )
         if record_id:
             query = query.where(model.id != record_id)
-        if session.scalar(query) is not None:
+        same = session.scalar(query)
+        if same is not None and same.active:
             raise DomainError(
                 "INCOME_PLANNING_DUPLICATE",
                 "같은 구성원의 수입 항목이 이미 있어요. 기존 항목을 수정해 주세요.",
                 409,
             )
+        if same is not None and row is not None:
+            raise DomainError(
+                "INCOME_PLANNING_DUPLICATE",
+                "전에 지운 항목과 같아요. 이 항목을 지우고 새로 추가하면 다시 쓸 수 있어요.",
+                409,
+            )
+        # One added again after it was deleted continues its earlier record.
+        revived = same is not None
+        row = row or same
         values = payload.model_dump(exclude={"reason"})
         for name, value in values.items():
             if name.endswith("_krw") and value is not None:
@@ -172,15 +182,13 @@ def _write(session, principal, payload, key, *, model, kind, record_id=None, if_
             principal,
             entity_type=f"{kind}_income" if kind == "expected" else "bonus_award",
             entity_id=row.id,
-            action="create" if before is None else "correct",
+            action="create" if before is None or revived else "correct",
             before_version=before,
             after_version=row.version,
             changed_fields=values.keys(),
         )
         session.flush()
-        return IdempotentResult(
-            row.id, "income_planning", row.version, 201 if before is None else 200
-        )
+        return IdempotentResult(row.id, "income_planning", row.version, 200 if record_id else 201)
 
     result = run_idempotent(
         session,

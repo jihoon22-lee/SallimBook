@@ -14,6 +14,7 @@ import {
   formatKrwCompact,
   formatKrwMan,
   formatKrwSigned,
+  formatKrwManWon,
   formatKrwUnits,
   formatMonthKo,
   formatMonthShortKo,
@@ -131,18 +132,18 @@ function NetWorth({ overview }: { overview: Overview }) {
         className="block rounded-[1.125rem] bg-[var(--hero)] px-5 pt-5 pb-4 text-white"
       >
         <span className="text-sm text-white/80">우리 집 순자산</span>
-        <span className="flex items-end justify-between gap-3">
-          <strong className="text-3xl font-bold tracking-tight">
-            <span aria-hidden>
-              {formatKrwMan(holdings.net_assets_krw)}
-              {parseKrwBigInt(holdings.net_assets_krw) === 0n ? "" : " "}원
-            </span>
+        <span className="flex items-end gap-3">
+          <strong className="max-w-full shrink-0 text-3xl font-bold tracking-tight">
+            <span aria-hidden>{formatKrwManWon(holdings.net_assets_krw)}</span>
             <span className="sr-only">{formatKrw(holdings.net_assets_krw)}</span>
           </strong>
-          <Sparkline
-            values={points.map((p) => p.net_assets_krw)}
-            className="mb-1 max-[359px]:hidden"
-          />
+          {/* The chart takes the room the amount leaves, and goes away before it is a speck. */}
+          <span className="@container flex min-w-0 flex-1 justify-end">
+            <Sparkline
+              values={points.map((p) => p.net_assets_krw)}
+              className="mb-1 @max-[3rem]:hidden"
+            />
+          </span>
         </span>
         <dl className="mt-4 flex flex-wrap justify-between gap-x-4 gap-y-1 border-t border-white/20 pt-3 text-sm">
           {figures.map((figure) => (
@@ -199,13 +200,17 @@ function LeftOver() {
   const { month } = useMonth();
   const query = useQuery({ ...overviewOptions(month), placeholderData: keepPreviousData });
   const current = currentMonthSeoul();
-  const plan = query.data?.plan;
+  // The month before bridges a short load. Offline nothing follows it, so it is not shown for this.
+  const waiting = query.isPlaceholderData && query.fetchStatus === "paused";
+  const plan = waiting ? undefined : query.data?.plan;
   const title = `${month === current ? "이번 달" : formatMonthShortKo(month, current)} 남는 돈`;
   if (!plan) {
     return (
       <Section title={title} aside={<MonthStepper />} className="pb-4">
         {query.isError ? (
           <ErrorBanner message={errorMessageKo(query.error)} onRetry={() => void query.refetch()} />
+        ) : query.fetchStatus === "paused" ? (
+          <p className="py-3 text-[var(--text-muted)]">연결하면 이 달 금액을 볼 수 있어요.</p>
         ) : (
           <div className="sb-skeleton h-24" />
         )}
@@ -223,6 +228,13 @@ function LeftOver() {
   const unknown = [
     plan.expected_income_unknown_count > 0 && `수입 ${plan.expected_income_unknown_count}건`,
     plan.planned_unknown_count > 0 && `지출 ${plan.planned_unknown_count}건`,
+  ].filter(Boolean);
+  const notes = [
+    noIncome
+      ? "예상 수입을 등록하면 남는 돈이 보여요."
+      : unknown.length > 0 && `금액을 모르는 ${unknown.join(", ")}은 빼고 계산했어요.`,
+    plan.unconverted_count > 0 &&
+      `며칠마다 내는 ${plan.unconverted_count}건은 한 달 금액이 없어서 뺐어요.`,
   ].filter(Boolean);
 
   return (
@@ -248,7 +260,8 @@ function LeftOver() {
         <FlowLegend parts={parts}>
           {!noIncome && (
             <div className="flex gap-1.5">
-              <dt>예상 수입</dt>
+              {/* Whatever month is chosen, the income is the one expected today. */}
+              <dt>{month === current ? "예상 수입" : "지금 예상 수입"}</dt>
               <dd
                 aria-label={formatKrw(plan.expected_income_known_krw)}
                 className="font-semibold text-[var(--text)] tabular-nums"
@@ -258,12 +271,8 @@ function LeftOver() {
             </div>
           )}
         </FlowLegend>
-        {(noIncome || unknown.length > 0) && (
-          <span className="mt-2 block text-xs text-[var(--text-muted)]">
-            {noIncome
-              ? "예상 수입을 등록하면 남는 돈이 보여요."
-              : `금액을 모르는 ${unknown.join(", ")}은 빼고 계산했어요.`}
-          </span>
+        {notes.length > 0 && (
+          <span className="mt-2 block text-xs text-[var(--text-muted)]">{notes.join(" ")}</span>
         )}
       </Link>
     </Section>

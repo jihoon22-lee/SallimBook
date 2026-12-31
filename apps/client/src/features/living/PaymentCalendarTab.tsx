@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Circle } from "lucide-react";
 import type { components } from "@sallimbook/api-client";
@@ -11,7 +11,7 @@ import {
   formatKrw,
   formatMonthShortKo,
 } from "../../shared/format";
-import type { LinkTarget } from "../../shared/links";
+import { useLinkedItem, type LinkTarget } from "../../shared/links";
 import {
   ownerMatches,
   personLabel,
@@ -19,7 +19,7 @@ import {
   type OwnerFilterValue,
 } from "../../shared/OwnerFilterBar";
 import { usePaidWith } from "../../shared/PaymentMethods";
-import { calendarOptions } from "../../shared/queries";
+import { calendarOptions, expensePlansOptions } from "../../shared/queries";
 import { EmptyState, ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
 import { Amount, DayLead, Row, Rows, Section, SectionColumns } from "../../shared/ui";
 import { ECONOMIC_KO } from "./moneyLabels";
@@ -47,19 +47,21 @@ export function PaymentCalendarTab({
   const { data: people } = useHouseholdPeople();
   const paidWith = usePaidWith();
   const query = useQuery(calendarOptions(month));
+  // A payment opens its plan, which may have nothing to pay in this month.
+  const plans = useQuery(expensePlansOptions);
   const check = usePaidCheck(month);
   const [opened, setOpened] = useState<string | null>(null);
 
   const everything = query.data?.items;
-  const handled = useRef<LinkTarget | null>(null);
-  useEffect(() => {
-    if (!target || !everything || handled.current === target) return;
-    handled.current = target;
-    const item = everything.find((i) => i.rule_id === target.id);
-    if (item && !matches(ownerFilter, item)) onShowEveryone();
-    setOpened(target.id);
-    onOpenPlan(target.id);
-  }, [target, everything, ownerFilter, onShowEveryone, onOpenPlan]);
+  useLinkedItem(target, [query, plans], {
+    find: (id) => plans.data?.items.find((plan) => plan.id === id)?.id,
+    open: (id) => {
+      const item = everything?.find((payment) => payment.rule_id === id);
+      if (item && !matches(ownerFilter, item)) onShowEveryone();
+      setOpened(id);
+      onOpenPlan(id);
+    },
+  });
 
   if (!everything) {
     return query.isError ? (

@@ -135,12 +135,8 @@
     border-color: var(--border);
   }
 
-  h1,
-  h2,
-  h3,
-  p,
-  li,
-  button {
+  /* Korean wraps between words; only a word wider than its box is cut. */
+  body {
     word-break: keep-all;
     overflow-wrap: anywhere;
   }
@@ -494,7 +490,7 @@
   }
 
   /* Under a name the extra touch area grows downwards only, so the name still opens the row. */
-  .sb-row-sub .sb-inline-btn::after {
+  .sb-row-open ~ .sb-row-sub .sb-inline-btn::after {
     inset: -0.125rem -0.75rem -0.75rem;
   }
 }

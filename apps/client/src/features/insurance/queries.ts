@@ -143,17 +143,15 @@ export const claimsOptions = (filter: {
       ),
   });
 
-/** Deposits for one claim. Naming its case too makes each one say how much of it is for the case. */
-export const claimPayoutsOptions = (caseId: string, claimId: string) =>
+/** Deposits for one claim, each with how much of it answers the claim. */
+export const claimPayoutsOptions = (claimId: string) =>
   queryOptions({
     queryKey: ["insurance", "claim-payouts", claimId] as const,
     queryFn: () =>
       allPages((cursor) =>
         apiCall(() =>
           apiClient.GET("/api/v1/insurance/payouts", {
-            params: {
-              query: { case_id: caseId, claim_id: claimId, state: "active", cursor, limit: 100 },
-            },
+            params: { query: { claim_id: claimId, state: "active", cursor, limit: 100 } },
           }),
         ),
       ),

@@ -420,6 +420,46 @@ def test_next_payments_cross_the_year_and_leave_out_the_checked_ones(new_years_e
     assert {(row["rule_id"], row["due_date"]) for row in upcoming["items"]} < due
 
 
+def test_a_plan_paid_every_few_days_shows_its_next_date(new_years_eve):
+    app, actor, _ = new_years_eve
+    with TestClient(app) as client:
+
+        def add(title, anchor, days, **terms):
+            body = plan(
+                title=title,
+                frequency="days",
+                interval_count=days,
+                anchor_date=anchor,
+                due_day=None,
+                effective_from="2025-06-01",
+                **terms,
+            )
+            return create(client, actor, "expense-plans", body)["id"]
+
+        # On December 3rd, 17th and 31st, then January 14th.
+        fortnightly = add("합성 격주 정기권", "2025-12-03", 14)
+        weekly = add("합성 주간 배송", "2025-12-05", 7)
+        paid = add("합성 이미 낸 것", "2025-12-03", 14)
+        add("합성 먼 것", "2025-12-20", 30)
+        response = client.post(
+            f"/api/v1/expense-plans/{paid}/paid-check",
+            headers=headers(actor),
+            json={"month": "2025-12"},
+        )
+        assert response.status_code == 200, response.text
+        upcoming = overview(client, actor, "2025-12")["upcoming_payments"]
+        calendar = client.get(
+            "/api/v1/expense-plans/calendar", params={"month": "2025-12"}, headers=actor.headers
+        ).json()["items"]
+    assert [(row["rule_id"], row["month"], row["due_date"]) for row in upcoming["items"]] == [
+        (fortnightly, "2025-12", "2025-12-31"),
+        (weekly, "2026-01", "2026-01-02"),
+    ]
+    assert upcoming["count"] == 2
+    # The calendar still has one line per plan and month, on its first date.
+    assert {row["title"]: row["due_date"] for row in calendar}["합성 격주 정기권"] == "2025-12-03"
+
+
 def test_what_needs_a_hand_is_ordered_and_counted_once(new_years_eve):
     app, actor, foreign = new_years_eve
     with TestClient(app) as client:

@@ -326,6 +326,7 @@ export function AddConsumableSheet({
             { delta: quantity, kind: "adjustment", reason: "처음 수량" },
           );
         } catch {
+          // It may have been saved although no answer came.
           return { id: created.id, stocked: false };
         }
       }
@@ -337,8 +338,7 @@ export function AddConsumableSheet({
         stocked
           ? `${basics.name.trim()} 추가했어요.`
           : {
-              message:
-                "소모품은 저장했지만 남은 수량은 저장하지 못했어요. 목록에서 다시 적어 주세요.",
+              message: "소모품은 저장했어요. 남은 수량은 목록에서 확인해 주세요.",
               tone: "error",
             },
       );

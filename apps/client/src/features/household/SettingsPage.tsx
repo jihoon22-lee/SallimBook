@@ -50,12 +50,14 @@ const THEMES: Array<{ value: ThemeMode; label: string }> = [
   { value: "light", label: "밝게" },
   { value: "dark", label: "어둡게" },
 ];
-/** The couple first, then the family they look after. */
-/** How long the app stays open after it goes to the background. */
+/** How long the app stays open after it leaves the screen. */
 const GRACE = [
   { value: "60000", label: "1분" },
   { value: "180000", label: "3분" },
   { value: "300000", label: "5분" },
+  { value: "900000", label: "15분" },
+  { value: "1800000", label: "30분" },
+  { value: "3600000", label: "1시간" },
 ];
 
 export function SettingsPage() {
@@ -343,7 +345,7 @@ function LockAndReminders() {
       <Rows label="잠금과 알림">
         <ToggleRow
           title="앱 잠금"
-          sub="다른 앱에 다녀오면 지문이나 얼굴로 다시 열어요. 처음에는 꺼져 있어요."
+          sub="고른 시간 넘게 앱을 보지 않으면 지문이나 얼굴로 다시 열어요."
           checked={Boolean(appLock?.enabled)}
           disabled={lockBusy}
           onChange={(enabled) =>
@@ -351,14 +353,15 @@ function LockAndReminders() {
           }
         />
         {appLock?.enabled && (
-          <li className="flex flex-wrap items-end gap-3 py-3">
-            <Field label="잠기기까지" className="min-w-52 flex-1">
+          <li className="space-y-3 py-3">
+            <Field label="잠기기까지">
               <Choice
                 label="잠기기까지"
                 value={String(appLock.graceMillis)}
                 disabled={lockBusy}
                 onChange={(ms) => void changeLock(() => updateAppLock(true, Number(ms)))}
                 options={GRACE}
+                columns={3}
               />
             </Field>
             <button

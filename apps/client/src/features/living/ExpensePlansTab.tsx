@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { errorMessageKo } from "../../platform/api";
 import { addKrw, formatDayKo, formatKrw, formatKrwPlain, todaySeoul } from "../../shared/format";
-import type { LinkTarget } from "../../shared/links";
+import { useLinkedItem, type LinkTarget } from "../../shared/links";
 import {
   ownerMatches,
   personLabel,
@@ -44,14 +44,14 @@ export function ExpensePlansTab({
   const today = todaySeoul();
 
   const everything = query.data?.items;
-  const handled = useRef<LinkTarget | null>(null);
-  useEffect(() => {
-    if (!target || !everything || handled.current === target) return;
-    handled.current = target;
-    const terms = everything.find((plan) => plan.id === target.id)?.versions.at(-1);
-    if (terms && !matches(ownerFilter, terms)) onShowEveryone();
-    onOpenPlan(target.id);
-  }, [target, everything, ownerFilter, onShowEveryone, onOpenPlan]);
+  useLinkedItem(target, [query], {
+    find: (id) => everything?.find((plan) => plan.id === id),
+    open: (plan) => {
+      const terms = plan.versions.at(-1);
+      if (terms && !matches(ownerFilter, terms)) onShowEveryone();
+      onOpenPlan(plan.id);
+    },
+  });
 
   if (!everything) {
     return query.isError ? (
@@ -116,7 +116,7 @@ export function ExpensePlansTab({
 
   return (
     <div className="space-y-3.5">
-      {mine.length >= SEARCH_FROM && (
+      {(mine.length >= SEARCH_FROM || search !== "") && (
         <input
           type="search"
           aria-label="지출 계획 검색"

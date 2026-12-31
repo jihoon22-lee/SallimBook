@@ -7664,7 +7664,7 @@
             "type": "boolean"
           },
           "mime_type": {
-            "$ref": "#/components/schemas/DocumentMime"
+            "$ref": "#/components/schemas/UploadMime"
           },
           "original_name": {
             "maxLength": 255,
@@ -8958,6 +8958,11 @@
           "cash": {
             "$ref": "#/components/schemas/CashResponse"
           },
+          "claimed": {
+            "description": "취하하지 않은 청구가 이 영수증을 근거로 삼는지. 지급이 끝났다는 뜻은 아니다.",
+            "title": "Claimed",
+            "type": "boolean"
+          },
           "correction_of_id": {
             "anyOf": [
               {
@@ -9059,6 +9064,13 @@
             ],
             "title": "Receipt Reference"
           },
+          "refunded_krw": {
+            "description": "이 영수증에서 환불받은 돈. 취소한 환불은 뺀다.",
+            "maxLength": 20,
+            "pattern": "^(0|[1-9][0-9]{0,19})$",
+            "title": "Refunded Krw",
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -9091,7 +9103,9 @@
           "correction_of_id",
           "correction_reason",
           "cash",
-          "line_count"
+          "line_count",
+          "refunded_krw",
+          "claimed"
         ],
         "title": "ExpenseListItem",
         "type": "object"
@@ -9134,6 +9148,11 @@
           },
           "cash": {
             "$ref": "#/components/schemas/CashResponse"
+          },
+          "claimed": {
+            "description": "취하하지 않은 청구가 이 영수증을 근거로 삼는지. 지급이 끝났다는 뜻은 아니다.",
+            "title": "Claimed",
+            "type": "boolean"
           },
           "correction_of_id": {
             "anyOf": [
@@ -9243,6 +9262,13 @@
             ],
             "title": "Receipt Reference"
           },
+          "refunded_krw": {
+            "description": "이 영수증에서 환불받은 돈. 취소한 환불은 뺀다.",
+            "maxLength": 20,
+            "pattern": "^(0|[1-9][0-9]{0,19})$",
+            "title": "Refunded Krw",
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -9276,6 +9302,8 @@
           "correction_reason",
           "cash",
           "line_count",
+          "refunded_krw",
+          "claimed",
           "lines"
         ],
         "title": "ExpenseResponse",
@@ -14753,6 +14781,20 @@
           "cash": {
             "$ref": "#/components/schemas/CashResponse"
           },
+          "claim_amount_krw": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(0|[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "청구 필터로 조회한 경우 이 청구에 배분된 원수령액",
+            "title": "Claim Amount Krw"
+          },
           "correction_of_id": {
             "anyOf": [
               {
@@ -14806,6 +14848,14 @@
               }
             ],
             "title": "Insurer Note"
+          },
+          "returns": {
+            "description": "이 입금에서 보험사에 돌려준 돈. 취소한 반환은 뺀다.",
+            "items": {
+              "$ref": "#/components/schemas/PayoutReturn"
+            },
+            "title": "Returns",
+            "type": "array"
           },
           "updated_at": {
             "format": "date-time",
@@ -14907,6 +14957,20 @@
           "cash": {
             "$ref": "#/components/schemas/CashResponse"
           },
+          "claim_amount_krw": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(0|[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "청구 필터로 조회한 경우 이 청구에 배분된 원수령액",
+            "title": "Claim Amount Krw"
+          },
           "correction_of_id": {
             "anyOf": [
               {
@@ -14961,6 +15025,14 @@
             ],
             "title": "Insurer Note"
           },
+          "returns": {
+            "description": "이 입금에서 보험사에 돌려준 돈. 취소한 반환은 뺀다.",
+            "items": {
+              "$ref": "#/components/schemas/PayoutReturn"
+            },
+            "title": "Returns",
+            "type": "array"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -14992,6 +15064,40 @@
           "allocations"
         ],
         "title": "PayoutResponse",
+        "type": "object"
+      },
+      "PayoutReturn": {
+        "properties": {
+          "amount_krw": {
+            "maxLength": 20,
+            "pattern": "^(0|[1-9][0-9]{0,19})$",
+            "title": "Amount Krw",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "occurred_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred On"
+          }
+        },
+        "required": [
+          "id",
+          "occurred_on",
+          "amount_krw"
+        ],
+        "title": "PayoutReturn",
         "type": "object"
       },
       "PercentUnavailable": {
@@ -20498,6 +20604,20 @@
         "title": "UpcomingPayments",
         "type": "object"
       },
+      "UploadMime": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/DocumentMime"
+          },
+          {
+            "enum": [
+              "image/heic",
+              "image/heif"
+            ],
+            "type": "string"
+          }
+        ]
+      },
       "VerificationState": {
         "enum": [
           "missing",
@@ -20533,7 +20653,7 @@
   },
   "info": {
     "title": "SallimBook API",
-    "version": "2.1.2"
+    "version": "2.2.0"
   },
   "openapi": "3.1.0",
   "paths": {

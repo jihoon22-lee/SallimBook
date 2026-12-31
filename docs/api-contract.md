@@ -72,7 +72,8 @@
 
 - `GET /api/v1/insurance/cases/{case_id}/workspace`는 사건·정산과 진료 노드·비용·청구·지급의 첫 페이지를 함께 반환한다. 각 목록의 나머지는 기존 개별 API로 이어서 조회한다. 사건 목록의 `follow_up`은 청구 미연결, 서류 보완, 접수·심사, 결정액과 지급액의 차이, 반환액을 구분한다.
 - 청구 생성에도 새 클라이언트는 멱등키를 보낸다. 지급·정정 등의 금전 이벤트는 원본을 가리키는 ID와 버전을 반환한다. 배분·명세 확인에는 해당 상세 조회를 사용한다.
-- 사건별 지급은 `case_amount_krw`로 해당 사건 배분액을 표시하고 원입금과 구분한다. 목록과 상세의 `cases`에는 입금을 배분한 사건의 ID와 이름을 한 번씩 담는다. 청구 없는 수령도 실손·정액으로 배분할 수 있다. 상세 정정 전에 원본의 명세, 영수증 참조, 부담액과 결제수단을 읽어 유지한다.
+- 의료비의 `refunded_krw`는 그 영수증에서 환불받은 돈이고, `claimed`는 취하하지 않은 청구가 그 영수증을 근거로 삼는지다. 지급이 끝났다는 뜻은 아니다. 사건 목록의 청구 미연결 건수도 취하한 청구를 빼고 센다.
+- 사건으로 조회한 지급은 `case_amount_krw`에 그 사건의 배분액을, 청구로 조회한 지급은 `claim_amount_krw`에 그 청구의 배분액을 담아 원입금과 구분한다. `returns`는 보험사에 돌려준 돈의 ID·날짜·금액이며 취소한 반환은 뺀다. 목록과 상세의 `cases`에는 입금을 배분한 사건의 ID와 이름을 한 번씩 담는다. 청구 없는 수령도 실손·정액으로 배분할 수 있다. 상세 정정 전에 원본의 명세, 영수증 참조, 부담액과 결제수단을 읽어 유지한다.
 - `POST /api/v1/insurance/medical-expenses/{resource_id}/refunds`는 비용 환불, `POST /api/v1/insurance/payouts/{resource_id}/returns`는 보험사 반환이다. 서로 다른 사건에 배분한 지급은 반환 대상 배분을 지정한다. 보험료 연결은 `/insurance/policies/{policy_id}/premium-links`에서 관리한다.
 
 ### 가전 · 소모품 · 첨부 문서 · 내보내기 · 활동
@@ -82,7 +83,7 @@
 - `GET / POST /api/v1/appliance-consumables`, `POST /api/v1/appliance-consumables/{id}/replacements`, `POST .../cancel`
 - `GET / POST /api/v1/consumable-orders`, `POST /api/v1/consumable-orders/{id}/{submit,receive,cancel}`
 - `GET / POST /api/v1/documents`, `PUT /api/v1/documents/{id}/content` (PDF 50 MiB / 이미지 15 MiB), `GET /api/v1/documents/{id}/download`, `POST /api/v1/documents/{id}/delete`
-- 첨부 요청의 바이트 수와 SHA-256은 업로드 원본 기준이다. 이미지 저장 완료 뒤 조회하는 `size_bytes`와 `checksum_sha256`은 메타데이터를 제거하고 재인코딩한 파일 기준이다. PDF는 원본 값이 유지된다. 용량 예약과 저장 완료 규칙은 [DB 모델](data-model.md)에 정리했다.
+- 첨부 요청의 바이트 수와 SHA-256은 업로드 원본 기준이다. 이미지 저장 완료 뒤 조회하는 `size_bytes`와 `checksum_sha256`은 메타데이터를 제거하고 재인코딩한 파일 기준이다. PDF는 원본 값이 유지된다. `mime_type`에 `image/heic`·`image/heif`를 보내면 `image/jpeg`로 저장한다. `original_name`의 확장자는 저장 형식에 맞춰 바꾸거나 붙인다. 열 때 비밀번호가 필요한 PDF는 `DOCUMENT_PASSWORD_REQUIRED`, 스크립트가 든 PDF는 `DOCUMENT_MALWARE`, 읽지 못한 PDF와 사진은 `DOCUMENT_UNSAFE`와 `DOCUMENT_IMAGE_UNSUPPORTED`(모두 422)로 거부한다. 용량 예약과 저장 완료 규칙은 [DB 모델](data-model.md)에 정리했다.
 - `POST /api/v1/exports` (JSON/CSV/ZIP), `GET /api/v1/activity-events`, `GET /api/v1/audit-events`
 - `activity-events`는 한 번의 저장을 한 줄로 돌려준다. `target_name`은 지금 이름, `target_path`는 그 기록을 보여 주는 화면(없으면 `null`), `related_count`는 같은 저장에서 같은 종류·같은 동작으로 바뀐 다른 기록 수다. 첨부는 저장이 끝난 파일과 그 삭제만 나오며 연결된 항목의 화면을 연다. 커서는 저장 단위로 이어진다. 홈의 `recent_activity`는 이 목록의 맨 위 5줄이고, `audit-events`는 모든 이벤트를 하나씩 돌려준다.
 

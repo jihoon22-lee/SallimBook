@@ -13,7 +13,7 @@ import {
 import { planAnchor } from "../../shared/household";
 import { OwnerSelect, useHouseholdPeople } from "../../shared/OwnerFilterBar";
 import { paymentFields, PaymentMethodSelect, paymentSelection } from "../../shared/PaymentMethods";
-import { allAssetsOptions, expensePlansOptions } from "../../shared/queries";
+import { allAssetsOptions, calendarOptions, expensePlansOptions } from "../../shared/queries";
 import { useToast } from "../../shared/ToastProvider";
 import { Choice, ConfirmButton, Field, MoneyInput, SheetFooter } from "../../shared/ui";
 import { useWriteMutation } from "../../shared/useWriteMutation";
@@ -187,6 +187,11 @@ export function EditExpensePlanSheet({
   const latest = plan.versions.at(-1);
   const [draft, setDraft] = useState(() => (latest ? draftOf(latest) : emptyDraft()));
   const today = todaySeoul();
+  // Ended from today on, a payment of today would leave the calendar although it was made.
+  const calendar = useQuery(calendarOptions(today.slice(0, 7)));
+  const paidToday = calendar.data?.items.some(
+    (item) => item.rule_id === plan.id && item.checked && item.due_date === today,
+  );
   const effectiveFrom =
     latest && latest.effective_from >= today
       ? latest.tracking_mode === "scheduled"
@@ -248,11 +253,18 @@ export function EditExpensePlanSheet({
       apiCall(() =>
         apiClient.POST("/api/v1/expense-plans/{plan_id}/end", {
           params: headers(),
-          body: { effective_on: today, reason: "지출 계획 종료" },
+          body: {
+            effective_on: paidToday ? addDaysIso(today, 1) : today,
+            reason: "지출 계획 종료",
+          },
         }),
       ),
     onSuccess: () => {
-      toast("지출 계획을 종료했어요. 지난 납부 기록은 남아 있어요.");
+      toast(
+        paidToday
+          ? "오늘 낸 것까지 남기고 종료했어요. 목록에서는 내일 빠져요."
+          : "지출 계획을 종료했어요. 지난 납부 기록은 남아 있어요.",
+      );
       onRemoved();
     },
     onError,
@@ -291,12 +303,7 @@ export function EditExpensePlanSheet({
           saveMutation.mutate();
         }}
       >
-        <PlanFields
-          prefix="eep"
-          draft={draft}
-          onChange={setDraft}
-          kept={draft.frequency === latest.frequency ? latest : undefined}
-        />
+        <PlanFields prefix="eep" draft={draft} onChange={setDraft} original={latest} />
         <p className="sb-hint mt-3">
           {effectiveFrom === today
             ? "오늘부터 바뀐 내용으로 계산하고, 지난 기록은 그대로 둬요."
@@ -306,7 +313,7 @@ export function EditExpensePlanSheet({
       <div className="mt-3 -ml-2.5 flex flex-wrap border-t border-[var(--border)] pt-2 pl-2.5">
         <ConfirmButton
           label="종료"
-          confirmLabel="오늘부터 종료"
+          confirmLabel={paidToday ? "내일부터 종료" : "오늘부터 종료"}
           tone="neutral"
           pending={endMutation.isPending}
           disabled={busy}
@@ -329,13 +336,13 @@ function PlanFields({
   prefix,
   draft,
   onChange,
-  kept,
+  original,
 }: {
   prefix: string;
   draft: Draft;
   onChange: (next: Draft) => void;
-  /** Terms whose interval of several months or years stays as it is. */
-  kept?: Terms;
+  /** Terms being changed. Their interval stays as it is while the kind of interval does. */
+  original?: Terms;
 }) {
   const { data: people } = useHouseholdPeople();
   const plans = useQuery(expensePlansOptions);
@@ -347,6 +354,7 @@ function PlanFields({
   const loans = (assets.data?.items ?? []).filter(
     (asset) => asset.kind === "liability" && (!asset.ended_on || asset.id === draft.loanId),
   );
+  const kept = original?.frequency === draft.frequency ? original : undefined;
   const longer = kept && kept.frequency !== "days" && kept.interval_count > 1;
   return (
     <div className="space-y-4">
@@ -380,9 +388,13 @@ function PlanFields({
             <select
               id={`${prefix}-freq`}
               value={draft.frequency}
-              onChange={(e) =>
-                set({ frequency: e.target.value as Draft["frequency"], interval: "1" })
-              }
+              onChange={(e) => {
+                const frequency = e.target.value as Draft["frequency"];
+                set({
+                  frequency,
+                  interval: String(original?.frequency === frequency ? original.interval_count : 1),
+                });
+              }}
               className="sb-input"
             >
               <option value="monthly">{FREQUENCY_KO.monthly}</option>

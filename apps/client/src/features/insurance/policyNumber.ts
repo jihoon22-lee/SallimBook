@@ -1,16 +1,15 @@
 import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
 import { nativeAuth } from "../../platform/nativeAuth";
 import { useToast } from "../../shared/ToastProvider";
-import type { Revealed } from "../auth/useReveal";
 
 /** The only call that returns a full policy number. The server records who opened it. */
-export async function loadPolicyNumber(policyId: string): Promise<Revealed<string>> {
+export async function loadPolicyNumber(policyId: string): Promise<string> {
   const res = await apiCall(() =>
     apiClient.POST("/api/v1/insurance/policies/{policy_id}/reveal", {
       params: { path: { policy_id: policyId } },
     }),
   );
-  return { value: res.policy_number, seconds: Math.max(5, res.display_for_seconds) };
+  return res.policy_number;
 }
 
 /** Last digits kept for recognition. Lists never hold the full number. */
@@ -22,7 +21,7 @@ export function useCopyPolicyNumber() {
   const { toast } = useToast();
   return async (policyId: string, name: string, shown?: string | null) => {
     try {
-      const number = shown ?? (await loadPolicyNumber(policyId)).value;
+      const number = shown ?? (await loadPolicyNumber(policyId));
       const copied = await nativeAuth.copySensitiveText(number, `${name} 증권번호`);
       toast(
         copied

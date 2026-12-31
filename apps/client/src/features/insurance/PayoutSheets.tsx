@@ -12,7 +12,7 @@ import {
   paymentSelection,
   usePaidWith,
 } from "../../shared/PaymentMethods";
-import { ErrorBanner } from "../../shared/Skeleton";
+import { MissingParts, SheetLoading } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 import {
   Amount,
@@ -28,7 +28,8 @@ import {
 } from "../../shared/ui";
 import { useWriteMutation } from "../../shared/useWriteMutation";
 import { awaitsPayment, BENEFIT_KO, expectedKrw, type BenefitType } from "./caseLabels";
-import { ChangedNotice, Notice, SheetLoading, SheetSection } from "./parts";
+import { CreateCaseSheet } from "./CaseSheets";
+import { ChangedNotice, Notice, SheetSection } from "./parts";
 import {
   casesOptions,
   claimsOptions,
@@ -117,8 +118,7 @@ function usePayoutDraft(draft: Draft, known?: Claim) {
       total > 0n &&
       total === shared &&
       shares.every((row) => row.caseId && parseKrwBigInt(row.amount) > 0n && !row.undecided),
-    error: lists.find((list) => list.isError)?.error,
-    retry: () => lists.forEach((list) => list.isError && void list.refetch()),
+    lists,
     body: {
       amount_krw: amount,
       occurred_on: draft.on,
@@ -158,6 +158,7 @@ export function RecordPayoutSheet({
       newShare({ caseId, claimId: claim?.id ?? null, policyId: claim?.policy_id ?? undefined }),
     ],
   }));
+  const [newCase, setNewCase] = useState<string | null>(null);
   const form = usePayoutDraft(draft, claim);
   const mutation = useWriteMutation({
     mutationFn: () =>
@@ -176,36 +177,71 @@ export function RecordPayoutSheet({
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
   return (
-    <BottomSheet
+    <>
+      <BottomSheet
+        open
+        onClose={onClose}
+        title="받은 보험금 추가"
+        footer={
+          <SheetFooter
+            formId="payout-create"
+            submitLabel="저장"
+            pending={mutation.isPending}
+            disabled={mutation.disabled || !form.ready}
+          />
+        }
+      >
+        <form
+          id="payout-create"
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (form.ready) mutation.mutate();
+          }}
+        >
+          <PayoutFields
+            prefix="po"
+            draft={draft}
+            form={form}
+            onChange={setDraft}
+            onNewCase={setNewCase}
+            fixedCase={Boolean(caseId)}
+          />
+        </form>
+      </BottomSheet>
+      <NewCaseSheet share={newCase} onChange={setDraft} onClose={() => setNewCase(null)} />
+    </>
+  );
+}
+
+const withShare = (draft: Draft, key: string, patch: Partial<Share>): Draft => ({
+  ...draft,
+  shares: draft.shares.map((row) => (row.key === key ? { ...row, ...patch } : row)),
+});
+/** The claim and the policy belong to the case, so another case starts without them. */
+const ofCase = (caseId: string): Partial<Share> => ({ caseId, claimId: null, policyId: "" });
+
+/** Writes down a case that is not in the list yet, and picks it for the part that asked for it. */
+function NewCaseSheet({
+  share,
+  onChange,
+  onClose,
+}: {
+  /** The part of the deposit that needs the case. */
+  share: string | null;
+  onChange: (update: (draft: Draft) => Draft) => void;
+  onClose: () => void;
+}) {
+  if (share === null) return null;
+  return (
+    <CreateCaseSheet
       open
       onClose={onClose}
-      title="받은 보험금 추가"
-      footer={
-        <SheetFooter
-          formId="payout-create"
-          submitLabel="저장"
-          pending={mutation.isPending}
-          disabled={mutation.disabled || !form.ready}
-        />
-      }
-    >
-      <form
-        id="payout-create"
-        className="space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (form.ready) mutation.mutate();
-        }}
-      >
-        <PayoutFields
-          prefix="po"
-          draft={draft}
-          form={form}
-          onChange={setDraft}
-          fixedCase={Boolean(caseId)}
-        />
-      </form>
-    </BottomSheet>
+      onCreated={(caseId) => {
+        onChange((draft) => withShare(draft, share, ofCase(caseId)));
+        onClose();
+      }}
+    />
   );
 }
 
@@ -214,22 +250,24 @@ function PayoutFields({
   draft,
   form,
   onChange,
+  onNewCase,
   fixedCase = false,
 }: {
   prefix: string;
   draft: Draft;
   form: ReturnType<typeof usePayoutDraft>;
   onChange: (next: Draft) => void;
+  /** Asks for a case that is not in the list, for one part of the deposit. */
+  onNewCase: (share: string) => void;
   /** Opened from a case, which needs no choosing while the deposit is not split. */
   fixedCase?: boolean;
 }) {
   const split = draft.shares.length > 1;
   const askCase = split || !fixedCase;
   const cases = useQuery({ ...casesOptions, enabled: askCase });
+  const policies = useQuery(policiesOptions);
   const set = (patch: Partial<Draft>) => onChange({ ...draft, ...patch });
-  const setShare = (key: string, patch: Partial<Share>) =>
-    set({ shares: draft.shares.map((row) => (row.key === key ? { ...row, ...patch } : row)) });
-  const error = form.error ?? cases.error;
+  const setShare = (key: string, patch: Partial<Share>) => onChange(withShare(draft, key, patch));
   return (
     <>
       <div className="grid grid-cols-2 gap-3">
@@ -266,15 +304,7 @@ function PayoutFields({
         value={draft.account}
         onChange={(account) => set({ account })}
       />
-      {error && (
-        <ErrorBanner
-          message={errorMessageKo(error)}
-          onRetry={() => {
-            form.retry();
-            if (cases.isError) void cases.refetch();
-          }}
-        />
-      )}
+      <MissingParts queries={[...form.lists, ...(askCase ? [cases] : []), policies]} />
       {form.shares.map((share, index) => (
         <fieldset
           key={share.key}
@@ -288,7 +318,8 @@ function PayoutFields({
               id={`${prefix}-case-${index}`}
               cases={cases.data?.items ?? []}
               value={share.caseId}
-              onChange={(caseId) => setShare(share.key, { caseId, claimId: null, policyId: "" })}
+              onChange={(caseId) => setShare(share.key, ofCase(caseId))}
+              onNew={() => onNewCase(share.key)}
             />
           )}
           {split && (
@@ -304,6 +335,7 @@ function PayoutFields({
           <SourceFields
             id={`${prefix}-from-${index}`}
             share={share}
+            policies={policies.data?.items ?? []}
             onChange={(patch) => setShare(share.key, patch)}
           />
           {split && (
@@ -369,11 +401,13 @@ function CaseSelect({
   cases,
   value,
   onChange,
+  onNew,
 }: {
   id: string;
   cases: Schema["CaseListItem"][];
   value: string;
   onChange: (caseId: string) => void;
+  onNew: () => void;
 }) {
   const { data: people } = useHouseholdPeople();
   const today = todaySeoul();
@@ -392,6 +426,10 @@ function CaseSelect({
         className="sb-input"
       >
         <option value="">사건을 골라 주세요</option>
+        {value && !cases.some((row) => row.id === value) && (
+          // The list may still be on its way, as it is right after the case was added.
+          <option value={value}>고른 사건</option>
+        )}
         {groups.map((group) => (
           <optgroup key={group.label} label={group.label}>
             {group.items.map((row) => (
@@ -403,6 +441,9 @@ function CaseSelect({
           </optgroup>
         ))}
       </select>
+      <button type="button" className="sb-btn-ghost -mb-2 -ml-2.5" onClick={onNew}>
+        목록에 없는 사건 추가
+      </button>
     </Field>
   );
 }
@@ -411,13 +452,14 @@ function CaseSelect({
 function SourceFields({
   id,
   share,
+  policies,
   onChange,
 }: {
   id: string;
   share: ReturnType<typeof usePayoutDraft>["shares"][number];
+  policies: Schema["PolicyResponse"][];
   onChange: (patch: Partial<Share>) => void;
 }) {
-  const policies = useQuery(policiesOptions).data?.items ?? [];
   const nameOf = (policyId: string) =>
     policies.find((policy) => policy.id === policyId)?.product_name ?? "보험";
   const today = todaySeoul();
@@ -542,7 +584,7 @@ function PayoutDetail({
 }: PayoutProps & { onOver: (kind: "edit" | "return" | "returned", payout: Payout) => void }) {
   const { query, latest } = useLatest(payoutOptions(payoutId));
   const returns = useLatest(returnsOptions(payoutId));
-  const policies = useQuery(policiesOptions).data?.items;
+  const policies = useQuery(policiesOptions);
   const paidWith = usePaidWith();
   const payout = query.data;
   const today = todaySeoul();
@@ -562,7 +604,7 @@ function PayoutDetail({
   const ready = Boolean(latest && returns.latest);
   const titleOf = (id: string) => payout.cases?.find((row) => row.id === id)?.title ?? "보험 사건";
   const policyName = (id: string | null | undefined) =>
-    id && (policies?.find((row) => row.id === id)?.product_name ?? "보험 계약");
+    id && (policies.data?.items.find((row) => row.id === id)?.product_name ?? "보험 계약");
   return (
     <BottomSheet
       open
@@ -579,6 +621,7 @@ function PayoutDetail({
         </button>
       }
     >
+      <MissingParts queries={[query, returns.query, policies]} />
       {payout.cash.occurred_on && (
         <p className="text-xs text-[var(--text-muted)]">
           {formatDayKo(payout.cash.occurred_on, today)}에 받았어요
@@ -693,6 +736,7 @@ function EditPayoutSheet({
       }),
     ),
   }));
+  const [newCase, setNewCase] = useState<string | null>(null);
   const form = usePayoutDraft(draft);
   const params = () => ({
     path: { resource_id: opened.id },
@@ -732,42 +776,51 @@ function EditPayoutSheet({
   const outdated = changed && !save.isPending && !save.isSuccess;
   const busy = save.disabled || remove.disabled || outdated;
   return (
-    <BottomSheet
-      open
-      onClose={onClose}
-      title="받은 보험금 수정"
-      footer={
-        <SheetFooter
-          formId="payout-edit"
-          submitLabel="저장"
-          pending={save.isPending}
-          disabled={busy || !form.ready}
-        />
-      }
-    >
-      <form
-        id="payout-edit"
-        className="space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (form.ready) save.mutate();
-        }}
-      >
-        {outdated && <ChangedNotice what="받은 보험금이" />}
-        <PayoutFields prefix="epo" draft={draft} form={form} onChange={setDraft} />
-      </form>
-      <div className="mt-3 border-t border-[var(--border)] pt-2">
-        <div className="-ml-2.5 flex flex-wrap">
-          <ConfirmButton
-            label="삭제"
-            confirmLabel="정말 삭제"
-            pendingLabel="삭제 중..."
-            pending={remove.isPending}
-            disabled={busy}
-            onConfirm={() => remove.mutate()}
+    <>
+      <BottomSheet
+        open
+        onClose={onClose}
+        title="받은 보험금 수정"
+        footer={
+          <SheetFooter
+            formId="payout-edit"
+            submitLabel="저장"
+            pending={save.isPending}
+            disabled={busy || !form.ready}
           />
+        }
+      >
+        <form
+          id="payout-edit"
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (form.ready) save.mutate();
+          }}
+        >
+          {outdated && <ChangedNotice what="받은 보험금이" />}
+          <PayoutFields
+            prefix="epo"
+            draft={draft}
+            form={form}
+            onChange={setDraft}
+            onNewCase={setNewCase}
+          />
+        </form>
+        <div className="mt-3 border-t border-[var(--border)] pt-2">
+          <div className="-ml-2.5 flex flex-wrap">
+            <ConfirmButton
+              label="삭제"
+              confirmLabel="정말 삭제"
+              pendingLabel="삭제 중..."
+              pending={remove.isPending}
+              disabled={busy}
+              onConfirm={() => remove.mutate()}
+            />
+          </div>
         </div>
-      </div>
-    </BottomSheet>
+      </BottomSheet>
+      <NewCaseSheet share={newCase} onChange={setDraft} onClose={() => setNewCase(null)} />
+    </>
   );
 }

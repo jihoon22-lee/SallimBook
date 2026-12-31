@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Plus } from "lucide-react";
 import { useLinkTarget } from "../../shared/links";
@@ -29,23 +29,17 @@ export function InsurancePage() {
   const [added, setAdded] = useState<string | null>(null);
 
   /** What is shown stays in the address, so coming back from a case shows the same list. */
-  const setParam = useCallback(
-    (name: string, value: string | null) =>
-      setParams(
-        (previous) => {
-          const next = new URLSearchParams(previous);
-          if (value === null) next.delete(name);
-          else next.set(name, value);
-          return next;
-        },
-        { replace: true },
-      ),
-    [setParams],
-  );
-  const setWho = useCallback(
-    (next: OwnerFilterValue) => setParam("who", next === "all" ? null : next),
-    [setParam],
-  );
+  const setParam = (name: string, value: string | null) =>
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (value === null) next.delete(name);
+        else next.set(name, value);
+        return next;
+      },
+      { replace: true },
+    );
+  const setWho = (next: OwnerFilterValue) => setParam("who", next === "all" ? null : next);
   const openTab = (next: InsTab) => setParam("tab", next === "cases" ? null : next);
   const add = () => setAdding(true);
   const close = () => setAdding(false);

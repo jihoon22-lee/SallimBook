@@ -34,52 +34,52 @@
       "git_sha1": "ce260d3ff73739a414ffc2015c4570c638237d7b"
     },
     "CHANGELOG.md": {
-      "sha256": "227c20e12f05fc3beb69aff5741bcea007bfda4364f2dc3ddf71ceeb43301e3a",
-      "git_sha1": "347f22c5a87dba1414db0ea617d7bd7d480e9994"
+      "sha256": "cc29a319a88fe5bfeb6dcb33aa116d1a1247645ee7baeb2101e9efbc7a61efa1",
+      "git_sha1": "878e79a05d648753615958606d63172ad3d2ca94"
     },
     "CONTRIBUTING.md": {
       "sha256": "acc150b1986b3760e780c8fe98ee4477603d718e0ccce5b6be6950b236b6f4db",
       "git_sha1": "e9a38f5ee6fed120d1a0d0ae69eb9e6084fcc510"
     },
     "README.md": {
-      "sha256": "2099b1dba4ea76659ed8f74f775677e65ca1005317fefb58f0736989c8b41fa6",
-      "git_sha1": "31ae239002638d8c6c53b2b628a3876961d809a4"
+      "sha256": "1a48d6160a31a45091658078ba76807d8f9e197bb45f4825017a1f43f23be1a7",
+      "git_sha1": "b98df7e2e0745d9b4e27c63fcaaeea7649afa99b"
     },
     "SECURITY.md": {
       "sha256": "2422e17adb037d5bd8474b5ec18d2905165e218c385ba20f4297d69d46ad019d",
       "git_sha1": "524616e78b08623228b8dddca03e56e075349441"
     },
     "docs/product-requirements.md": {
-      "sha256": "d5911ad2f2fc81caae0b05029a397ddaae295659608369455f1cc74f15f36389",
-      "git_sha1": "f4d39f31b0c415ef7dd7ef78bcb233c71a90ff82"
+      "sha256": "114d30f6401775ee5bc6d972396ee7c111c2b5d91ec91de3830061f517a3cbcf",
+      "git_sha1": "c9ea3911011be328021840d96aca76be41c9128e"
     },
     "docs/architecture.md": {
-      "sha256": "d8a4d9da8d921ba562ce7322a12a6edc9c955d4e6911aa53ac1bf7e5cafb6026",
-      "git_sha1": "0dbec93b32ec25dfaea04e8227f4516fd3fcd651"
+      "sha256": "7b0abdcfbb192797c5eaa2ccd5d3cf8ab11cefb97e6a6988af785ffb5841fd97",
+      "git_sha1": "57de0a1720011421641e11b00210e41feb6d06ab"
     },
     "docs/domain-and-calculation-rules.md": {
-      "sha256": "255f22a350cbc07444415564684df9790f8a9b66b9aed552c9a21f5e3981573d",
-      "git_sha1": "df269b81720badbfd6537ee89abfc9da8d23dab6"
+      "sha256": "0013200217eb200667557775972b765b637b8f946cf8a91e89253176c4e85839",
+      "git_sha1": "5f22c08b615377eee8ad266b6cacab0559efe8f3"
     },
     "docs/data-model.md": {
-      "sha256": "f7f9483c4ca9e800e36dcf95b02a62f56b3b2bf5b57d0459d5248d6a323b3f35",
-      "git_sha1": "1607e496bdc3aeecfffd62a560cbe6436449ed43"
+      "sha256": "b309698ea6fb1c7d42ffc3e4c486cd4dfff6a73447d5e13b7e23aa0044af7a8b",
+      "git_sha1": "bab1a57b3dad2ea9d52d40904f97319468f57b51"
     },
     "docs/api-contract.md": {
-      "sha256": "b0d3a369232b79ef2d1ec51e95ba327954af693282bf0f0b0f72a7c825adc6d9",
-      "git_sha1": "a8a0acb2339c1e6dbc7e85a33b2181389275c966"
+      "sha256": "2915a6fe326965182e2b13092ec0e3090b722d67b3bba031799394450e8a1be3",
+      "git_sha1": "a5f7c835e1d3524ce1263ba6ab5e0c390a5ada27"
     },
     "docs/screen-specifications.md": {
-      "sha256": "52ee7ccbd874a62f36271c32493660d7299245bcbed0b09327a0be4bbb30d658",
-      "git_sha1": "35f3dc6ba9c09a7e1fc819dd7d9aaca49694512e"
+      "sha256": "79459610b50b98832af5c928f1debc16be6dd9bac48631b432c5250759d6eaa2",
+      "git_sha1": "7e86fdcbbb744571071d994e752cf92f80cad95c"
     },
     "docs/security-authentication.md": {
-      "sha256": "3958dcab48f20fe7328755dc64234f2f23c300f6bdd30e1e4d35765da2d5fa0e",
-      "git_sha1": "0f2bbbc9a484be3a759ebf552c22230005dcfbd5"
+      "sha256": "8650df36a5da3e03854e4ae08317d5c71b6793ee3a7fe346afccf1cf10bcc853",
+      "git_sha1": "991fc98383e0ce4c40cca3ccf220ec00aa9a25fd"
     },
     "docs/insurance-workflows.md": {
-      "sha256": "a94dda836937c3311aad23aa4cedf366490aabe2605cc2f54ea23d17f6f614dd",
-      "git_sha1": "0c544f82cdc2e88335aab71f4f0aed0f6db32bfd"
+      "sha256": "02e584554ef499bd0343662907b2da48bf4bf2d1d378b810f564deef27d518da",
+      "git_sha1": "bf5cce575b45978b09b5a26c26925d9471951682"
     },
     "docs/development-environment.md": {
       "sha256": "331c3235c26ca9811b8be6a105d000c9bcdda5935311ec1b66aa9dbdb7fd0984",
@@ -98,12 +98,12 @@
       "git_sha1": "d37af19cd11e7f79082b74edc62b8d2dff518b95"
     },
     "docs/decisions-risks-open-items.md": {
-      "sha256": "0af2c097452fe9ea0b8076e464bbc71c3e9787d75b34b2ff31d2002c0500e6f1",
-      "git_sha1": "ef012269cc1891ba65bc869badbf5efed032294b"
+      "sha256": "843c729edfff66b0dce4f1d8cbf09481945a8857aedd660389feacf593b1028d",
+      "git_sha1": "2d3e4c5507a2ad53e9efdc6aab8b0a6f37c20bf4"
     },
     "docs/design-system.md": {
-      "sha256": "667cc201bb06233f006cf8b4813480ebd7ae3f378083e10e028ec74712a23f39",
-      "git_sha1": "300165d12f7a5e4d572b856969167f307b964ddf"
+      "sha256": "d08ca7c7e03e4452625234568a28dd40567c3d3c9fb79bcc876f5f86c4cfac1a",
+      "git_sha1": "a6b4d032689f2d51e2d062a53bef0b33d554d8b8"
     },
     "docs/future-integrations.md": {
       "sha256": "9efb2233e7edebb057fe8c4ba6e557c86ba34d8085eb43998ac471f9adbf9689",
@@ -114,16 +114,16 @@
       "git_sha1": "8d85b0041b74f1df30d634b0e550a5003979f692"
     },
     "docs/requirements-traceability.md": {
-      "sha256": "eec1abadc6027403c4e7cb01a44d04eaa73caf8b7325c4094ebcdd028bf57265",
-      "git_sha1": "3899c02d13c418bf0b125bd0ab774adf7e45b86e"
+      "sha256": "743985aacee67fb0fb5a457fca6c0975c38581087b7acafcb51ef34475246eda",
+      "git_sha1": "ad747ca4cf7057859658572ce1e7b350b27cb741"
     },
     "docs/native-bridge-contract.md": {
-      "sha256": "bd0443f033844549ddcbe99ce7e4c33d8d7f6b60472999e5319f710aaa4fda86",
-      "git_sha1": "672c1d3f5fa20daa03ad8f8b846c8f0b8ee37587"
+      "sha256": "b2ff8eb619d9cfbc3350a9d0665a55e80d70c381f4cacb5de5299dc32b982322",
+      "git_sha1": "14beeeb21d925e03f97fb1bd226cdc6600e1f42e"
     },
     "docs/README.md": {
-      "sha256": "adcb0539a873fe53bd7635eff8c0730333fd7bbfc2d65470b3774c6f840819fb",
-      "git_sha1": "3e0f30ba4064a34d8e863f8e00355ef3dd897267"
+      "sha256": "4bb969b9b56352953a7d9ca20a284cbcd09679c335681b3668450d7c57b22898",
+      "git_sha1": "5cd7ef1b4ecd75e912dd75a9891ab79da6750605"
     },
     "docs/adr/android-web-shared-ui.md": {
       "sha256": "a6127f75b2d8884ce6f5aaf993802f4b7ff3db7f9d9e22a73516d0067fc307a9",
@@ -214,8 +214,8 @@
       "git_sha1": "e6d820e88ae172899065951290755305c5d6cf4a"
     },
     "docs/operations-runbook.md": {
-      "sha256": "1f96adf78159dfc0d6be25f5452a669753b6ec851710f475ecfc831adc347e61",
-      "git_sha1": "99ed7817a646e3a9d6e7b907f3079afa3eaed92c"
+      "sha256": "c2f493abb2528bfb0e5838616c6414163ac1f38107d1ef49ae35627b214f1ae8",
+      "git_sha1": "61f79cb311bca2e705edcb2f73bb0cd7b2525beb"
     },
     "docs/adr/client-implementation-and-tests.md": {
       "sha256": "6794f33ebc8fe035dad195b2eb4b840e39d55039b2c16f763873959f00e65c2a",
@@ -226,12 +226,12 @@
       "git_sha1": "a0fd17c419450e649c476748e96032b2e312c17e"
     },
     "docs/testing/android-ci.md": {
-      "sha256": "0d074cfaa977dd071a1b06cb883e72a46a7ed4706e4bfad92fcc13fdc8a754ff",
-      "git_sha1": "b4a1a73a8aa28d4965fa8df98d46c209322293ee"
+      "sha256": "4400a5d0cf4ce4f856b2df44f809313c9b914c30fba86ed6de5f3e7f226b38f9",
+      "git_sha1": "52423e904c347d9c3e8f04d01c63b4ab703d4241"
     },
     "docs/testing/threat-model-review.md": {
-      "sha256": "ec1b8f051ad2ea05cdc78623b85dfa8d8649ff9785f603906e2b71e6bd79a35e",
-      "git_sha1": "6fb8f89f5af6c6c0a45b8d81fa3f5df8a0a9a7f0"
+      "sha256": "5f80ccf32f7f10ad4ad597c2294bfb27e4a556ef4ee328ffb90f22db148e0316",
+      "git_sha1": "684e6e7c658f3a677b8cf3a29f07062b26b51eb5"
     },
     "docs/adr/react-diagnostics.md": {
       "sha256": "e5b1112339d48bdbf67f796a11dcbf81b45f16e2575437f9c0c92521578b0764",
@@ -256,6 +256,10 @@
     "docs/testing/household-review.md": {
       "sha256": "adcf128b23da448eead3ebdb2c2c8f131c172cf919cef55d9240d87ff1fe0735",
       "git_sha1": "015bfc901bd25c2ad2f762a0e676ef4e4eb376cd"
+    },
+    "docs/adr/everyday-viewing-and-attachments.md": {
+      "sha256": "5372abd544578031861dfa1296509effd66c764c45420dc3f23971cf6a87ee74",
+      "git_sha1": "d7fa5dd7ba3a6196dece7b3bf5c4e1196ec224c4"
     }
   }
 }

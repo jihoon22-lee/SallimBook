@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
@@ -18,14 +19,16 @@ import java.util.WeakHashMap
 
 /**
  * Optional biometric App Lock controller.
- * Defaults to OFF; when enabled in Settings, locks after configurable grace period (1/3/5 min)
- * and overlays a DayNight curtain without resetting WebView React state.
+ * Defaults to OFF; when enabled in Settings, locks once the app has been out of sight for the
+ * chosen grace period (1 minute to 1 hour), whether another app came up or the screen went dark,
+ * and overlays a DayNight curtain without resetting WebView React state. A new process starts locked.
  */
 internal class AppLockController private constructor(private val app: Application) : Application.ActivityLifecycleCallbacks {
     companion object {
         private const val PREFS = "sallimbook_app_lock"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_GRACE_MS = "grace_ms"
+        private const val LOOK_AGAIN_MILLIS = 500L
 
         @Volatile private var instance: AppLockController? = null
         fun get(context: Context): AppLockController = instance ?: synchronized(this) {
@@ -36,10 +39,11 @@ internal class AppLockController private constructor(private val app: Applicatio
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val policy = AppLockPolicy(
         initialEnabled = prefs.getBoolean(KEY_ENABLED, false),
-        initialGraceMillis = prefs.getLong(KEY_GRACE_MS, 60_000L),
+        initialGraceMillis = prefs.getLong(KEY_GRACE_MS, AppLockPolicy.MIN_GRACE_MILLIS),
     )
     private val main = Handler(Looper.getMainLooper())
     private val keyguard = app.getSystemService(KeyguardManager::class.java)
+    private val power = app.getSystemService(PowerManager::class.java)
     private val started = mutableSetOf<Activity>()
     private val resumed = mutableSetOf<Activity>()
     private val passkeyOwners = mutableSetOf<NativePasskeyActivity>()
@@ -48,20 +52,22 @@ internal class AppLockController private constructor(private val app: Applicatio
     private val expiry = Runnable {
         if (policy.expire(SystemClock.elapsedRealtime())) changed()
     }
+    private val lookAgain = Runnable { if (resumed.isNotEmpty()) cameBack() }
 
     val enabled: Boolean get() = policy.enabled
     val graceMillis: Long get() = policy.graceMillis
-    val locked: Boolean get() = policy.isLocked()
+
+    /** Asks the clock, which counts deep sleep; the timer above stands still in it. */
+    val locked: Boolean get() = policy.isLocked(SystemClock.elapsedRealtime())
 
     fun addListener(listener: () -> Unit) { listeners.add(listener) }
     fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
 
     fun configure(enabled: Boolean, graceMillis: Long): Boolean {
-        val clamped = graceMillis.coerceIn(60_000L, 300_000L)
-        if (!policy.configure(enabled, clamped)) return false
+        if (!policy.configure(enabled, graceMillis)) return false
         prefs.edit {
-            putBoolean(KEY_ENABLED, enabled)
-            putLong(KEY_GRACE_MS, clamped)
+            putBoolean(KEY_ENABLED, policy.enabled)
+            putLong(KEY_GRACE_MS, policy.graceMillis)
         }
         changed()
         return true
@@ -75,9 +81,33 @@ internal class AppLockController private constructor(private val app: Applicatio
         app.registerActivityLifecycleCallbacks(this)
         ContextCompat.registerReceiver(app, object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == Intent.ACTION_SCREEN_OFF && policy.enabled) lock()
+                // Late news about a screen that is on again must not start the countdown.
+                if (intent?.action == Intent.ACTION_SCREEN_OFF && !power.isInteractive) leftSight()
             }
         }, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    private fun leftSight() {
+        policy.background(SystemClock.elapsedRealtime())
+        watchGrace()
+    }
+
+    private fun cameBack() {
+        val previous = policy.ticket(AppRequestKind.PROTECTED).generation
+        // A lock screen without a PIN, or one that a trusted place keeps open, hides the app just the same.
+        val deviceLocked = keyguard.isKeyguardLocked || keyguard.isDeviceLocked
+        policy.resume(SystemClock.elapsedRealtime(), deviceLocked)
+        watchGrace()
+        if (previous != policy.ticket(AppRequestKind.PROTECTED).generation) changed()
+        // Android can resume the app a moment before the lock screen is gone, and no later
+        // event is certain to follow. The countdown must not run on once the app is in use.
+        main.removeCallbacks(lookAgain)
+        if (deviceLocked && policy.enabled) main.postDelayed(lookAgain, LOOK_AGAIN_MILLIS)
+    }
+
+    private fun watchGrace() {
+        main.removeCallbacks(expiry)
+        policy.remaining(SystemClock.elapsedRealtime())?.let { main.postDelayed(expiry, it) }
     }
 
     fun lock() {
@@ -119,16 +149,11 @@ internal class AppLockController private constructor(private val app: Applicatio
         if (activity is NativePasskeyActivity) passkeyOwners.add(activity)
     }
 
-    override fun onActivityStarted(activity: Activity) {
-        started.add(activity)
-        main.removeCallbacks(expiry)
-    }
+    override fun onActivityStarted(activity: Activity) { started.add(activity) }
 
     override fun onActivityResumed(activity: Activity) {
         resumed.add(activity)
-        val previous = policy.ticket(AppRequestKind.PROTECTED).generation
-        policy.resume(SystemClock.elapsedRealtime(), keyguard.isDeviceLocked)
-        if (previous != policy.ticket(AppRequestKind.PROTECTED).generation) changed()
+        cameBack()
         if (locked && activity !is io.github.jihoon22lee.sallimbook.MainActivity) {
             val mode = activity.intent.getStringExtra(NativeAuthActivity.EXTRA_MODE)
             val bootstrap = !NativeAuthSession.get(app).hasLocalSession() &&
@@ -152,10 +177,7 @@ internal class AppLockController private constructor(private val app: Applicatio
 
     override fun onActivityStopped(activity: Activity) {
         started.remove(activity)
-        if (started.isEmpty() && policy.enabled) {
-            policy.background(SystemClock.elapsedRealtime())
-            main.postDelayed(expiry, policy.graceMillis)
-        }
+        if (started.isEmpty()) leftSight()
     }
 
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit

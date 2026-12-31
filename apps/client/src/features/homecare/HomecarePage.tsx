@@ -1,7 +1,7 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { Plus } from "lucide-react";
-import { useLinkTarget, type LinkTarget } from "../../shared/links";
+import { useLinkTarget } from "../../shared/links";
 import { useToast } from "../../shared/ToastProvider";
 import { HeaderAction, PageHeader, Tabs } from "../../shared/ui";
 import { AddApplianceSheet } from "./ApplianceSheets";
@@ -33,18 +33,13 @@ const ADD: Record<HomecareTab, { label: string; opens: Adding }> = {
 export function HomecarePage() {
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
-  const linked = useLinkTarget();
+  const target = useLinkTarget();
   const requested = searchParams.get("tab");
   const tab: HomecareTab = TABS.find((item) => item.id === requested)?.id ?? "due";
   const [adding, setAdding] = useState<Adding | null>(null);
   const [added, setAdded] = useState<string | null>(null);
-  // A link opens its item once; coming back to the tab later does not open it again.
-  const [followed, setFollowed] = useState<LinkTarget | null>(null);
-  const target = linked === followed ? null : linked;
-  const onFollowed = useCallback(() => setFollowed(linked), [linked]);
 
   const openTab = (next: HomecareTab) => {
-    onFollowed();
     setAdded(null);
     setSearchParams(next === "due" ? {} : { tab: next }, { replace: true });
   };
@@ -55,7 +50,7 @@ export function HomecarePage() {
     openTab(where);
     setAdded(id);
   };
-  const tabProps = { target, onFollowed, added, onAdd: setAdding };
+  const tabProps = { target, added, onAdd: setAdding };
 
   return (
     <>

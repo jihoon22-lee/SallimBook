@@ -1,16 +1,15 @@
 import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
 import { nativeAuth } from "../../platform/nativeAuth";
 import { useToast } from "../../shared/ToastProvider";
-import type { Revealed } from "../auth/useReveal";
 
 /** The only call that returns a full account number. The server records who opened it. */
-export async function loadAccountNumber(accountId: string): Promise<Revealed<string>> {
+export async function loadAccountNumber(accountId: string): Promise<string> {
   const res = await apiCall(() =>
     apiClient.POST("/api/v1/accounts/{account_id}/reveal", {
       params: { path: { account_id: accountId } },
     }),
   );
-  return { value: res.account_number, seconds: Math.max(5, res.display_for_seconds) };
+  return res.account_number;
 }
 
 /** Last digits kept for recognition. Lists never hold the full number. */
@@ -22,7 +21,7 @@ export function useCopyAccountNumber() {
   const { toast } = useToast();
   return async (accountId: string, name: string, shown?: string | null) => {
     try {
-      const number = shown ?? (await loadAccountNumber(accountId)).value;
+      const number = shown ?? (await loadAccountNumber(accountId));
       const copied = await nativeAuth.copySensitiveText(number, `${name} 계좌번호`);
       toast(
         copied

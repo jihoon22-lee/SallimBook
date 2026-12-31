@@ -39,7 +39,7 @@ export const PERSON_PARENT = {
   relation: "parent",
 };
 
-const ASSET_CHECKING = "00000000-0000-4000-8000-000000000201";
+export const ASSET_CHECKING = "00000000-0000-4000-8000-000000000201";
 const ASSET_LOAN = "00000000-0000-4000-8000-000000000202";
 const ASSET_MG = "00000000-0000-4000-8000-000000000203";
 const ACCOUNT_ID = "00000000-0000-4000-8000-000000000301";
@@ -82,7 +82,21 @@ const CLAIM = {
 /** The mock household lives on one day, so no test depends on the date it runs. */
 const NOW = "2026-12-15T09:00:00+09:00";
 
-export async function mockV2Api(page: Page, { olderServer = false } = {}) {
+type Body = Record<string, unknown>;
+
+export async function mockV2Api(
+  page: Page,
+  {
+    olderServer = false,
+    activity = [],
+    answers = {},
+  }: {
+    olderServer?: boolean;
+    activity?: object[];
+    /** What one test needs answered differently, by path. */
+    answers?: Record<string, (body: Body) => Body>;
+  } = {},
+) {
   await page.clock.setFixedTime(NOW);
   // Two sheets under one key leave a copy behind that no button closes.
   page.on("console", (message) => {
@@ -111,7 +125,7 @@ export async function mockV2Api(page: Page, { olderServer = false } = {}) {
       route.fulfill({
         status,
         contentType: "application/json",
-        body: JSON.stringify(body),
+        body: JSON.stringify(answers[path]?.(body as Body) ?? body),
       });
 
     if (path === "/api/v1/me") return json(MEMBER_ME);
@@ -302,6 +316,7 @@ export async function mockV2Api(page: Page, { olderServer = false } = {}) {
           margin_after_transfers_krw: "1900000",
         },
         recent_activity: [
+          ...activity,
           {
             id: "act-1",
             action: "update",

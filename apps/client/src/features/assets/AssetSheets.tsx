@@ -8,6 +8,7 @@ import { useToast } from "../../shared/ToastProvider";
 import { Choice, ConfirmButton, Field, MoneyInput, SheetFooter } from "../../shared/ui";
 import { useWriteMutation } from "../../shared/useWriteMutation";
 import { ExcludeCheck } from "./AccountSheets";
+import { endedNotice } from "./holdings";
 import { saveInitialBalance } from "./initialBalance";
 
 type Asset = components["schemas"]["AssetResponse"];
@@ -76,6 +77,7 @@ export function CreateAssetSheet({
       setName("");
       setBalance("");
       setNote("");
+      chooseOwner(ownerId);
       toast(notice);
       onCreated(assetId);
     },
@@ -210,15 +212,15 @@ export function EditAssetSheet({
     onError,
   });
   const archiveMutation = useWriteMutation({
-    mutationFn: () =>
+    mutationFn: (endedOn: string) =>
       apiCall(() =>
         apiClient.POST("/api/v1/assets/{asset_id}/archive", {
           params,
-          body: { ended_on: todaySeoul(), closure_ack: false },
+          body: { ended_on: endedOn, closure_ack: false },
         }),
       ),
-    onSuccess: () => {
-      toast("종료한 항목으로 옮겼어요. 지난 금액은 남아 있어요.");
+    onSuccess: (_ended, endedOn) => {
+      toast(endedNotice("보유를 종료했어요", endedOn));
       onRemoved();
     },
     onError,
@@ -275,14 +277,16 @@ export function EditAssetSheet({
         <ExcludeCheck checked={excluded} onChange={setExcluded} />
       </form>
       <div className="mt-3 -ml-2.5 flex flex-wrap border-t border-[var(--border)] pt-2">
-        <ConfirmButton
-          label="보유 종료"
-          confirmLabel="오늘 날짜로 종료"
-          pending={archiveMutation.isPending}
-          disabled={archiveMutation.disabled}
-          tone="neutral"
-          onConfirm={() => archiveMutation.mutate()}
-        />
+        {!asset.ended_on && (
+          <ConfirmButton
+            label="보유 종료"
+            confirmLabel="오늘 날짜로 종료"
+            pending={archiveMutation.isPending}
+            disabled={archiveMutation.disabled}
+            tone="neutral"
+            onConfirm={() => archiveMutation.mutate(todaySeoul())}
+          />
+        )}
         <ConfirmButton
           label="삭제"
           confirmLabel="정말 삭제"

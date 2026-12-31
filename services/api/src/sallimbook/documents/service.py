@@ -206,7 +206,10 @@ def create_document(session, principal, payload, key):
     def execute():
         row = Document(
             id=uuid4(),
-            **payload.model_dump(exclude={"target", "contains_no_card_data"}),
+            original_name=payload.stored_name,
+            mime_type=payload.stored_mime_type,
+            size_bytes=payload.size_bytes,
+            checksum_sha256=payload.checksum_sha256,
             state="pending",
             pending_expires_at=datetime.now(UTC) + TTL,
             **_actors(principal),

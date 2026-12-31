@@ -6,6 +6,7 @@ import {
   lockBodyScroll,
   registerModalBackHandler,
 } from "../platform/navigation";
+import { useKeepMonth } from "./MonthContext";
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -36,6 +37,7 @@ export function BottomSheet({
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
+  useKeepMonth(open);
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);

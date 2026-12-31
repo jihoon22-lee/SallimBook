@@ -203,6 +203,8 @@ function PersonFields({
   relation: Relation;
   onRelation: (next: Relation) => void;
 }) {
+  // The relation decides once, when something is added. What is already there keeps its place.
+  const items = prefix === "efp" ? "앞으로 추가하는 이 가족 명의는" : "이 가족 명의는";
   return (
     <>
       <Field label="부르는 이름" htmlFor={`${prefix}-name`}>
@@ -220,8 +222,8 @@ function PersonFields({
         label="관계"
         hint={
           relation === "parent"
-            ? "부모님 명의는 우리 집 합계에서 빼고 따로 보여 드려요. 항목마다 바꿀 수 있어요."
-            : "이 가족 명의는 우리 집 합계에 들어가요. 항목마다 바꿀 수 있어요."
+            ? `${items} 우리 집 합계에서 빼고 따로 보여 드려요. 항목마다 바꿀 수 있어요.`
+            : `${items} 우리 집 합계에 들어가요. 항목마다 바꿀 수 있어요.`
         }
       >
         <Choice label="관계" value={relation} onChange={onRelation} options={RELATIONS} />

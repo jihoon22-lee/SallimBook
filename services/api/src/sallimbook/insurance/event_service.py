@@ -59,6 +59,7 @@ from sallimbook.insurance.event_schemas import (
     PayoutListItem,
     PayoutListResponse,
     PayoutResponse,
+    PayoutReturn,
     QuickVisitResponse,
     RefundListResponse,
     RefundResponse,
@@ -209,6 +210,45 @@ def _page(session, principal, query, model, cursor, limit, *, by_cash=True):
     )
 
 
+def _refunded_amounts(session, principal, expense_ids):
+    """Money that came back for each receipt. A cancelled refund no longer counts."""
+    return dict(
+        session.execute(
+            select(MedicalRefund.expense_id, func.sum(CashRecord.amount_krw))
+            .join(
+                CashRecord,
+                (CashRecord.id == MedicalRefund.cash_record_id)
+                & (CashRecord.household_id == MedicalRefund.household_id),
+            )
+            .where(
+                MedicalRefund.household_id == principal.household_id,
+                MedicalRefund.expense_id.in_(expense_ids),
+                CashRecord.state == "active",
+            )
+            .group_by(MedicalRefund.expense_id)
+        ).all()
+    )
+
+
+def _claimed_expenses(session, principal, among):
+    """Receipts that a claim cites. One that was withdrawn leaves its receipts unclaimed."""
+    return set(
+        session.scalars(
+            select(ClaimExpense.expense_id)
+            .join(
+                InsuranceClaim,
+                (InsuranceClaim.id == ClaimExpense.claim_id)
+                & (InsuranceClaim.household_id == ClaimExpense.household_id),
+            )
+            .where(
+                ClaimExpense.household_id == principal.household_id,
+                InsuranceClaim.claim_state != "withdrawn",
+                among,
+            )
+        )
+    )
+
+
 def _expense_responses(session, principal, rows, *, detail=False):
     if not rows:
         return []
@@ -237,12 +277,16 @@ def _expense_responses(session, principal, rows, *, detail=False):
                 .group_by(MedicalExpenseLine.expense_id)
             ).all()
         )
+    refunded = _refunded_amounts(session, principal, ids)
+    claimed = _claimed_expenses(session, principal, ClaimExpense.expense_id.in_(ids))
     schema = ExpenseResponse if detail else ExpenseListItem
     return [
         schema(
-            **_values(row, schema, {"cash", "line_count", "lines"}),
+            **_values(row, schema, {"cash", "line_count", "refunded_krw", "claimed", "lines"}),
             cash=sources[row.cash_record_id],
             line_count=counts.get(row.id, 0),
+            refunded_krw=krw_string(refunded.get(row.id, 0)),
+            claimed=row.id in claimed,
             **({"lines": lines[row.id]} if detail else {}),
         )
         for row in rows
@@ -1045,12 +1089,12 @@ def _remember_allocation(session, principal, row, reason=None):
     )
 
 
-def _payout_responses(session, principal, rows, *, detail=False, case_id=None):
+def _payout_responses(session, principal, rows, *, detail=False, case_id=None, claim_id=None):
     if not rows:
         return []
     ids = [row.id for row in rows]
     sources = _current_cash(session, principal, [row.cash_record_id for row in rows])
-    case_amounts = {}
+    shares = {}
     allocations = defaultdict(list)
     if detail:
         for allocation in session.scalars(
@@ -1067,22 +1111,30 @@ def _payout_responses(session, principal, rows, *, detail=False, case_id=None):
         counts = {identifier: len(items) for identifier, items in allocations.items()}
     else:
         counts = {}
-        aggregate = (
-            select(PayoutAllocation.payout_id, func.count())
+        asked = {
+            "case_amount_krw": (PayoutAllocation.case_id, case_id),
+            "claim_amount_krw": (PayoutAllocation.claim_id, claim_id),
+        }
+        asked = {name: part for name, part in asked.items() if part[1] is not None}
+        for payout_id, count, *amounts in session.execute(
+            select(
+                PayoutAllocation.payout_id,
+                func.count(),
+                *(
+                    func.sum(PayoutAllocation.amount_krw).filter(column == wanted)
+                    for column, wanted in asked.values()
+                ),
+            )
             .where(
                 PayoutAllocation.household_id == principal.household_id,
                 PayoutAllocation.payout_id.in_(ids),
             )
             .group_by(PayoutAllocation.payout_id)
-        )
-        if case_id is not None:
-            aggregate = aggregate.add_columns(
-                func.sum(PayoutAllocation.amount_krw).filter(PayoutAllocation.case_id == case_id)
-            )
-        for payout_id, count, *total in session.execute(aggregate):
+        ):
             counts[payout_id] = count
-            if total:
-                case_amounts[payout_id] = krw_string(total[0])
+            shares[payout_id] = {
+                name: krw_string(amount) for name, amount in zip(asked, amounts, strict=True)
+            }
     cases = defaultdict(list)
     for payout_id, _, identifier, title in session.execute(
         select(
@@ -1104,13 +1156,45 @@ def _payout_responses(session, principal, rows, *, detail=False, case_id=None):
         .order_by(InsuranceCase.start_on, InsuranceCase.id)
     ):
         cases[payout_id].append(PayoutCase(id=identifier, title=title))
+    returns = defaultdict(list)
+    for payout_id, identifier, occurred_on, amount in session.execute(
+        select(
+            InsuranceReturn.payout_id,
+            InsuranceReturn.id,
+            CashRecord.occurred_on,
+            CashRecord.amount_krw,
+        )
+        .join(
+            CashRecord,
+            (CashRecord.id == InsuranceReturn.cash_record_id)
+            & (CashRecord.household_id == InsuranceReturn.household_id),
+        )
+        .where(
+            InsuranceReturn.household_id == principal.household_id,
+            InsuranceReturn.payout_id.in_(ids),
+            CashRecord.state == "active",
+        )
+        .order_by(CashRecord.occurred_on, InsuranceReturn.id)
+    ):
+        returns[payout_id].append(
+            PayoutReturn(id=identifier, occurred_on=occurred_on, amount_krw=krw_string(amount))
+        )
     schema = PayoutResponse if detail else PayoutListItem
-    computed = {"cash", "allocation_count", "allocations", "case_amount_krw", "cases"}
+    computed = {
+        "cash",
+        "allocation_count",
+        "allocations",
+        "case_amount_krw",
+        "claim_amount_krw",
+        "cases",
+        "returns",
+    }
     return [
         schema(
             **_values(row, schema, computed),
             cases=cases[row.id],
-            case_amount_krw=case_amounts.get(row.id),
+            returns=returns[row.id],
+            **shares.get(row.id, {}),
             cash=sources[row.cash_record_id],
             allocation_count=counts.get(row.id, 0),
             **({"allocations": allocations[row.id]} if detail else {}),
@@ -1222,7 +1306,8 @@ def list_payouts(
         )
     rows, next_cursor = _page(session, principal, query, InsurancePayout, cursor, limit)
     return PayoutListResponse(
-        items=_payout_responses(session, principal, rows, case_id=case_id), next_cursor=next_cursor
+        items=_payout_responses(session, principal, rows, case_id=case_id, claim_id=claim_id),
+        next_cursor=next_cursor,
     )
 
 
@@ -1668,12 +1753,7 @@ def case_list_totals(session, principal, case_ids):
     summary = _summary(payments, payouts, refunds, returns)
     linked = {
         str(identifier)
-        for identifier in session.scalars(
-            select(ClaimExpense.expense_id).where(
-                ClaimExpense.household_id == principal.household_id,
-                ClaimExpense.case_id.in_(case_ids),
-            )
-        )
+        for identifier in _claimed_expenses(session, principal, ClaimExpense.case_id.in_(case_ids))
     }
     refunded = Counter()
     for row in refunds:

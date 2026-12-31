@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
 import { errorMessageKo } from "../../platform/api";
 import { BottomSheet } from "../../shared/BottomSheet";
 import { addKrw, formatKrw } from "../../shared/format";
-import type { LinkTarget } from "../../shared/links";
+import { useLinkedItem, type LinkTarget } from "../../shared/links";
 import {
   ownerMatches,
   personLabel,
@@ -37,8 +37,6 @@ const belongsTo = (policy: Policy, who: OwnerFilterValue) =>
   ownerMatches(who, policy.insured_member_id, "individual") ||
   ownerMatches(who, policy.policyholder_member_id, "individual");
 
-/** The order of the family filter above the list, after whoever is looking. */
-
 /** Policies in force by the person they cover. The last digits copy the whole number. */
 export function PoliciesTab({
   who,
@@ -63,15 +61,13 @@ export function PoliciesTab({
   const [showEnded, setShowEnded] = useState(false);
 
   const everything = query.data?.items;
-  const handled = useRef<LinkTarget | null>(null);
-  useEffect(() => {
-    if (!target || !everything || handled.current === target) return;
-    handled.current = target;
-    const policy = everything.find((item) => item.id === target.id);
-    if (!policy) return;
-    if (!belongsTo(policy, who)) onWho("all");
-    setDetailId(policy.id);
-  }, [target, everything, who, onWho]);
+  useLinkedItem(target, [query], {
+    find: (id) => everything?.find((policy) => policy.id === id),
+    open: (policy) => {
+      if (!belongsTo(policy, who)) onWho("all");
+      setDetailId(policy.id);
+    },
+  });
 
   if (!everything) {
     return query.isError ? (

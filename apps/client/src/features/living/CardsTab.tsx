@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
 import { errorMessageKo } from "../../platform/api";
 import { BottomSheet } from "../../shared/BottomSheet";
 import { formatDateKo } from "../../shared/format";
 import { invalidateFinancial } from "../../shared/invalidations";
-import type { LinkTarget } from "../../shared/links";
+import { useLinkedItem, type LinkTarget } from "../../shared/links";
 import {
   ownerMatches,
   personLabel,
@@ -49,18 +49,14 @@ export function CardsTab({
   const [ended, setEnded] = useState<{ focus?: string } | null>(null);
 
   const everything = query.data?.items;
-  const handled = useRef<LinkTarget | null>(null);
-  useEffect(() => {
-    if (!target || !everything || handled.current === target) return;
-    handled.current = target;
-    const card = everything.find((item) => item.id === target.id);
-    if (card?.status !== "active") {
-      setEnded({ focus: target.id });
-      return;
-    }
-    if (!ownerMatches(ownerFilter, card.owner_member_id, "individual")) onShowEveryone();
-    setDetailId(card.id);
-  }, [target, everything, ownerFilter, onShowEveryone]);
+  useLinkedItem(target, [query], {
+    find: (id) => everything?.find((card) => card.id === id),
+    open: (card) => {
+      if (card.status !== "active") return setEnded({ focus: card.id });
+      if (!ownerMatches(ownerFilter, card.owner_member_id, "individual")) onShowEveryone();
+      setDetailId(card.id);
+    },
+  });
 
   if (!everything) {
     return query.isError ? (
@@ -194,9 +190,6 @@ function EndedCards({
   const sorted = [...cards].sort((a, b) => (b.ended_on ?? "").localeCompare(a.ended_on ?? ""));
   return (
     <BottomSheet open onClose={onClose} title="종료한 카드">
-      {focus && !cards.some((card) => card.id === focus) && (
-        <p className="py-3 text-[var(--text-secondary)]">삭제했거나 찾을 수 없는 카드예요.</p>
-      )}
       <Rows>
         {sorted.map((card) => (
           <Row

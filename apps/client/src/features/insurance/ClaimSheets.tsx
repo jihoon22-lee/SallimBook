@@ -13,6 +13,7 @@ import {
   todaySeoul,
 } from "../../shared/format";
 import { personLabel, useHouseholdPeople } from "../../shared/OwnerFilterBar";
+import { MissingParts, SheetLoading } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 import {
   Amount,
@@ -34,7 +35,7 @@ import {
   unpaidKrw,
   type ClaimState,
 } from "./caseLabels";
-import { ChangedNotice, Notice, SheetLoading, SheetSection } from "./parts";
+import { ChangedNotice, Notice, SheetSection } from "./parts";
 import { RecordPayoutSheet } from "./PayoutSheets";
 import { CreatePolicySheet } from "./PolicySheets";
 import {
@@ -56,8 +57,16 @@ export interface Receipt {
   id: string;
   name: string;
   on: string | null;
+  /** What was paid, less what came back. Only this is a cost to claim. */
   amount: string;
+  /** What the hospital or pharmacy gave back. */
+  refunded: string;
+  /** Part of a claim that was not withdrawn. */
+  claimed: boolean;
 }
+
+/** A receipt whose whole amount came back leaves nothing to claim. */
+export const claimable = (receipt: Receipt) => receipt.amount !== "0";
 
 const sumOf = (receipts: Receipt[], chosen: ReadonlySet<string>) =>
   addKrw(receipts.filter((row) => chosen.has(row.id)).map((row) => row.amount));
@@ -66,7 +75,7 @@ const sumOf = (receipts: Receipt[], chosen: ReadonlySet<string>) =>
 export function CreateClaimSheet({
   caseId,
   patientId,
-  receipts,
+  receipts: all,
   claims,
   onClose,
 }: {
@@ -85,6 +94,7 @@ export function CreateClaimSheet({
       .map((claim) => claimOptions(claim.id)),
   });
   const waiting = !policies.data || earlier.some((claim) => claim.isPending);
+  const receipts = all.filter(claimable);
   return (
     <>
       {waiting || policies.data.items.length === 0 ? (
@@ -317,7 +327,7 @@ function ReceiptPicker({
   if (receipts.length === 0)
     return (
       <p className="text-[var(--text-muted)]">
-        이 사건에 적은 영수증이 없어요. 금액만 적어 두고 영수증은 나중에 넣어도 돼요.
+        이 사건에 청구할 영수증이 없어요. 금액만 적어 두고 영수증은 나중에 넣어도 돼요.
       </p>
     );
   return (
@@ -344,6 +354,9 @@ function ReceiptPicker({
               <span className="sb-row-title block">{receipt.name}</span>
               <span className="sb-row-sub">
                 {receipt.on && <span>{formatDayKo(receipt.on, today)}</span>}
+                {receipt.refunded !== "0" && (
+                  <span>환불 {formatKrw(receipt.refunded)}을 뺐어요</span>
+                )}
                 {claimed?.has(receipt.id) && <span>이미 청구했어요</span>}
               </span>
             </span>
@@ -356,17 +369,17 @@ function ReceiptPicker({
 }
 
 interface ClaimProps {
-  caseId: string;
   claimId: string;
   /** What the case page already knows, shown until the claim itself arrives. */
   item?: Claim;
+  receipts: Receipt[];
   onClose: () => void;
   onOpenReceipt: (expenseId: string) => void;
   onOpenPayout: (payoutId: string) => void;
 }
 
 /** One claim: where it stands, what was sent with it and what came back. */
-export function ClaimSheet({ receipts, ...props }: ClaimProps & { receipts: Receipt[] }) {
+export function ClaimSheet(props: ClaimProps) {
   const [over, setOver] = useState<{ kind: "edit" | "payout"; claim: ClaimDetailData } | null>(
     null,
   );
@@ -375,7 +388,7 @@ export function ClaimSheet({ receipts, ...props }: ClaimProps & { receipts: Rece
     <>
       <ClaimDetail {...props} onOver={(kind, claim) => setOver({ kind, claim })} />
       {over?.kind === "edit" && (
-        <EditClaimSheet claim={over.claim} receipts={receipts} onClose={back} />
+        <EditClaimSheet claim={over.claim} receipts={props.receipts} onClose={back} />
       )}
       {over?.kind === "payout" && (
         <RecordPayoutSheet caseId={over.claim.case_id} claim={over.claim} onClose={back} />
@@ -385,9 +398,9 @@ export function ClaimSheet({ receipts, ...props }: ClaimProps & { receipts: Rece
 }
 
 function ClaimDetail({
-  caseId,
   claimId,
   item,
+  receipts,
   onClose,
   onOpenReceipt,
   onOpenPayout,
@@ -396,7 +409,7 @@ function ClaimDetail({
   const qc = useQueryClient();
   const { toast } = useToast();
   const { query, latest } = useLatest(claimOptions(claimId));
-  const payouts = useQuery(claimPayoutsOptions(caseId, claimId));
+  const payouts = useQuery(claimPayoutsOptions(claimId));
   const policies = useQuery(policiesOptions);
   const move = useWriteMutation({
     mutationFn: ({ from, to }: { from: Claim; to: "reviewing" | "closed" }) =>
@@ -435,9 +448,11 @@ function ClaimDetail({
   const unpaid = unpaidKrw(claim);
   const evidence = query.data?.evidence_summaries ?? [];
   const paid = payouts.data?.items ?? [];
-  // A single deposit holds all this claim received. Of several, the part for the case is known.
+  // One deposit may hold money for several claims.
   const shareOf = (payout: Schema["PayoutListItem"]) =>
-    (paid.length === 1 ? claim.received_krw : payout.case_amount_krw) ?? payout.cash.amount_krw;
+    payout.claim_amount_krw ?? payout.cash.amount_krw;
+  const refundOf = (expenseId: string) =>
+    receipts.find((receipt) => receipt.id === expenseId)?.refunded ?? "0";
   const busy = !latest || move.disabled;
 
   return (
@@ -457,6 +472,7 @@ function ClaimDetail({
         </button>
       }
     >
+      <MissingParts queries={[query, payouts, policies]} />
       <div className="flex flex-wrap items-center justify-between gap-x-3 text-xs text-[var(--text-muted)]">
         <p>
           {claim.submitted_on
@@ -575,7 +591,11 @@ function ClaimDetail({
               <Row
                 key={receipt.expense_id}
                 title={receipt.provider_name || receipt.node_title}
-                sub={formatDayKo(receipt.occurred_on, today)}
+                sub={[
+                  formatDayKo(receipt.occurred_on, today),
+                  refundOf(receipt.expense_id) !== "0" &&
+                    `환불 ${formatKrw(refundOf(receipt.expense_id))}`,
+                ]}
                 amount={<Amount krw={receipt.amount_krw} />}
                 onOpen={() => onOpenReceipt(receipt.expense_id)}
                 chevron
@@ -590,7 +610,7 @@ function ClaimDetail({
 
 function EditClaimSheet({
   claim,
-  receipts,
+  receipts: all,
   onClose,
 }: {
   claim: ClaimDetailData;
@@ -606,6 +626,7 @@ function EditClaimSheet({
   const [reference, setReference] = useState(opened.claim_reference ?? "");
   const [note, setNote] = useState(opened.decision_note ?? "");
   const [before] = useState(() => new Set(opened.expense_ids));
+  const receipts = all.filter((receipt) => claimable(receipt) || before.has(receipt.id));
   const [chosen, setChosen] = useState<ReadonlySet<string>>(before);
   // An amount that was the sum of its receipts keeps following them.
   const [typed, setTyped] = useState<string | null>(() =>

@@ -52,7 +52,7 @@ SallimBook은 **하나의 모노레포**와 **모듈형 단일 API**를 유지�
 
 1. **인증 토큰 저장**: Android Keystore 기반 refresh token 보관 및 자동 갱신(단일 갱신 mutex).
 2. **제네릭 병렬 HTTP 프록시**: 고정 HTTPS origin + `/api/v1/` 경로/헤더 검증([ApiBoundaryPolicy.kt](../apps/client/android/app/src/main/java/io/github/jihoon22lee/sallimbook/auth/ApiBoundaryPolicy.kt))을 통과한 요청만 6-스레드 풀로 병렬 전달.
-3. **선택형 생체 앱 잠금**: 기본 OFF, 설정 시 1/3/5분 백그라운드 유예 + DayNight 커튼(WebView 상태 유지) + `FLAG_SECURE` 조건부 적용.
+3. **선택형 생체 앱 잠금**: 기본 OFF, 설정 시 1분~1시간 유예(화면이 꺼져도 유지) + DayNight 커튼(WebView 상태 유지) + `FLAG_SECURE` 조건부 적용.
 4. **민감 클립보드**: Android 13+ `EXTRA_IS_SENSITIVE` 플래그 복사.
 5. **로컬 알림 리마인더**: `AlarmManager` + `NotificationChannel` 기반 소모품 교체·보험 서류 알림.
 6. **홈 화면 위젯**: 순자산·월간 여유·할 일 요약 및 원탭 금액 숨김 토글.

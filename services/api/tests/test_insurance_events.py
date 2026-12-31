@@ -1461,6 +1461,134 @@ class TestInsuranceEventCorrections:
                     single["id"]: both[1:],
                 }
 
+    def test_receipts_say_what_came_back_and_whether_a_claim_still_cites_them(self, app, actors):
+        actor = actors[0]
+        with TestClient(app) as client:
+            case = new_case(client, actor)
+            node = new_node(client, actor, case)
+            shared, spare = (new_expense(client, actor, case, node, "1000") for _ in range(2))
+            path = f"/medical-expenses/{shared['id']}/refunds"
+            money(client, actor, path, actual("200", reason="합성 환불"), version=1)
+            mistake = money(client, actor, path, actual("300", reason="합성 환불"), version=2)
+            money(
+                client,
+                actor,
+                f"/medical-refunds/{mistake['id']}/void",
+                {"reason": "합성 오등록"},
+                version=1,
+                status=200,
+            )
+
+            def claim():
+                return create_metadata(
+                    client,
+                    actor,
+                    "/claims",
+                    {
+                        "case_id": case["id"],
+                        "policy_id": new_policy(client, actor)["id"],
+                        "expense_ids": [shared["id"]],
+                    },
+                )
+
+            def withdraw(row):
+                response = client.patch(
+                    f"{BASE}/claims/{row['id']}",
+                    headers=headers(actor, version=row["version"]),
+                    json={"claim_state": "withdrawn"},
+                )
+                assert response.status_code == 200, response.text
+
+            def receipts():
+                rows = read(client, actor, f"/medical-expenses?case_id={case['id']}")["items"]
+                assert (
+                    rows
+                    == read(client, actor, f"/cases/{case['id']}/workspace")["expenses"]["items"]
+                )
+                for row in rows:
+                    detail = read(client, actor, f"/medical-expenses/{row['id']}")
+                    assert (detail["refunded_krw"], detail["claimed"]) == (
+                        row["refunded_krw"],
+                        row["claimed"],
+                    )
+                left = read(client, actor, "/cases")["items"][0]["follow_up"]
+                assert left["unlinked_expense_count"] == sum(not row["claimed"] for row in rows)
+                return {row["id"]: (row["refunded_krw"], row["claimed"]) for row in rows}
+
+            # Two claims for one receipt do not hide that the other one was never claimed.
+            claims = [claim(), claim()]
+            assert receipts() == {shared["id"]: ("200", True), spare["id"]: ("0", False)}
+            withdraw(claims[0])
+            assert receipts()[shared["id"]] == ("200", True)
+            withdraw(claims[1])
+            assert receipts()[shared["id"]] == ("200", False)
+
+    def test_payouts_say_the_share_of_a_claim_and_what_went_back(self, app, actors):
+        actor = actors[0]
+        with TestClient(app) as client:
+            case = new_case(client, actor)
+            claims = [
+                create_metadata(
+                    client,
+                    actor,
+                    "/claims",
+                    {"case_id": case["id"], "policy_id": new_policy(client, actor)["id"]},
+                )
+                for _ in range(2)
+            ]
+
+            def share(claim, amount, **changes):
+                return allocation(
+                    case["id"],
+                    amount,
+                    claim_id=claim["id"],
+                    policy_id=claim["policy_id"],
+                    **changes,
+                )
+
+            payout = new_payout(
+                client,
+                actor,
+                [
+                    share(claims[0], "500"),
+                    share(claims[1], "300"),
+                    share(claims[0], "100", benefit_type="fixed"),
+                ],
+            )
+            path = f"/payouts/{payout['id']}/returns"
+
+            def give_back(amount, version, **changes):
+                body = actual(
+                    amount,
+                    original_allocation_id=payout["allocations"][0]["id"],
+                    reason="합성 반환",
+                    **changes,
+                )
+                return money(client, actor, path, body, version=version)
+
+            kept = give_back("50", 1, occurred_on="2026-03-02")
+            mistake = give_back("70", 2)
+            money(
+                client,
+                actor,
+                f"/returns/{mistake['id']}/void",
+                {"reason": "합성 오등록"},
+                version=1,
+                status=200,
+            )
+            returned = [{"id": kept["id"], "occurred_on": "2026-03-02", "amount_krw": "50"}]
+            assert read(client, actor, f"/payouts/{payout['id']}")["returns"] == returned
+
+            def listed(query):
+                (row,) = read(client, actor, "/payouts" + query)["items"]
+                assert (row["cash"]["amount_krw"], row["returns"]) == ("900", returned)
+                return row["case_amount_krw"], row["claim_amount_krw"]
+
+            assert listed("") == (None, None)
+            assert listed(f"?case_id={case['id']}") == ("900", None)
+            assert listed(f"?claim_id={claims[0]['id']}") == (None, "600")
+            assert listed(f"?case_id={case['id']}&claim_id={claims[1]['id']}") == ("900", "300")
+
 
 @pytest.mark.database
 class TestInsuranceEventBoundaries:

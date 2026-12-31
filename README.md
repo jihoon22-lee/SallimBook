@@ -3,7 +3,7 @@
 **부부가 함께 관리하는 우리 집 자산·지출·보험·생활 기록.**  
 Android 앱을 중심으로, PC 웹에서도 완전히 동일한 React 기반 화면과 데이터를 다룹니다.
 
-기준 버전 **v2.1.2** · 최근 개편: **2026-12** ([v2 전면 개편 ADR](docs/adr/v2-pragmatic-household-architecture.md))
+기준 버전 **v2.2.0** · 최근 개편: **2026-12** ([v2 전면 개편 ADR](docs/adr/v2-pragmatic-household-architecture.md))
 
 ---
 
@@ -25,8 +25,8 @@ Android 앱을 중심으로, PC 웹에서도 완전히 동일한 React 기반 �
 - **부부 2계정 · 1개 공동 가계**: 두 계정 모두 배우자·자녀·부모님 명의를 포함한 가계 전체 기록을 동등하게 조회·등록·수정합니다. 소유자/대상자는 `household_people`로 통합하며 부모님 자산은 기본 별도 관리(항목별 변경 가능)입니다.
 - **실용적이고 안전한 단일 보안 경로**:
   - 카드번호·유효기간·CVC·계좌번호·보험증권번호는 별도 보관함 암호 없이 **서버 필드 암호화(AES-256-GCM + AAD)**로 저장하며, 로그인된 부부 세션에서 즉시 열람·복사·수정합니다. (일반 목록·오프라인 캐시·로그·내보내기에는 평문 제외)
-  - Android 생체 앱 잠금은 **선택형(기본 OFF)**이며 설정에서 1/3/5분 유예로 켤 수 있습니다.
-  - 첨부 서류는 앱 내 경량 검증(Pillow EXIF 제거 재인코딩 + `pypdf` 50 MiB 페이지 제한 없는 스크립트/실행 차단)으로 처리합니다. (ClamAV/Tesseract 별도 컨테이너 없음)
+  - Android 생체 앱 잠금은 **선택형(기본 OFF)**이며 설정에서 1분~1시간 유예로 켤 수 있습니다.
+  - 첨부 서류는 앱 내 경량 검증(JPEG·PNG·WebP·HEIC의 EXIF 제거 재인코딩 + `pypdf` 50 MiB 페이지 제한 없는 스크립트/실행 차단)으로 처리하며, 파일은 한도를 둔 별도 프로세스에서 읽습니다. (ClamAV/Tesseract 별도 컨테이너 없음)
 - **스냅샷 기반 자산 관리**: 상세 거래 원장을 두지 않으며, 입력한 수입·보험금·납부 체크로 월별 자산 잔액을 자동 가감하지 않습니다.
 
 ---
@@ -37,7 +37,7 @@ Android 앱을 중심으로, PC 웹에서도 완전히 동일한 React 기반 �
 |---|---|
 | **프론트엔드** | React 19, TypeScript 5.9, Vite 8, **Tailwind CSS v4**, **TanStack Query** + IndexedDB 읽기 전용 캐시, Lucide Icons, 동적 서브셋 Pretendard, OpenAPI 생성 클라이언트(`@sallimbook/api-client`) |
 | **Android** | Capacitor 8 + 슬림 Kotlin 네이티브 모듈 (Android Keystore 토큰, 6-스레드 병렬 제네릭 `apiRequest` 프록시, 선택형 DayNight 앱 잠금, 민감 클립보드, 로컬 알림, 홈 위젯, Release R8 축소) |
-| **백엔드** | Python 3.14, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 18, Pillow, pypdf |
+| **백엔드** | Python 3.14, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 18, Pillow·pillow-heif, pypdf |
 | **운영** | Docker Compose (4-컨테이너: `db`, `api`, `web`, `proxy`) + Caddy (2MB API / 55MB 업로드 제한) + 암호화 백업·복원 |
 | **검증** | pytest + PG18 DB 통합 테스트, Python unittest, ESLint/Prettier/TypeScript, Playwright (Desktop + Pixel 7 모바일), Kotlin JVM 유닛 테스트 & Android Gradle 빌드 |
 

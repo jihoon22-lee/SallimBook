@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { daysBetween, formatDayKo, formatDaysLeftKo, todaySeoul } from "../../shared/format";
-import type { LinkTarget } from "../../shared/links";
+import { useLinkedItem, type LinkTarget } from "../../shared/links";
 import { EmptyState, ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
 import { Row, Rows, Section, Status } from "../../shared/ui";
 import { homecareErrorKo } from "./actions";
@@ -16,13 +16,11 @@ const WARRANTY_DAYS = 60;
 /** Appliances in the house, each with its warranty, consumables and papers. */
 export function AppliancesTab({
   target,
-  onFollowed,
   added,
   onAdded,
   onAdd,
 }: {
   target: LinkTarget | null;
-  onFollowed: () => void;
   /** Appliance just added or taken back into use: its row is highlighted. */
   added: string | null;
   onAdded: (applianceId: string) => void;
@@ -36,13 +34,10 @@ export function AppliancesTab({
   const today = todaySeoul();
 
   const everything = query.data?.items;
-  useEffect(() => {
-    if (!target || !everything) return;
-    onFollowed();
-    if (everything.some((item) => item.id === target.id && item.status === "active"))
-      setOpenId(target.id);
-    else setEnded({ focus: target.id });
-  }, [target, everything, onFollowed]);
+  useLinkedItem(target, [query], {
+    find: (id) => everything?.find((item) => item.id === id),
+    open: ({ id, status }) => (status === "active" ? setOpenId(id) : setEnded({ focus: id })),
+  });
 
   if (!everything) {
     return query.isError ? (

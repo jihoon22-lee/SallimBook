@@ -1,5 +1,5 @@
 import type { Holding } from "../../shared/overviewQuery";
-import { formatMonthShortKo, parseKrwBigInt } from "../../shared/format";
+import { formatMonthShortKo, lastDayOfMonth, parseKrwBigInt } from "../../shared/format";
 
 /** Order and names of the groups in every asset list. */
 export const HOLDING_GROUPS = [
@@ -71,6 +71,13 @@ export function formatPercentSigned(percent: string): string {
 /** "0.5" → "50%". Shares carry at most a few decimals. */
 export function formatShare(share: string): string {
   return `${Number((Number(share) * 100).toFixed(4))}%`;
+}
+
+/** What ending an item did. One held through a month's last day still counts for that month. */
+export function endedNotice(what: string, endedOn: string): string {
+  return endedOn === lastDayOfMonth(endedOn.slice(0, 7))
+    ? `${what}. 이 달 마지막 날까지는 합계에 들어가고, 목록에서는 내일 빠져요.`
+    : `${what}. 지난 금액은 남아 있어요.`;
 }
 
 /** "17개, 11월 금액 기준" */

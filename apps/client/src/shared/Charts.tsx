@@ -256,7 +256,14 @@ export function Sparkline({
   const runs = measuredRuns(points);
   const end = runs.at(-1)!.at(-1)!;
   return (
-    <svg width={width} height={height} aria-hidden className={`shrink-0 ${className}`}>
+    <svg
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="xMaxYMax meet"
+      aria-hidden
+      className={`min-w-0 ${className}`}
+    >
       {runs.map((run) => (
         <path
           key={run[0]!.x}

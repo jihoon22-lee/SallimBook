@@ -252,6 +252,42 @@ def test_same_day_method_switch_preserves_plan_terms_and_closure(env):
         assert usage.requires_confirmation and usage.rules.total_count == 0
 
 
+def test_a_plan_keeps_an_ended_method_while_its_other_terms_change(env):
+    from datetime import date
+
+    from sqlalchemy.orm import Session
+    from test_income import make_account
+
+    from sallimbook.assets.models import Asset
+
+    c, a, engine = env
+    ended, open_, closed = (make_account(engine, a) for _ in range(3))
+    r = create(c, a, account_id=str(ended.id))
+    with Session(engine) as session:
+        for account in (ended, closed):
+            asset = session.get(Asset, account.asset_id)
+            asset.ended_on = date(2026, 1, 31)
+            asset.archived_at = datetime(2026, 1, 31, tzinfo=UTC)
+        session.commit()
+
+    def edit(version, account, **terms):
+        return change(c, a, r["id"], version, account_id=str(account.id), **terms)
+
+    kept = edit(1, ended, expected_amount_krw="12000")
+    assert kept.status_code == 200, kept.text
+    assert get(c, a, r["id"])["versions"][-1]["account_id"] == str(ended.id)
+    # Only the one it already has: nothing new is tied to an account that is closed.
+    refused = edit(2, closed)
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "ACCOUNT_UNAVAILABLE"
+    fresh = c.post(
+        "/api/v1/expense-plans", headers=headers(a), json=payload(account_id=str(ended.id))
+    )
+    assert fresh.status_code == 422
+    assert edit(2, open_).status_code == 200
+    assert edit(3, ended).status_code == 422
+
+
 def test_plan_boundary_days_and_delete_replay(env):
     from uuid import uuid4
 

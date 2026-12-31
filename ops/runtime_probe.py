@@ -13,6 +13,7 @@ from uuid import uuid4
 
 def main():
     from PIL import Image
+    from pillow_heif import from_pillow
     from pypdf import PdfWriter
     from sallimbook.config import Settings
     from sallimbook.core.database import make_engine
@@ -140,7 +141,7 @@ def main():
     assert code == 201
     asset_id = json.loads(body)["id"]
 
-    def attachment(name, mime, content):
+    def attachment(name, mime, content, stored_mime=None):
         documents = set(directory.glob("*.sbdoc"))
         code, body, _ = request(
             "POST",
@@ -166,7 +167,7 @@ def main():
             )
         code, returned, headers = request("GET", path + "/download")
         assert code == 200 and headers["Cache-Control"] == "no-store"
-        assert headers.get_content_type() == mime
+        assert headers.get_content_type() == (stored_mime or mime)
         assert request("GET", path + "/download", authenticated=False)[0] == 401
         code, body, _ = request("GET", path)
         assert code == 200
@@ -192,19 +193,25 @@ def main():
     with Image.open(io.BytesIO(returned)) as clean:
         assert clean.format == "PNG" and not clean.getexif()
         assert clean.size == image.size and clean.convert("RGB").tobytes() == image.tobytes()
+    # A phone photo is decoded in a limited process of its own and kept as JPEG.
+    output = io.BytesIO()
+    from_pillow(image).save(output, quality=90)
+    returned = attachment("synthetic.heic", "image/heic", output.getvalue(), "image/jpeg")
+    with Image.open(io.BytesIO(returned)) as photo:
+        assert photo.format == "JPEG" and photo.size == image.size
     pdf = PdfWriter()
     pdf.add_blank_page(width=72, height=72)
     output = io.BytesIO()
     pdf.write(output)
     assert attachment("synthetic.pdf", "application/pdf", output.getvalue()) == output.getvalue()
-    assert len(list(directory.glob("*.sbdoc"))) == 2
+    assert len(list(directory.glob("*.sbdoc"))) == 3
     code, body, _ = request("GET", "/audit-events")
     assert code == 200 and any(
         row["entity_id"] == asset_id for row in json.loads(body)["items"]
     )
     print(
         "PASS: API UID10001, DDL/trigger-disable/TRUNCATE/audit-UPDATE-DELETE denied, "
-        "tmpfs, native login, normalized PNG, original PDF, AEAD storage/download, "
+        "tmpfs, native login, normalized PNG, HEIC as JPEG, original PDF, AEAD storage/download, "
         "anonymous denial, "
         "audit INSERT/SELECT"
     )

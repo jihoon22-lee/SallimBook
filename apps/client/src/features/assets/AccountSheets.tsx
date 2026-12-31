@@ -16,6 +16,7 @@ import { ConfirmButton, Field, MoneyInput, SheetFooter } from "../../shared/ui";
 import { useWriteMutation } from "../../shared/useWriteMutation";
 import { accountTail } from "./accountNumber";
 import { ACCOUNT_TYPE_KO, INVESTMENT_ACCOUNT_TYPES } from "./assetLabels";
+import { endedNotice } from "./holdings";
 import { saveInitialBalance } from "./initialBalance";
 
 type Account = components["schemas"]["AccountResponse"];
@@ -91,6 +92,7 @@ export function CreateAccountSheet({
       setBalance("");
       setContributed("");
       setPurpose("");
+      chooseOwner(ownerId);
       toast(notice);
       onCreated(assetId);
     },
@@ -142,6 +144,7 @@ export function CreateAccountSheet({
         {isInvestment && (
           <Principal
             prefix="acc"
+            showsReturn
             krw={contributed}
             onKrw={setContributed}
             asOf={contributedAsOf}
@@ -202,6 +205,8 @@ export function EditAccountSheet({
   const [ending, setEnding] = useState(false);
 
   const isInvestment = INVESTMENT_ACCOUNT_TYPES.has(accountType);
+  // A principal that was written stays in sight, also for a kind of account that has no return.
+  const hasPrincipal = isInvestment || Boolean(acc.contributed_krw);
   const numberRef = useRef<HTMLInputElement | null>(null);
   useLayoutEffect(() => {
     if (focusField === "number") numberRef.current?.focus();
@@ -216,7 +221,7 @@ export function EditAccountSheet({
       const nextOwnership: "individual" | "joint" = ownerId ? "individual" : "joint";
       const nextOwner = ownerId || null;
       const nextInclusion: "included" | "excluded" = excluded ? "excluded" : "included";
-      const principal = (isInvestment && sanitizeKrwInput(contributed)) || null;
+      const principal = (hasPrincipal && sanitizeKrwInput(contributed)) || null;
       const principalDate = principal ? contributedAsOf || todaySeoul() : null;
 
       const patch: components["schemas"]["AccountPatch"] = {};
@@ -300,8 +305,8 @@ export function EditAccountSheet({
         }),
       );
     },
-    onSuccess: () => {
-      toast("계좌 사용을 종료했어요. 지난 금액은 남아 있어요.");
+    onSuccess: (_ended, links) => {
+      toast(endedNotice("계좌 사용을 종료했어요", links.as_of_date));
       onRemoved();
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
@@ -345,9 +350,10 @@ export function EditAccountSheet({
           accountType={accountType}
           onAccountType={setAccountType}
         />
-        {isInvestment && (
+        {hasPrincipal && (
           <Principal
             prefix="eacc"
+            showsReturn={isInvestment}
             krw={contributed}
             onKrw={setContributed}
             asOf={contributedAsOf}
@@ -409,9 +415,11 @@ export function EditAccountSheet({
           </>
         ) : (
           <div className="-ml-2.5 flex flex-wrap">
-            <button type="button" className="sb-btn-ghost" onClick={() => setEnding(true)}>
-              사용 종료
-            </button>
+            {!acc.asset.ended_on && (
+              <button type="button" className="sb-btn-ghost" onClick={() => setEnding(true)}>
+                사용 종료
+              </button>
+            )}
             <ConfirmButton
               label="삭제"
               confirmLabel="정말 삭제"
@@ -472,6 +480,7 @@ function InstitutionAndType({
 
 function Principal({
   prefix,
+  showsReturn,
   krw,
   onKrw,
   asOf,
@@ -479,6 +488,7 @@ function Principal({
   focusOnMount,
 }: {
   prefix: string;
+  showsReturn: boolean;
   krw: string;
   onKrw: (next: string) => void;
   asOf: string;
@@ -490,7 +500,7 @@ function Principal({
       <Field
         label="넣은 원금"
         htmlFor={`${prefix}-contrib`}
-        hint="적으면 수익률이 보여요."
+        hint={showsReturn && "적으면 수익률이 보여요."}
         optional
       >
         <MoneyInput

@@ -49,6 +49,7 @@
 
 - **[v2-pragmatic-household-architecture.md](adr/v2-pragmatic-household-architecture.md)** — v2 전면 개편 핵심 아키텍처 결정 (최우선 기준)
 - [passwordless-card-details.md](adr/passwordless-card-details.md) — 별도 암호 없는 서버 필드 암호화 카드 상세
+- [everyday-viewing-and-attachments.md](adr/everyday-viewing-and-attachments.md) — 번호 열람·앱 잠금 유예·첨부 형식 제한 조정
 - [dashboard-first-household-status.md](adr/dashboard-first-household-status.md) · [household-flow-dashboard.md](adr/household-flow-dashboard.md) — 대시보드 우선 홈 및 월간 흐름
 - [household-people.md](adr/household-people.md) — 가족 구성원(`household_people`) 통합 소유자 모델
 - [android-web-shared-ui.md](adr/android-web-shared-ui.md) · [client-implementation-and-tests.md](adr/client-implementation-and-tests.md) — Android/웹 단일 React UI 및 클라이언트 구성

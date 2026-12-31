@@ -3,7 +3,13 @@ import { test } from "node:test";
 import { boundaries, vector } from "../fixtures.mjs";
 import { parseKrwBigInt } from "../../src/shared/format.ts";
 import { allPages } from "../../src/shared/pages.ts";
-import { ownedKrw, heldInMonth, activeTerms, planAnchor } from "../../src/shared/household.ts";
+import {
+  ownedKrw,
+  heldInMonth,
+  endedDuringMonth,
+  activeTerms,
+  planAnchor,
+} from "../../src/shared/household.ts";
 
 test("cursor boundaries and incomplete reads", async () => {
   for (const count of [0, 1, 100, 101, 200, 201, 401]) {
@@ -84,4 +90,35 @@ test("scheduled anchors survive amount edits and valid annual month changes", ()
     ),
     null,
   );
+});
+
+test("a plan paid every few months without a date of its own keeps its months when edited", () => {
+  const quarterly = {
+    tracking_mode: "plan_only",
+    anchor_date: null,
+    frequency: "monthly",
+    interval_count: 3,
+    effective_from: "2026-02-10",
+  };
+  // Terms edited today begin today: the payments of February, May and August must stay there.
+  assert.equal(planAnchor(quarterly, "monthly", 1, "2026-12-31", 25), "2026-02-10");
+  assert.equal(
+    planAnchor({ ...quarterly, anchor_date: "2025-11-25" }, "monthly", 1, "2026-12-31", 25),
+    "2025-11-25",
+  );
+  // Paid every month, or without a day, there is no month to keep.
+  assert.equal(
+    planAnchor({ ...quarterly, interval_count: 1 }, "monthly", 1, "2026-12-31", 25),
+    null,
+  );
+  assert.equal(planAnchor(quarterly, "monthly", 1, "2026-12-31", 0), null);
+  assert.equal(planAnchor(quarterly, "annual", 3, "2026-12-31", 25), null);
+});
+
+test("an item ended on a month's last day still counts for that month, one ended earlier does not", () => {
+  assert.equal(endedDuringMonth({ ended_on: "2026-12-30" }, "2026-12"), true);
+  assert.equal(endedDuringMonth({ ended_on: "2026-12-31" }, "2026-12"), false);
+  assert.equal(endedDuringMonth({ ended_on: "2026-12-31" }, "2027-01"), true);
+  assert.equal(endedDuringMonth({ ended_on: null }, "2026-12"), false);
+  assert.equal(endedDuringMonth({}, "2026-12"), false);
 });

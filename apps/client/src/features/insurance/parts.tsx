@@ -1,6 +1,4 @@
 import type { ReactNode } from "react";
-import { errorMessageKo } from "../../platform/api";
-import { ErrorBanner } from "../../shared/Skeleton";
 import {
   OwnerFilter,
   useHouseholdPeople,
@@ -26,25 +24,6 @@ export function PersonFilter({
       includeJoint={false}
       aside={aside}
     />
-  );
-}
-
-/** A sheet still waiting for its record, or unable to load it. */
-export function SheetLoading({
-  query,
-}: {
-  query: { isError: boolean; error: unknown; refetch: () => unknown };
-}) {
-  if (query.isError)
-    return (
-      <ErrorBanner message={errorMessageKo(query.error)} onRetry={() => void query.refetch()} />
-    );
-  return (
-    <div className="space-y-4 py-1" role="status" aria-label="불러오는 중">
-      <div className="sb-skeleton h-12" />
-      <div className="sb-skeleton h-12" />
-      <div className="sb-skeleton h-12" />
-    </div>
   );
 }
 

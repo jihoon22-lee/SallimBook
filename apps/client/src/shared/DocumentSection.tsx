@@ -11,23 +11,18 @@ import {
   uploadDocumentContent,
 } from "../platform/api";
 import { isNativeAuth, nativeAuth } from "../platform/nativeAuth";
+import { useOnlineStatus } from "../platform/offlineCache";
+import { documentType, HEAD_BYTES } from "./documentType";
 import { formatBytes, formatDateKo } from "./format";
 import { allPages } from "./pages";
+import { ErrorBanner } from "./Skeleton";
 import { useToast } from "./ToastProvider";
 import { ConfirmButton, Row, Rows, Section, Status } from "./ui";
 import { useWriteMutation } from "./useWriteMutation";
 
 type Document = components["schemas"]["DocumentResponse"];
-type Mime = components["schemas"]["DocumentMime"];
 export type DocumentTargetKind = components["schemas"]["DocumentTarget"]["kind"];
 
-const MIME_BY_ENDING: Record<string, Mime> = {
-  pdf: "application/pdf",
-  png: "image/png",
-  webp: "image/webp",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-};
 const PDF_BYTES = 50 * 1024 * 1024;
 const IMAGE_BYTES = 15 * 1024 * 1024;
 
@@ -48,11 +43,21 @@ async function sha256Hex(buf: ArrayBuffer): Promise<string> {
     .join("");
 }
 
-/** Some file pickers leave the type out; the file name then tells. */
-function mimeOf(file: File): Mime | undefined {
-  const ending = file.name.toLowerCase().split(".").at(-1) ?? "";
-  const mime = file.type || MIME_BY_ENDING[ending];
-  return Object.values(MIME_BY_ENDING).find((allowed) => allowed === mime);
+/** Reads a picked file, or says why it cannot be kept. */
+async function readUpload(file: File) {
+  const mime = documentType(new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer()));
+  if (!mime) throw new Error("PDF나 사진 파일만 올릴 수 있어요. (JPG, PNG, WebP, HEIC)");
+  const pdf = mime === "application/pdf";
+  if (file.size > (pdf ? PDF_BYTES : IMAGE_BYTES)) {
+    throw new Error(pdf ? "PDF는 50MB까지 올릴 수 있어요." : "사진은 15MB까지 올릴 수 있어요.");
+  }
+  return { mime, buf: await file.arrayBuffer() };
+}
+
+/** The camera app gives a photo a name nobody can read. */
+function photoName(): string {
+  const now = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Seoul" });
+  return `촬영 ${now.slice(0, 16).replace(":", "")}.jpg`;
 }
 
 /** Receipts, manuals and other papers kept with one record. */
@@ -70,6 +75,7 @@ export function DocumentSection({
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const online = useOnlineStatus();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const queryKey = ["documents", targetKind, targetId] as const;
@@ -91,14 +97,14 @@ export function DocumentSection({
     ]);
 
   const upload = useWriteMutation({
-    mutationFn: async ({ file, mime }: { file: File; mime: Mime }) => {
-      const buf = await file.arrayBuffer();
+    mutationFn: async ({ file, name }: { file: File; name: string }) => {
+      const { mime, buf } = await readUpload(file);
       const checksum = await sha256Hex(buf);
       const created = await apiCall(() =>
         apiClient.POST("/api/v1/documents", {
           params: { header: { "Idempotency-Key": newIdempotencyKey() } },
           body: {
-            original_name: file.name,
+            original_name: name,
             mime_type: mime,
             size_bytes: buf.byteLength,
             checksum_sha256: checksum,
@@ -111,7 +117,7 @@ export function DocumentSection({
     },
     onSuccess: async () => {
       await refresh();
-      toast("서류를 안전하게 첨부했어요.");
+      toast("서류를 첨부했어요.");
     },
     onError: (err) => {
       toast({ message: errorMessageKo(err), tone: "error" });
@@ -119,25 +125,11 @@ export function DocumentSection({
     },
   });
 
-  const onPicked = (input: HTMLInputElement) => {
+  const onPicked = (input: HTMLInputElement, name?: string) => {
     const file = input.files?.[0];
     // The same file can be picked again after an error.
     input.value = "";
-    if (!file) return;
-    const mime = mimeOf(file);
-    if (!mime) {
-      toast({ message: "PDF, JPG, PNG, WebP 파일만 올릴 수 있어요.", tone: "error" });
-      return;
-    }
-    const pdf = mime === "application/pdf";
-    if (file.size > (pdf ? PDF_BYTES : IMAGE_BYTES)) {
-      toast({
-        message: pdf ? "PDF는 50MB 이하로 올려 주세요." : "이미지는 15MB 이하로 올려 주세요.",
-        tone: "error",
-      });
-      return;
-    }
-    upload.mutate({ file, mime });
+    if (file) upload.mutate({ file, name: name ?? file.name });
   };
 
   const remove = useWriteMutation({
@@ -202,10 +194,11 @@ export function DocumentSection({
           <input
             ref={cameraRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            // Capacitor opens the camera for exactly this type; any other list opens the file picker.
+            accept="image/*"
             capture="environment"
             className="hidden"
-            onChange={(e) => onPicked(e.currentTarget)}
+            onChange={(e) => onPicked(e.currentTarget, photoName())}
           />
         </>
       )}
@@ -221,7 +214,7 @@ export function DocumentSection({
       <input
         ref={fileRef}
         type="file"
-        accept=".pdf,image/jpeg,image/png,image/webp"
+        accept=".pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
         className="hidden"
         onChange={(e) => onPicked(e.currentTarget)}
       />
@@ -243,15 +236,17 @@ export function DocumentSection({
         ))}
       </Rows>
     ) : query.isError ? (
-      <p role="alert" className="pb-1 text-xs text-[var(--danger)]">
-        서류를 불러오지 못했어요.
-      </p>
+      <div className={compact ? "" : "pb-3"}>
+        <ErrorBanner message="서류를 불러오지 못했어요." onRetry={() => void query.refetch()} />
+      </div>
     ) : query.data ? (
       <p className="pb-1 text-xs text-[var(--text-muted)]">
         {EXAMPLES[targetKind] ?? "관련 서류를"} 사진이나 PDF로 첨부해 두세요.
       </p>
+    ) : online ? (
+      <div aria-hidden className="sb-skeleton mb-1 h-5 w-56" />
     ) : (
-      query.isLoading && <div aria-hidden className="sb-skeleton mb-1 h-5 w-56" />
+      <p className="pb-1 text-xs text-[var(--text-muted)]">연결하면 볼 수 있어요.</p>
     );
 
   if (!compact)

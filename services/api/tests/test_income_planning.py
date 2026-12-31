@@ -18,6 +18,7 @@ from sallimbook.cashflow import service as cash_service
 from sallimbook.cashflow.calculations import expected_kind, match_receipts
 from sallimbook.cashflow.models import CashRecord
 from sallimbook.cashflow.planning_schemas import BonusChange, BonusInput, ExpectedInput
+from sallimbook.core.audit import AuditEvent
 from sallimbook.core.errors import DomainError
 
 
@@ -192,6 +193,71 @@ def test_cash_unlink_transitions_are_atomic(db_session, db_engine, change):
     )
     assert changed.cash_record_id is None
     assert db_session.get(CashRecord, saved.cash_record_id).state == "void"
+
+
+@pytest.mark.database
+def test_a_deleted_item_can_be_added_again(db_session, db_engine):
+    actor = make_actor(db_engine)
+    other = make_actor(db_engine)
+    salary = ExpectedInput(member_id=actor.member_id, label="합성 월급", amount_krw="2500000")
+    first = service.create_expected(db_session, actor.principal, salary, "salary")
+    with pytest.raises(DomainError) as exc:
+        service.create_expected(db_session, actor.principal, salary, "salary-twice")
+    assert exc.value.code == "INCOME_PLANNING_DUPLICATE"
+    db_session.rollback()
+
+    def switch(record, payload, key, **values):
+        return service.change_expected(
+            db_session,
+            actor.principal,
+            record.id,
+            payload.model_copy(update=values),
+            f'"{record.version}"',
+            key,
+        )
+
+    deleted = switch(first, salary, "salary-off", active=False)
+    again = service.create_expected(
+        db_session,
+        actor.principal,
+        salary.model_copy(update={"amount_krw": "2700000"}),
+        "salary-again",
+    )
+    assert (again.id, again.active, again.amount_krw) == (first.id, True, "2700000")
+    assert again.version == deleted.version + 1
+    actions = db_session.scalars(
+        select(AuditEvent.action)
+        .where(AuditEvent.entity_id == first.id)
+        .order_by(AuditEvent.after_version)
+    ).all()
+    assert actions == ["create", "correct", "create"]
+
+    # Another item cannot take the name of a deleted one, and the answer says what to do instead.
+    side = service.create_expected(
+        db_session, actor.principal, salary.model_copy(update={"label": "합성 부업"}), "side"
+    )
+    switch(again, salary, "salary-off-again", active=False)
+    with pytest.raises(DomainError) as exc:
+        switch(side, salary, "side-to-salary")
+    assert "새로 추가" in exc.value.safe_message
+    db_session.rollback()
+
+    award = service.create_bonus(db_session, actor.principal, bonus(actor), "award")
+    change = BonusChange(**(bonus(actor).model_dump() | {"active": False, "reason": "합성 삭제"}))
+    gone = service.change_bonus(
+        db_session, actor.principal, award.id, change, f'"{award.version}"', "award-off"
+    )
+    assert gone.cash_record_id is None
+    back = service.create_bonus(db_session, actor.principal, bonus(actor), "award-again")
+    assert back.id == award.id and back.cash_record_id != award.cash_record_id
+    assert db_session.get(CashRecord, back.cash_record_id).state == "active"
+    received = select(func.count()).where(
+        CashRecord.household_id == actor.household_id, CashRecord.state == "active"
+    )
+    assert db_session.scalar(received) == 1
+    # What one household deleted never comes back in another.
+    theirs = service.create_bonus(db_session, other.principal, bonus(other), "award-again")
+    assert theirs.id != award.id
 
 
 @pytest.mark.database

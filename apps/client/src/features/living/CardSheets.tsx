@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
 import { apiCall, apiClient, errorMessageKo, newIdempotencyKey } from "../../platform/api";
 import { BottomSheet } from "../../shared/BottomSheet";
 import { formatCardPan, sanitizeKrwInput, todaySeoul } from "../../shared/format";
+import { invalidateFinancial } from "../../shared/invalidations";
 import { OwnerSelect, useHouseholdPeople } from "../../shared/OwnerFilterBar";
 import {
   paymentFields,
@@ -80,6 +82,7 @@ export function CreateCardSheet({
   onClose: () => void;
   onCreated: (cardId: string) => void;
 }) {
+  const qc = useQueryClient();
   const { toast } = useToast();
   const { member } = useAuth();
   const { data: people } = useHouseholdPeople();
@@ -94,6 +97,14 @@ export function CreateCardSheet({
     setNumber(NO_CARD_NUMBER);
     setCreated(null);
   }, [open]);
+  // Listed already although its number is still missing, so nobody adds it once more.
+  useEffect(() => {
+    if (created) void invalidateFinancial(qc, [["cards"]]);
+  }, [created, qc]);
+  const close = () => {
+    if (created) setDraft(draftOf());
+    onClose();
+  };
 
   const mutation = useWriteMutation({
     mutationFn: async () => {
@@ -106,8 +117,12 @@ export function CreateCardSheet({
             body: bodyOf(draft, ownerId),
           }),
         ));
-      setCreated({ id: card.id, version: card.version });
-      if (details) await saveNumber(card, details);
+      try {
+        if (details) await saveNumber(card, details);
+      } catch (err) {
+        setCreated({ id: card.id, version: card.version });
+        throw err;
+      }
       return card.id;
     },
     onSuccess: (id) => {
@@ -123,15 +138,21 @@ export function CreateCardSheet({
   return (
     <BottomSheet
       open={open}
-      onClose={onClose}
+      onClose={close}
       title="카드 추가"
       footer={
         <SheetFooter
           formId="card-create"
-          submitLabel="저장"
+          submitLabel={created ? "번호 저장" : "저장"}
           pending={mutation.isPending}
           disabled={mutation.disabled}
-        />
+        >
+          {created && (
+            <p role="status" className="text-[var(--warning)]">
+              카드는 추가했어요. 카드번호만 아직 저장하지 못했어요.
+            </p>
+          )}
+        </SheetFooter>
       }
     >
       <form
@@ -142,9 +163,13 @@ export function CreateCardSheet({
           mutation.mutate();
         }}
       >
-        <CardFields prefix="c" draft={{ ...draft, ownerId }} onChange={setDraft}>
-          <NumberFields prefix="c" draft={number} onChange={setNumber} />
-        </CardFields>
+        {created ? (
+          <NumberFields prefix="c" draft={number} onChange={setNumber} required />
+        ) : (
+          <CardFields prefix="c" draft={{ ...draft, ownerId }} onChange={setDraft}>
+            <NumberFields prefix="c" draft={number} onChange={setNumber} />
+          </CardFields>
+        )}
       </form>
     </BottomSheet>
   );
@@ -166,7 +191,6 @@ export function EditCardSheet({
   onRemoved: () => void;
 }) {
   const { toast } = useToast();
-  const { appLock } = useAuth();
   const [card, setCard] = useState(opened);
   const [draft, setDraft] = useState(() => draftOf(opened));
   const [number, setNumber] = useState(NO_CARD_NUMBER);
@@ -174,19 +198,7 @@ export function EditCardSheet({
     changeNumber ? "change" : "keep",
   );
   const [ending, setEnding] = useState(false);
-  const locked = appLock?.locked ?? false;
   const onError = (err: unknown) => toast({ message: errorMessageKo(err), tone: "error" });
-
-  useEffect(() => {
-    if (locked) setNumber(NO_CARD_NUMBER);
-  }, [locked]);
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") setNumber(NO_CARD_NUMBER);
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, []);
 
   const saveMutation = useWriteMutation({
     mutationFn: async () => {

@@ -387,6 +387,12 @@ export function toApiError(error: unknown): ApiError {
   return new ApiError(0, error instanceof TypeError ? "NETWORK_UNAVAILABLE" : "REQUEST_FAILED");
 }
 
+/** The answer never came, so what was sent may be saved or not. */
+export function isUnanswered(error: unknown): boolean {
+  const { status } = toApiError(error);
+  return status === 0 || status === 408 || status >= 500;
+}
+
 function errStatus(error: NativeBridgeError): number {
   return error.status;
 }
@@ -615,6 +621,7 @@ export function errorMessageKo(error: unknown): string {
     case "APP_LOCKED":
       return "앱 잠금을 해제한 뒤 계속해 주세요.";
     case "VERSION_CONFLICT":
+    case "VERSION_REQUIRED":
     case "REVISION_CONFLICT":
     case "VALUE_CONFLICT":
       return "그사이 다른 기기에서 내용이 바뀌었어요. 창을 닫았다 다시 열면 최신 내용이 보여요.";
@@ -633,13 +640,15 @@ export function errorMessageKo(error: unknown): string {
         : "입력 내용을 다시 확인해 주세요.";
     }
     case "DOCUMENT_TOO_LARGE":
-      return "파일 크기가 너무 커요. PDF는 50MB, 이미지는 15MB 이하로 올려 주세요.";
-    case "DOCUMENT_UNSAFE":
+      return "파일이 너무 커요. PDF는 50MB, 사진은 15MB까지 올릴 수 있어요.";
+    case "DOCUMENT_PASSWORD_REQUIRED":
+      return "열 때 비밀번호가 필요한 PDF예요. 비밀번호를 푼 파일로 올려 주세요.";
     case "DOCUMENT_MALWARE":
-      return "스크립트나 첨부 실행 파일이 포함된 PDF는 안전을 위해 올릴 수 없어요.";
-    case "DOCUMENT_CONTENT_TYPE":
+      return "스크립트가 들어 있는 PDF는 안전을 위해 올릴 수 없어요. 인쇄 메뉴에서 PDF로 저장한 파일은 올릴 수 있어요.";
+    case "DOCUMENT_UNSAFE":
+      return "PDF를 읽지 못했어요. 파일이 손상되지 않았는지 확인해 주세요.";
     case "DOCUMENT_IMAGE_UNSUPPORTED":
-      return "JPG, PNG, WebP 이미지 또는 PDF 파일만 올릴 수 있어요.";
+      return "사진을 읽지 못했어요. 갤러리에서 다시 저장한 뒤 올려 주세요.";
     case "INSUFFICIENT_STOCK":
       return "재고가 부족해요. 먼저 재고를 입고해 주세요.";
     case "RATE_LIMITED":
