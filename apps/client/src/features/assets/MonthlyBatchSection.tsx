@@ -1,18 +1,25 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
-import { apiCall, apiClient, errorMessageKo, newIdempotencyKey } from "../../platform/api";
+import {
+  apiCall,
+  apiClient,
+  errorMessageKo,
+  newIdempotencyKey,
+  toApiError,
+} from "../../platform/api";
 import {
   currentMonthSeoul,
+  formatDayKo,
   formatKrw,
   formatKrwPlain,
   formatMonthShortKo,
   sanitizeKrwInput,
   shiftMonth,
 } from "../../shared/format";
-import { heldInMonth, ownedKrw } from "../../shared/household";
+import { endedDuringMonth, heldInMonth, ownedKrw } from "../../shared/household";
 import { invalidateFinancial } from "../../shared/invalidations";
-import { useMonth } from "../../shared/MonthContext";
+import { useKeepMonth, useMonth } from "../../shared/MonthContext";
 import { overviewOptions } from "../../shared/overviewQuery";
 import {
   ownerMatches,
@@ -35,6 +42,8 @@ interface AmountRow {
   owner: string;
   liability: boolean;
   included: boolean;
+  /** Day it ended in this month: its last amount is still asked for, but it is no longer ours. */
+  ended: string | null;
   basis: "whole" | "owned";
   share: string;
   group: HoldingGroup;
@@ -90,6 +99,7 @@ export function MonthlyBatchSection({
           owner: personLabel(people, asset.owner_member_id, asset.ownership_kind),
           liability: asset.kind === "liability",
           included: asset.inclusion_status === "included",
+          ended: endedDuringMonth(asset, month) ? (asset.ended_on ?? null) : null,
           basis: asset.amount_basis,
           share: asset.household_share,
           group: holdingGroup(present.get(asset.id) ?? last ?? asset),
@@ -108,6 +118,7 @@ export function MonthlyBatchSection({
 
   const isConfirmed = record?.state === "confirmed";
   const changes = Object.keys(draft).length;
+  useKeepMonth(changes > 0);
   const stale =
     editBase !== undefined &&
     (editBase?.revision_id !== record?.revision_id || editBase?.version !== record?.version);
@@ -158,7 +169,7 @@ export function MonthlyBatchSection({
           }),
         );
       }
-      const revision =
+      let revision =
         base ??
         (await apiCall(() =>
           apiClient.POST("/api/v1/asset-months/{month}/draft", {
@@ -166,6 +177,14 @@ export function MonthlyBatchSection({
             body: { copy_previous: false },
           }),
         ));
+      // An account renamed or added since is taken over first, as saving an amount does.
+      if (record?.scope_stale)
+        revision = await apiCall(() =>
+          apiClient.POST("/api/v1/asset-months/{month}/sync-scope", {
+            params: { path: { month }, header: { "If-Match": `"${revision.version}"` } },
+            body: { revision_id: revision.revision_id },
+          }),
+        );
       await apiCall(() =>
         apiClient.POST("/api/v1/asset-months/{month}/confirm", {
           params: {
@@ -203,7 +222,11 @@ export function MonthlyBatchSection({
             : `금액을 저장했어요. 아직 적지 않은 ${open}개를 채우면 마감할 수 있어요.`,
       );
     },
-    onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
+    onError: (err) => {
+      // The other person wrote this month's first amounts meanwhile: show them beside these.
+      if (toApiError(err).code === "VERSION_REQUIRED") void monthQuery.refetch();
+      toast({ message: errorMessageKo(err), tone: "error" });
+    },
   });
 
   const reopenMutation = useWriteMutation({
@@ -267,10 +290,12 @@ export function MonthlyBatchSection({
       />
     );
 
+  const held = shown.filter((row) => !row.ended);
+  const ended = shown.filter((row) => row.ended);
   let net = 0n;
   let fromLast = 0;
   let unknown = 0;
-  for (const row of shown) {
+  for (const row of held) {
     if (!row.included) continue;
     const typed = draft[row.assetId];
     const amount = typed ?? row.saved ?? row.last?.krw ?? "";
@@ -282,7 +307,7 @@ export function MonthlyBatchSection({
     const owned = ownedKrw(amount, row.basis, row.share);
     net += row.liability ? -owned : owned;
   }
-  const keepable = shown.filter(
+  const keepable = held.filter(
     (row) => row.last && row.saved === null && draft[row.assetId] === undefined,
   );
   const busy = batchMutation.isPending || reopenMutation.isPending;
@@ -382,10 +407,11 @@ export function MonthlyBatchSection({
       <SectionColumns>
         {[
           ...byGroup(
-            shown.filter((row) => row.included),
+            held.filter((row) => row.included),
             (row) => row.group,
           ),
-          { id: "separate", label: "합계에서 뺀 항목", rows: shown.filter((r) => !r.included) },
+          { id: "separate", label: "합계에서 뺀 항목", rows: held.filter((r) => !r.included) },
+          { id: "ended", label: "이 달에 종료한 항목", rows: ended },
         ]
           .filter((group) => group.rows.length > 0)
           .map((group) => (
@@ -480,6 +506,7 @@ function AmountLine({
           ) : (
             <span>{row.owner}</span>
           )}
+          {row.ended && <span>{formatDayKo(row.ended)}에 종료</span>}
           {row.basis === "whole" && row.share !== "1" && (
             <span>전체 평가액, 우리 지분 {formatShare(row.share)}</span>
           )}

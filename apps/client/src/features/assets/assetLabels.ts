@@ -1,7 +1,6 @@
-/** Accounts that take a hand-entered principal. */
+/** Accounts whose return over the principal put in is worked out by the server. */
 export const INVESTMENT_ACCOUNT_TYPES = new Set([
   "brokerage",
-  "cma",
   "isa",
   "pension_savings",
   "irp",

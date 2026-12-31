@@ -16,6 +16,7 @@ import { invalidatePlans } from "../../shared/invalidations";
 import { personLabel, useHouseholdPeople } from "../../shared/OwnerFilterBar";
 import { usePaidWith } from "../../shared/PaymentMethods";
 import { allAssetsOptions, calendarOptions, expensePlansOptions } from "../../shared/queries";
+import { SheetLoading } from "../../shared/Skeleton";
 import { Fact, Facts } from "../../shared/ui";
 import { EditExpensePlanSheet } from "./ExpensePlanSheets";
 import { ECONOMIC_KO } from "./moneyLabels";
@@ -39,11 +40,14 @@ export function PlanSheet({
   const plans = useQuery(expensePlansOptions);
   const [editing, setEditing] = useState(false);
   const plan = plans.data?.items.find((item) => item.id === planId);
-  if (!plans.data) return null;
   if (!plan)
     return (
       <BottomSheet open onClose={onClose} title="지출 계획">
-        <p className="py-3 text-[var(--text-secondary)]">삭제했거나 찾을 수 없는 지출이에요.</p>
+        {plans.data ? (
+          <p className="py-3 text-[var(--text-secondary)]">삭제했거나 찾을 수 없는 지출이에요.</p>
+        ) : (
+          <SheetLoading query={plans} />
+        )}
       </BottomSheet>
     );
   return (

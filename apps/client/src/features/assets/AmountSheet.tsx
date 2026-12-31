@@ -39,7 +39,8 @@ function isOutdated(error: unknown): boolean {
  * started from and a change by the other person is shown instead of overwritten.
  */
 export function AmountSheet({ item, onClose }: { item: Holding; onClose: () => void }) {
-  const month = currentMonthSeoul();
+  // The month the sheet was opened in, also when it is saved after midnight.
+  const [month] = useState(() => currentMonthSeoul());
   const monthName = formatMonthShortKo(month);
   const qc = useQueryClient();
   const { toast } = useToast();

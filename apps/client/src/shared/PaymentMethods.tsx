@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
 import { apiCall, apiClient, errorMessageKo, newIdempotencyKey } from "../platform/api";
 import { todaySeoul } from "./format";
-import { invalidateFinancial } from "./invalidations";
+import { invalidatePlans } from "./invalidations";
 import { allPages } from "./pages";
 import { accountsOptions, cardsOptions } from "./queries";
 import { ErrorBanner } from "./Skeleton";
@@ -223,12 +223,10 @@ export function PaymentSwitchPanel({
       ),
     onSuccess: async (_res, row) => {
       toast(`${row.title}의 결제수단을 바꿨어요.`);
-      await invalidateFinancial(qc, [
-        ["expense-plans"],
-        ["expense-calendar"],
-        ["payment-links"],
-        ["switch-preview"],
-        ["insurance", "summary"],
+      await Promise.all([
+        invalidatePlans(qc),
+        qc.invalidateQueries({ queryKey: ["payment-links"] }),
+        qc.invalidateQueries({ queryKey: ["switch-preview"] }),
       ]);
     },
     onError: (err) => {

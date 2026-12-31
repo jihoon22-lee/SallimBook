@@ -116,7 +116,7 @@ export function ExpensePlansTab({
 
   return (
     <div className="space-y-3.5">
-      {mine.length >= SEARCH_FROM && (
+      {(mine.length >= SEARCH_FROM || search !== "") && (
         <input
           type="search"
           aria-label="지출 계획 검색"

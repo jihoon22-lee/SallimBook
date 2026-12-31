@@ -200,13 +200,17 @@ function LeftOver() {
   const { month } = useMonth();
   const query = useQuery({ ...overviewOptions(month), placeholderData: keepPreviousData });
   const current = currentMonthSeoul();
-  const plan = query.data?.plan;
+  // The month before bridges a short load. Offline nothing follows it, so it is not shown for this.
+  const waiting = query.isPlaceholderData && query.fetchStatus === "paused";
+  const plan = waiting ? undefined : query.data?.plan;
   const title = `${month === current ? "이번 달" : formatMonthShortKo(month, current)} 남는 돈`;
   if (!plan) {
     return (
       <Section title={title} aside={<MonthStepper />} className="pb-4">
         {query.isError ? (
           <ErrorBanner message={errorMessageKo(query.error)} onRetry={() => void query.refetch()} />
+        ) : query.fetchStatus === "paused" ? (
+          <p className="py-3 text-[var(--text-muted)]">연결하면 이 달 금액을 볼 수 있어요.</p>
         ) : (
           <div className="sb-skeleton h-24" />
         )}
@@ -224,6 +228,13 @@ function LeftOver() {
   const unknown = [
     plan.expected_income_unknown_count > 0 && `수입 ${plan.expected_income_unknown_count}건`,
     plan.planned_unknown_count > 0 && `지출 ${plan.planned_unknown_count}건`,
+  ].filter(Boolean);
+  const notes = [
+    noIncome
+      ? "예상 수입을 등록하면 남는 돈이 보여요."
+      : unknown.length > 0 && `금액을 모르는 ${unknown.join(", ")}은 빼고 계산했어요.`,
+    plan.unconverted_count > 0 &&
+      `며칠마다 내는 ${plan.unconverted_count}건은 한 달 금액이 없어서 뺐어요.`,
   ].filter(Boolean);
 
   return (
@@ -249,7 +260,8 @@ function LeftOver() {
         <FlowLegend parts={parts}>
           {!noIncome && (
             <div className="flex gap-1.5">
-              <dt>예상 수입</dt>
+              {/* Whatever month is chosen, the income is the one expected today. */}
+              <dt>{month === current ? "예상 수입" : "지금 예상 수입"}</dt>
               <dd
                 aria-label={formatKrw(plan.expected_income_known_krw)}
                 className="font-semibold text-[var(--text)] tabular-nums"
@@ -259,12 +271,8 @@ function LeftOver() {
             </div>
           )}
         </FlowLegend>
-        {(noIncome || unknown.length > 0) && (
-          <span className="mt-2 block text-xs text-[var(--text-muted)]">
-            {noIncome
-              ? "예상 수입을 등록하면 남는 돈이 보여요."
-              : `금액을 모르는 ${unknown.join(", ")}은 빼고 계산했어요.`}
-          </span>
+        {notes.length > 0 && (
+          <span className="mt-2 block text-xs text-[var(--text-muted)]">{notes.join(" ")}</span>
         )}
       </Link>
     </Section>

@@ -174,7 +174,8 @@ export function IncomeAndBonusTab({
     ownerFilter === "all"
       ? summary.expected
       : summary.expected.members.find((row) => row.member_id === ownerFilter);
-  const receipts = new Map(summary.expected_receipts.map((r) => [r.expected_income_id, r]));
+  // A summary the phone kept from an earlier version does not name the receipts yet.
+  const receipts = new Map((summary.expected_receipts ?? []).map((r) => [r.expected_income_id, r]));
   const bonusOf = new Map(bonuses.map((bonus) => [bonus.cash_record_id, bonus]));
   const expectedRows = mine(expected);
   const receivedRows = mine(received);

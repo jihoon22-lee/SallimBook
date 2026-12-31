@@ -176,6 +176,11 @@ export function shiftMonth(month: string, delta: number): string {
   return `${String(nextY).padStart(4, "0")}-${String(nextM).padStart(2, "0")}`;
 }
 
+/** "2026-02" → "2026-02-28" */
+export function lastDayOfMonth(month: string): string {
+  return addDaysIso(`${shiftMonth(month, 1)}-01`, -1);
+}
+
 export function formatMonthKo(month: string): string {
   const [y, m] = month.split("-");
   if (!y || !m) return month;

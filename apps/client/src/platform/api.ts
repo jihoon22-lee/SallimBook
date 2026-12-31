@@ -621,6 +621,7 @@ export function errorMessageKo(error: unknown): string {
     case "APP_LOCKED":
       return "앱 잠금을 해제한 뒤 계속해 주세요.";
     case "VERSION_CONFLICT":
+    case "VERSION_REQUIRED":
     case "REVISION_CONFLICT":
     case "VALUE_CONFLICT":
       return "그사이 다른 기기에서 내용이 바뀌었어요. 창을 닫았다 다시 열면 최신 내용이 보여요.";

@@ -4,6 +4,7 @@ import { boundaries } from "../fixtures.mjs";
 import {
   byGroup,
   commonBasisMonth,
+  endedNotice,
   formatPercentSigned,
   formatShare,
   holdingGroup,
@@ -70,4 +71,15 @@ test("the note names the month most amounts are from", () => {
   assert.equal(holdingsNote([row({ basis_month: null })], "2026-12"), "1개");
   assert.equal(formatShare("0.5"), "50%");
   assert.equal(formatShare("0.3333"), "33.33%");
+});
+
+test("ending an item on a month's last day says when it leaves the list", () => {
+  assert.equal(
+    endedNotice("보유를 종료했어요", "2026-12-31"),
+    "보유를 종료했어요. 이 달 마지막 날까지는 합계에 들어가고, 목록에서는 내일 빠져요.",
+  );
+  assert.equal(
+    endedNotice("보유를 종료했어요", "2026-12-15"),
+    "보유를 종료했어요. 지난 금액은 남아 있어요.",
+  );
 });
