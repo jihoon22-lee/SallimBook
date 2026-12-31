@@ -81,10 +81,13 @@ _ACTIVE_ACTIONS = frozenset(
     {"/JavaScript", "/Launch", "/GoToE", "/GoToR", "/SubmitForm", "/ImportData"}
 )
 _OBJECT_START = re.compile(rb"(?<!\d)(\d++)[\s\0]++(\d++)[\s\0]++obj")
-# The same as words in the file. Shorter ones would also turn up in the data of a photo.
+# The same as words in the file. A short one can also turn up in the data of a photo: a script
+# of its own always comes with its action, and /JS counts beside the only other one that has it.
 _ACTIVE_WORDS = frozenset(name.encode() for name in _ACTIVE_ACTIONS | {"/XFA"})
+_SCRIPTED_MEDIA = frozenset({b"/Rendition", b"/JS"})
 _NAME = re.compile(rb"/[^\s\0()<>\[\]{}/%]*+")
 _ESCAPED = re.compile(rb"#([0-9A-Fa-f]{2})")
+_UNBROKEN = re.compile(rb"[^\s\0()<>\[\]{}]*+")
 
 
 class _Objects:
@@ -128,11 +131,11 @@ class _Objects:
         return objects
 
 
-def _is_active(reader, data: bytes) -> bool:
+def _is_active(reader, objects: _Objects) -> bool:
     """Whether anything in the PDF starts a script, a program or a form, wherever it is."""
     from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 
-    objects, seen, waiting = _Objects(reader, data), set(), [reader.trailer]
+    seen, waiting = set(), [reader.trailer]
     while waiting:
         value = waiting.pop()
         if isinstance(value, IndirectObject):
@@ -151,21 +154,33 @@ def _is_active(reader, data: bytes) -> bool:
     return False
 
 
-def _mentions_active(reader, data: bytes) -> bool:
+def _starts_a_string(text: bytes, end: int) -> bool:
+    """Whether what stands before `end` is the beginning of a string, such as a link."""
+    opened = text.rfind(b"(", 0, end)
+    return opened >= 0 and _UNBROKEN.fullmatch(text, opened + 1, end) is not None
+
+
+def _mentions_active(reader, objects: _Objects, data: bytes) -> bool:
     """Whether a script, a program or a form is written anywhere in the file, also out of use.
 
     The reader keeps the first of two entries with the same name and leaves out what follows one
     that it cannot read. A viewer may go on with the rest.
     """
-    packed = (reader.get_object(number) for number in {n for n, _ in reader.xref_objStm.values()})
-    for text in chain([data], (stream.get_data() for stream in packed if stream is not None)):
-        before, end = b"", 0
+    from pypdf.generic import IndirectObject
+
+    packed = (
+        stream.get_data()
+        for number in {number for number, _ in reader.xref_objStm.values()}
+        for stream in objects.read(IndirectObject(number, 0, reader))
+    )
+    unseen = set(_ACTIVE_WORDS | _SCRIPTED_MEDIA)
+    for text in chain([data], packed):
         for found in _NAME.finditer(text):
             name = _ESCAPED.sub(lambda code: bytes([int(code[1], 16)]), found[0])
-            # Right behind another name it is a part of a link, except in /S/JavaScript.
-            if name in _ACTIVE_WORDS and (found.start() != end or before == b"/S"):
-                return True
-            before, end = name, found.end()
+            if name in unseen and not _starts_a_string(text, found.start()):
+                unseen.remove(name)
+                if name in _ACTIVE_WORDS or unseen.isdisjoint(_SCRIPTED_MEDIA):
+                    return True
     return False
 
 
@@ -186,7 +201,8 @@ def count_pages(data: bytes) -> int:
     pages = len(reader.pages)
     if pages < 1:
         raise ValueError("No pages")
-    if _is_active(reader, data) or _mentions_active(reader, data):
+    objects = _Objects(reader, data)
+    if _is_active(reader, objects) or _mentions_active(reader, objects, data):
         sys.exit(ACTIVE)
     return pages
 

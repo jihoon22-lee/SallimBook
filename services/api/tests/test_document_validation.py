@@ -329,10 +329,11 @@ def test_pdf_allows_large_page_counts_and_blocks_active_scripts():
 _SCRIPT = b"<< /S /JavaScript /JS (app.alert\\(1\\)) >>"
 
 
-def _raw_pdf(opens: bytes, objects=None, compressed=None) -> bytes:
+def _raw_pdf(opens: bytes, objects=None, compressed=None, *, generation=0) -> bytes:
     """A one-page PDF written by hand that says what it `opens` with.
 
-    `compressed` lists the objects that are in the object stream with the number 4.
+    `compressed` lists the objects that are in the object stream with the number 4, which can be
+    of another `generation`.
     """
     body = {
         1: b"<< /Type /Catalog /Pages 2 0 R /OpenAction " + opens + b" >>",
@@ -342,8 +343,8 @@ def _raw_pdf(opens: bytes, objects=None, compressed=None) -> bytes:
     body.update(objects or {})
     data, rows = bytearray(b"%PDF-1.7\n"), {number: (2, 4, 0) for number in compressed or ()}
     for number, content in sorted(body.items()):
-        rows[number] = (1, len(data), 0)
-        data += b"%d 0 obj\n%s\nendobj\n" % (number, content)
+        rows[number] = (1, len(data), generation if number == 4 else 0)
+        data += b"%d %d obj\n%s\nendobj\n" % (number, rows[number][2], content)
     last, start = max(rows) + 1, len(data)
     rows[last] = (1, start, 0)
     table = b"".join(
@@ -410,10 +411,20 @@ _TURNS = b"<< /S /GoTo /D [3 0 R /Fit] "
         (_TURNS + b"/X ? /Next << /S /Launch /F (synthetic) >> >>", {}, []),
         (b"5 0 R", {4: _object_stream(5, _TURNS + b"/X ? /Next << /S /Launch >> >>")}, [5]),
         (_TURNS + b"null /Next << /S /Launch /F (synthetic) >> >>", {}, []),
+        # Media that comes with a script, and a form that follows a name without a space.
+        (_TURNS + b">> /OpenAction << /S /Rendition /OP 0 /JS (synthetic) >>", {}, []),
+        (b"[3 0 R /Fit] /AcroForm << >> /AcroForm <</X/Y/XFA(synthetic)>>", {}, []),
     ],
 )
 def test_a_script_is_found_where_the_reader_leaves_it_out(opens, objects, compressed):
     assert _refused(_raw_pdf(opens, objects, compressed), "application/pdf") == "DOCUMENT_MALWARE"
+
+
+def test_a_script_is_found_in_packed_objects_the_reader_overlooks():
+    pdf = _raw_pdf(
+        b"[3 0 R /Fit] /OpenAction 5 0 R", {4: _object_stream(5, _SCRIPT)}, [5], generation=1
+    )
+    assert _refused(pdf, "application/pdf") == "DOCUMENT_MALWARE"
 
 
 def test_a_pdf_with_small_mistakes_and_links_is_kept():
@@ -421,6 +432,7 @@ def test_a_pdf_with_small_mistakes_and_links_is_kept():
         b"/PageMode /UseNone /PageMode /UseOutlines",
         b"/X ? /PageMode /UseNone",
         b"/URI << /Base (https://example.com/wiki/JavaScript) >>",
+        b"/X << /S /Rendition /OP 0 >>",
     ):
         pdf = _raw_pdf(b"[3 0 R /Fit] " + more)
         assert validate_document(pdf, "application/pdf").page_count == 1
