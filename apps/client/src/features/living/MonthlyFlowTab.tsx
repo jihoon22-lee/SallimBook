@@ -1,51 +1,79 @@
-import { currentMonthSeoul, parseKrwBigInt, addKrw } from "../../shared/format";
 import { useQuery } from "@tanstack/react-query";
 import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
-import { PageSkeleton, ErrorBanner } from "../../shared/Skeleton";
-import { Wallet } from "lucide-react";
 import { DualBarChart } from "../../shared/Charts";
+import { addKrw, currentMonthSeoul, formatKrwMan, parseKrwBigInt } from "../../shared/format";
+import { ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
+import { Row, Rows, Section } from "../../shared/ui";
 
-export function MonthlyFlowTab({ month }: { month: string }) {
-  const currentMonth = currentMonthSeoul();
-  const trendsTo = month > currentMonth ? currentMonth : month;
+/** Received income beside planned spending for the last twelve months. */
+export function MonthlyFlowTab() {
+  const to = currentMonthSeoul();
   const query = useQuery({
-    queryKey: ["trends", trendsTo, 12],
+    queryKey: ["trends", to, 12],
     queryFn: () =>
       apiCall(() =>
-        apiClient.GET("/api/v1/household-trends", {
-          params: { query: { to: trendsTo, months: 12 } },
-        }),
+        apiClient.GET("/api/v1/household-trends", { params: { query: { to, months: 12 } } }),
       ),
   });
 
-  if (query.isLoading) return <PageSkeleton />;
-  if (query.isError) {
-    return (
+  if (!query.data) {
+    return query.isError ? (
       <ErrorBanner message={errorMessageKo(query.error)} onRetry={() => void query.refetch()} />
+    ) : (
+      <ListSkeleton />
     );
   }
 
-  const planPoints = query.data?.plan ?? [];
-  const chartItems = planPoints.map((p) => ({
-    label: p.month,
-    primaryKrw: parseKrwBigInt(p.actual_income_krw) > 0n ? p.actual_income_krw : p.income_known_krw,
-    secondaryKrw: addKrw([p.spending_known_krw, p.loan_known_krw, p.transfer_known_krw]),
-  }));
+  const items = query.data.plan.map((month) => {
+    // Without anything received, the month shows what was expected and says so.
+    const expected =
+      parseKrwBigInt(month.actual_income_krw) === 0n && parseKrwBigInt(month.income_known_krw) > 0n;
+    return {
+      label: month.month,
+      primaryKrw: expected ? month.income_known_krw : month.actual_income_krw,
+      expectedLabel: expected ? "예상 수입" : undefined,
+      secondaryKrw: addKrw([
+        month.spending_known_krw,
+        month.loan_known_krw,
+        month.transfer_known_krw,
+      ]),
+      detail: (
+        <p className="sb-row-sub mt-1 pl-4.5 tabular-nums">
+          <span>소비 {formatKrwMan(month.spending_known_krw)}</span>
+          <span>대출 {formatKrwMan(month.loan_known_krw)}</span>
+          <span>저축·이체 {formatKrwMan(month.transfer_known_krw)}</span>
+        </p>
+      ),
+    };
+  });
 
   return (
-    <div className="space-y-4">
-      <div className="sb-card p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Wallet className="h-4.5 w-4.5 text-[var(--accent)]" />
-          <h2 className="text-base font-bold text-[var(--text)]">최근 12개월 수입·지출 흐름</h2>
+    <div className="space-y-3.5">
+      <Section title="최근 12개월" className="pb-4">
+        <div className="mt-2">
+          <DualBarChart
+            items={items}
+            primaryLabel="받은 수입"
+            secondaryLabel="계획한 지출"
+            ariaLabel="최근 12개월의 수입과 계획한 지출"
+          />
         </div>
-        <DualBarChart
-          items={chartItems}
-          primaryLabel="수입"
-          secondaryLabel="지출·대출·저축"
-          ariaLabel="최근 12개월 수입과 지출 비교"
-        />
-      </div>
+        {items.some((item) => item.expectedLabel) && (
+          <p className="mt-2 text-xs text-[var(--text-muted)]">
+            연한 막대는 받은 기록이 없는 달이라 예상 수입으로 그렸어요.
+          </p>
+        )}
+      </Section>
+      <Section title="더 길게 보기">
+        <Rows>
+          <Row
+            title="연간 리포트"
+            sub="한 해의 순자산과 수입, 의료비"
+            to="/reports/annual"
+            chevron
+          />
+        </Rows>
+      </Section>
     </div>
   );
 }

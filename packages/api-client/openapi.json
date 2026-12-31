@@ -14551,6 +14551,25 @@
         "title": "PaymentSwitchRow",
         "type": "object"
       },
+      "PayoutCase": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "PayoutCase",
+        "type": "object"
+      },
       "PayoutCorrection": {
         "additionalProperties": false,
         "properties": {
@@ -14723,6 +14742,14 @@
             "description": "사건 필터로 조회한 경우 이 사건에 배분된 원수령액",
             "title": "Case Amount Krw"
           },
+          "cases": {
+            "description": "이 입금을 배분한 사건. 여러 번 배분해도 한 번만 담는다.",
+            "items": {
+              "$ref": "#/components/schemas/PayoutCase"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
           "cash": {
             "$ref": "#/components/schemas/CashResponse"
           },
@@ -14868,6 +14895,14 @@
             ],
             "description": "사건 필터로 조회한 경우 이 사건에 배분된 원수령액",
             "title": "Case Amount Krw"
+          },
+          "cases": {
+            "description": "이 입금을 배분한 사건. 여러 번 배분해도 한 번만 담는다.",
+            "items": {
+              "$ref": "#/components/schemas/PayoutCase"
+            },
+            "title": "Cases",
+            "type": "array"
           },
           "cash": {
             "$ref": "#/components/schemas/CashResponse"

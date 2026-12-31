@@ -13,7 +13,7 @@ const PLACES = [
   { to: "/reports/annual", title: "연간 리포트", sub: "한 해 순자산과 수입, 의료비" },
   { to: "/activity", title: "최근 활동", sub: "둘이 등록하고 고친 기록" },
   { to: "/more/review", title: "데이터 점검", sub: "오래된 금액, 겹친 등록, 끊긴 결제수단" },
-  { to: "/settings", title: "설정", sub: "가족, 화면 테마, 앱 잠금, 알림, 내보내기" },
+  { to: "/settings", title: "설정", sub: "가족, 화면 색, 잠금과 알림, 로그인 기기, 자료 내려받기" },
 ];
 
 export function MorePage() {

@@ -42,8 +42,8 @@
       "git_sha1": "e9a38f5ee6fed120d1a0d0ae69eb9e6084fcc510"
     },
     "README.md": {
-      "sha256": "1ae90f9e7d5131c9df067aa8c34a15ab9d16edec46a83c0e17bd139a50f5bedc",
-      "git_sha1": "3b3be2c0de945245823ebb2782feff5058fb1733"
+      "sha256": "85e8cedf7732d122bc72a7765373933cb64437a26465aa358c840e09d6941792",
+      "git_sha1": "097420f1dc216b01208e11f9f7e1403e486c3f9f"
     },
     "SECURITY.md": {
       "sha256": "2422e17adb037d5bd8474b5ec18d2905165e218c385ba20f4297d69d46ad019d",
@@ -66,20 +66,20 @@
       "git_sha1": "bab1a57b3dad2ea9d52d40904f97319468f57b51"
     },
     "docs/api-contract.md": {
-      "sha256": "af3637aed2a12a82d363d4f3e1277aea08590abcdaea5ddbeb4dfaa7b19192e9",
-      "git_sha1": "d0d8d0a1579efae292004ab9044aa2654d83d240"
+      "sha256": "445f1902cce7a847c62822545d58a8ae475d8e1b9eaa48d51527549e475fb2f2",
+      "git_sha1": "d3d334c58a01959f2325407cff7c3327f9379572"
     },
     "docs/screen-specifications.md": {
-      "sha256": "e5b0786acbe1ea51068a48c6ddbfa2d7eee836065730202f39fc506b94c21423",
-      "git_sha1": "a824284f957051df69e3db1ed11f0f856d4f8f32"
+      "sha256": "52ee7ccbd874a62f36271c32493660d7299245bcbed0b09327a0be4bbb30d658",
+      "git_sha1": "35f3dc6ba9c09a7e1fc819dd7d9aaca49694512e"
     },
     "docs/security-authentication.md": {
       "sha256": "3783889b2737c78541b09826a8d9e3ea8f78f51439ba3fb81958abecf901cb9c",
       "git_sha1": "ccc1704bf1aa09fa85bdf940537d0e1349bf826f"
     },
     "docs/insurance-workflows.md": {
-      "sha256": "9d146f35589aab67a0cefff6d7ebbb0690f8c66d80c060cccb15044da66fdd18",
-      "git_sha1": "02eedc1daddaa1796829764890aa02aaa6831baf"
+      "sha256": "a94dda836937c3311aad23aa4cedf366490aabe2605cc2f54ea23d17f6f614dd",
+      "git_sha1": "0c544f82cdc2e88335aab71f4f0aed0f6db32bfd"
     },
     "docs/development-environment.md": {
       "sha256": "331c3235c26ca9811b8be6a105d000c9bcdda5935311ec1b66aa9dbdb7fd0984",
@@ -114,8 +114,8 @@
       "git_sha1": "8d85b0041b74f1df30d634b0e550a5003979f692"
     },
     "docs/requirements-traceability.md": {
-      "sha256": "470c021859f2c6675c9231903e00477c992571149b1bd389d7847d632ffff556",
-      "git_sha1": "f9c6b9af62860d95ada15497a49d4c89e2dd3d3e"
+      "sha256": "eec1abadc6027403c4e7cb01a44d04eaa73caf8b7325c4094ebcdd028bf57265",
+      "git_sha1": "3899c02d13c418bf0b125bd0ab774adf7e45b86e"
     },
     "docs/native-bridge-contract.md": {
       "sha256": "59178fb7a77bb76e44c0de2e4127264b96a5ffcf8776b1dab0ded8b1f304056f",

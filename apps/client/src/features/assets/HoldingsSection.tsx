@@ -203,12 +203,9 @@ export function HoldingsSection({
           onEdit={(field) => setEditing({ id: detail.asset_id, field })}
         />
       )}
-      {amount && (
-        <AmountSheet key={amount.asset_id} item={amount} onClose={() => setAmountId(null)} />
-      )}
+      {amount && <AmountSheet item={amount} onClose={() => setAmountId(null)} />}
       {editingAccount && (
         <EditAccountSheet
-          key={editingAccount.id}
           account={editingAccount}
           focusField={editing?.field}
           onClose={() => setEditing(null)}
@@ -225,7 +222,6 @@ export function HoldingsSection({
       )}
       {editingAsset && (
         <EditAssetSheet
-          key={editingAsset.id}
           asset={editingAsset}
           onClose={() => setEditing(null)}
           onSaved={() => {

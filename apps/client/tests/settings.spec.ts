@@ -7,6 +7,7 @@ import { MEMBER_ME, PERSON_ME, PERSON_PARENT, mockV2Api } from "./v2Fixture";
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const row = (page: Page, text: string) => page.getByRole("listitem").filter({ hasText: text });
 const list = (items: unknown[]) => ({ items, next_cursor: null });
 const otherDevice = {
   id: "00000000-0000-4000-8000-000000000102",
@@ -44,7 +45,7 @@ test("Settings lists are independently recoverable and a missing family never of
     return route.fulfill({ json: list(items) });
   });
   await page.goto("/settings");
-  const invite = button(page, "배우자 연결 코드 발급");
+  const invite = button(page, "배우자 연결 코드 만들기");
   await expect(page.getByRole("alert").filter({ hasText: "불러오지 못했어요" })).toHaveCount(3);
   await expect(invite).toHaveCount(0);
   fail = false;
@@ -53,8 +54,8 @@ test("Settings lists are independently recoverable and a missing family never of
     await warning.getByRole("button", { name: "다시 시도" }).click();
     await expect(warning).toHaveCount(0);
   }
-  await expect(page.getByText(credential.label)).toBeVisible();
-  await expect(page.getByText(otherDevice.label)).toBeVisible();
+  await expect(row(page, credential.label)).toBeVisible();
+  await expect(row(page, otherDevice.label)).toBeVisible();
   await expect(invite).toBeVisible();
   expect(homeRequests).toBe(0);
 });
@@ -67,7 +68,9 @@ test("Settings family edits use a version, invalidate the list and keep the sele
   let added = false;
   let version: string | undefined;
   let keySent = false;
-  await page.route("**/api/v1/household/people**", (route) => {
+  let refresh = Promise.resolve();
+  let arrive = () => {};
+  await page.route("**/api/v1/household/people**", async (route) => {
     const req = route.request();
     if (req.method() === "POST") {
       added = true;
@@ -79,6 +82,7 @@ test("Settings family edits use a version, invalidate the list and keep the sele
       relative = { ...relative, ...req.postDataJSON(), version: relative.version + 1 };
       return route.fulfill({ json: relative });
     }
+    await refresh;
     return route.fulfill({
       json: list([
         PERSON_ME,
@@ -90,22 +94,31 @@ test("Settings family edits use a version, invalidate the list and keep the sele
     });
   });
   await page.goto("/settings");
-  for (const option of ["라이트", "시스템", "다크"]) await button(page, option).click();
-  await expect(button(page, "다크")).toHaveAttribute("aria-pressed", "true");
+  for (const name of ["밝게", "기기에 맞춤", "어둡게"]) {
+    await page.getByRole("radio", { name }).click();
+    await expect(page.getByRole("radio", { name })).toBeChecked();
+  }
   await button(page, "가족 추가").click();
   await page.locator("#fp-name").fill("첫째");
-  await page.locator("#fp-rel").selectOption("child");
-  await button(page, "추가").click();
+  await page.getByRole("radio", { name: "자녀" }).click();
+  await button(page, "저장").click();
   await expect(button(page, "첫째 수정")).toBeVisible();
   expect(keySent).toBe(true);
+  // The next change is saved while the refreshed list is still on its way.
+  refresh = new Promise((resolve) => (arrive = resolve));
   await button(page, "어머니 수정").click();
+  await page.locator("#efp-name").fill("시어머니");
+  await button(page, "저장").click();
+  await button(page, "시어머니 수정").click();
+  expect(version).toBe('"1"');
   await page.locator("#efp-name").fill("부모님");
   await button(page, "저장").click();
   await expect(button(page, "부모님 수정")).toBeVisible();
-  expect(version).toBe('"1"');
+  expect(version).toBe('"2"');
+  arrive();
   await button(page, "부모님 수정").click();
   await page.locator("#efp-name").fill("취소할 이름");
-  await button(page, "취소").click();
+  await button(page, "창 닫기").click();
   await expect(button(page, "부모님 수정")).toBeVisible();
 });
 
@@ -141,18 +154,21 @@ test("Settings retries revocation only after confirmation and a cancel never rem
     return route.fallback();
   });
   await page.goto("/settings");
-  const revoke = button(page, "해제");
-  await expect(revoke).toHaveCount(2);
-  await revoke.last().click();
+  await button(page, "시험 기기 로그아웃").click();
+  const signOut = button(page, "정말 로그아웃");
+  await expect(signOut).toBeVisible();
+  expect(attempts).toBe(0);
+  await signOut.click();
   await page.locator("#reauth-pw").waitFor();
   await button(page, "취소").click();
-  await expect(page.getByText(otherDevice.label)).toBeVisible();
+  await expect(row(page, otherDevice.label)).toBeVisible();
   expect(attempts).toBe(1);
-  await revoke.first().click();
+  await button(page, "시험 패스키 삭제").click();
+  await button(page, "정말 삭제").click();
   await page.locator("#reauth-pw").fill(randomUUID());
   await button(page, "확인하고 계속").click();
-  await expect(page.getByText(credential.label)).toHaveCount(0);
-  await expect(page.getByText(otherDevice.label)).toBeVisible();
+  await expect(row(page, credential.label)).toHaveCount(0);
+  await expect(row(page, otherDevice.label)).toBeVisible();
   expect(versions).toEqual(['"3"', '"2"', '"2"']);
 });
 
@@ -191,7 +207,7 @@ test("Settings password mismatch is local, export downloads once and failed logo
   await button(page, "다른 기기 모두 로그아웃").click();
   await page.locator("#rod-pw").fill(randomUUID());
   await button(page, "모두 로그아웃").click();
-  await expect(page.getByText(otherDevice.label)).toHaveCount(0);
+  await expect(row(page, otherDevice.label)).toHaveCount(0);
   expect(revoked).toBe(true);
   const change = button(page, "비밀번호 변경");
   await change.click();
@@ -207,7 +223,7 @@ test("Settings password mismatch is local, export downloads once and failed logo
   await expect(page.locator("#pw-cur")).not.toBeVisible();
   expect(changes).toBe(1);
   const download = page.waitForEvent("download");
-  await button(page, "전체 자료 내보내기 (ZIP)").click();
+  await button(page, "전체 자료 내려받기").click();
   const file = await download;
   expect(file.suggestedFilename()).toContain(".zip");
   await file.delete();

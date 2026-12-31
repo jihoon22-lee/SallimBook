@@ -248,6 +248,7 @@ export function Rows({ children, label }: { children: ReactNode; label?: string 
 /**
  * One list row. The title opens the row's detail and covers the whole row; anything
  * interactive placed in `sub` or `end` needs `sb-above` or `sb-inline-btn` to stay tappable.
+ * `sub` takes a list of facts, spaced apart, and leaves out the empty ones.
  */
 export function Row({
   lead,
@@ -274,6 +275,7 @@ export function Row({
   chevron?: boolean;
   focused?: boolean;
 }) {
+  const facts = Array.isArray(sub) ? sub.filter(Boolean) : null;
   const ref = useRef<HTMLLIElement | null>(null);
   const [highlight, setHighlight] = useState(false);
   useEffect(() => {
@@ -308,7 +310,11 @@ export function Row({
         ) : (
           <p className="sb-row-title">{title}</p>
         )}
-        {sub && <div className="sb-row-sub">{sub}</div>}
+        {(facts ? facts.length > 0 : sub) && (
+          <div className="sb-row-sub">
+            {facts ? facts.map((fact, index) => <span key={index}>{fact}</span>) : sub}
+          </div>
+        )}
       </div>
       {(amount !== undefined || amountSub) && (
         <div className="shrink-0 text-right">

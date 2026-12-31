@@ -274,6 +274,17 @@ export function Sparkline({
   );
 }
 
+export interface DualBarItem {
+  /** YYYY-MM */
+  label: string;
+  primaryKrw: string;
+  secondaryKrw: string;
+  /** Names an amount that is only expected. Its bar is drawn lighter. */
+  expectedLabel?: string;
+  /** A line about the chosen month, under its two amounts. */
+  detail?: ReactNode;
+}
+
 /** Two amounts side by side for each month; the chosen month is written out above. */
 export function DualBarChart({
   items,
@@ -281,7 +292,7 @@ export function DualBarChart({
   secondaryLabel,
   ariaLabel,
 }: {
-  items: Array<{ label: string; primaryKrw: string; secondaryKrw: string }>;
+  items: DualBarItem[];
   primaryLabel: string;
   secondaryLabel: string;
   ariaLabel: string;
@@ -298,8 +309,9 @@ export function DualBarChart({
     amount(krw) === 0 ? 0 : `max(2px, ${(amount(krw) / max) * 100}%)`;
   const active = selected !== null && selected < items.length ? selected : items.length - 1;
   const current = items[active]!;
+  const nameOf = (item: DualBarItem) => item.expectedLabel ?? primaryLabel;
   const series = [
-    { label: primaryLabel, color: "var(--flow-in)", krw: current.primaryKrw },
+    { label: nameOf(current), color: "var(--flow-in)", krw: current.primaryKrw },
     { label: secondaryLabel, color: "var(--flow-out)", krw: current.secondaryKrw },
   ];
 
@@ -321,6 +333,7 @@ export function DualBarChart({
           </div>
         ))}
       </dl>
+      {current.detail}
       <div
         className="mt-3 grid h-40"
         style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
@@ -332,14 +345,14 @@ export function DualBarChart({
             aria-pressed={index === active}
             onClick={() => setSelected(index)}
             onPointerEnter={(e) => e.pointerType === "mouse" && setSelected(index)}
-            aria-label={`${formatMonthShortKo(item.label, items.at(-1)!.label)} ${primaryLabel} ${formatKrw(item.primaryKrw)}, ${secondaryLabel} ${formatKrw(item.secondaryKrw)}`}
+            aria-label={`${formatMonthShortKo(item.label, items.at(-1)!.label)} ${nameOf(item)} ${formatKrw(item.primaryKrw)}, ${secondaryLabel} ${formatKrw(item.secondaryKrw)}`}
             className={`flex h-full min-w-0 flex-col justify-end rounded-lg pt-1 ${
               index === active ? "bg-[var(--surface-subtle)]" : ""
             }`}
           >
             <span className="flex min-h-0 flex-1 items-end justify-center gap-0.5 border-b border-[var(--border)]">
               <span
-                className="w-[34%] max-w-5 rounded-t bg-[var(--flow-in)]"
+                className={`w-[34%] max-w-5 rounded-t bg-[var(--flow-in)] ${item.expectedLabel ? "opacity-40" : ""}`}
                 style={{ height: barHeight(item.primaryKrw) }}
               />
               <span
