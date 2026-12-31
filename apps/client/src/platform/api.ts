@@ -387,6 +387,12 @@ export function toApiError(error: unknown): ApiError {
   return new ApiError(0, error instanceof TypeError ? "NETWORK_UNAVAILABLE" : "REQUEST_FAILED");
 }
 
+/** The answer never came, so what was sent may be saved or not. */
+export function isUnanswered(error: unknown): boolean {
+  const { status } = toApiError(error);
+  return status === 0 || status === 408 || status >= 500;
+}
+
 function errStatus(error: NativeBridgeError): number {
   return error.status;
 }

@@ -98,6 +98,10 @@ class ExpenseListItem(EntityResponse):
     correction_reason: str | None = Field(repr=False)
     cash: CashResponse
     line_count: int = Field(ge=0)
+    refunded_krw: KrwString = Field(description="이 영수증에서 환불받은 돈. 취소한 환불은 뺀다.")
+    claimed: bool = Field(
+        description="취하하지 않은 청구가 이 영수증을 근거로 삼는지. 지급이 끝났다는 뜻은 아니다."
+    )
 
 
 class ExpenseResponse(ExpenseListItem):
@@ -280,12 +284,25 @@ class PayoutCase(BaseModel):
     title: str = Field(repr=False)
 
 
+class PayoutReturn(BaseModel):
+    id: UUID
+    occurred_on: DateOnly | None
+    amount_krw: KrwString
+
+
 class PayoutListItem(EntityResponse):
     cases: list[PayoutCase] = Field(
         default_factory=list, description="이 입금을 배분한 사건. 여러 번 배분해도 한 번만 담는다."
     )
     case_amount_krw: KrwString | None = Field(
         default=None, description="사건 필터로 조회한 경우 이 사건에 배분된 원수령액"
+    )
+    claim_amount_krw: KrwString | None = Field(
+        default=None, description="청구 필터로 조회한 경우 이 청구에 배분된 원수령액"
+    )
+    returns: list[PayoutReturn] = Field(
+        default_factory=list,
+        description="이 입금에서 보험사에 돌려준 돈. 취소한 반환은 뺀다.",
     )
     insurer_note: str | None = Field(repr=False)
     correction_of_id: UUID | None

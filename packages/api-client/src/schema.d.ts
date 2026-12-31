@@ -6172,6 +6172,11 @@ export interface components {
              */
             case_id: string;
             cash: components["schemas"]["CashResponse"];
+            /**
+             * Claimed
+             * @description 취하하지 않은 청구가 이 영수증을 근거로 삼는지. 지급이 끝났다는 뜻은 아니다.
+             */
+            claimed: boolean;
             /** Correction Of Id */
             correction_of_id: string | null;
             /** Correction Reason */
@@ -6212,6 +6217,11 @@ export interface components {
             /** Receipt Reference */
             receipt_reference: string | null;
             /**
+             * Refunded Krw
+             * @description 이 영수증에서 환불받은 돈. 취소한 환불은 뺀다.
+             */
+            refunded_krw: string;
+            /**
              * Updated At
              * Format: date-time
              */
@@ -6239,6 +6249,11 @@ export interface components {
              */
             case_id: string;
             cash: components["schemas"]["CashResponse"];
+            /**
+             * Claimed
+             * @description 취하하지 않은 청구가 이 영수증을 근거로 삼는지. 지급이 끝났다는 뜻은 아니다.
+             */
+            claimed: boolean;
             /** Correction Of Id */
             correction_of_id: string | null;
             /** Correction Reason */
@@ -6280,6 +6295,11 @@ export interface components {
             public_coverage_krw: string | null;
             /** Receipt Reference */
             receipt_reference: string | null;
+            /**
+             * Refunded Krw
+             * @description 이 영수증에서 환불받은 돈. 취소한 환불은 뺀다.
+             */
+            refunded_krw: string;
             /**
              * Updated At
              * Format: date-time
@@ -8228,6 +8248,11 @@ export interface components {
              */
             cases?: components["schemas"]["PayoutCase"][];
             cash: components["schemas"]["CashResponse"];
+            /**
+             * Claim Amount Krw
+             * @description 청구 필터로 조회한 경우 이 청구에 배분된 원수령액
+             */
+            claim_amount_krw?: string | null;
             /** Correction Of Id */
             correction_of_id: string | null;
             /** Correction Reason */
@@ -8254,6 +8279,11 @@ export interface components {
             id: string;
             /** Insurer Note */
             insurer_note: string | null;
+            /**
+             * Returns
+             * @description 이 입금에서 보험사에 돌려준 돈. 취소한 반환은 뺀다.
+             */
+            returns?: components["schemas"]["PayoutReturn"][];
             /**
              * Updated At
              * Format: date-time
@@ -8291,6 +8321,11 @@ export interface components {
              */
             cases?: components["schemas"]["PayoutCase"][];
             cash: components["schemas"]["CashResponse"];
+            /**
+             * Claim Amount Krw
+             * @description 청구 필터로 조회한 경우 이 청구에 배분된 원수령액
+             */
+            claim_amount_krw?: string | null;
             /** Correction Of Id */
             correction_of_id: string | null;
             /** Correction Reason */
@@ -8318,6 +8353,11 @@ export interface components {
             /** Insurer Note */
             insurer_note: string | null;
             /**
+             * Returns
+             * @description 이 입금에서 보험사에 돌려준 돈. 취소한 반환은 뺀다.
+             */
+            returns?: components["schemas"]["PayoutReturn"][];
+            /**
              * Updated At
              * Format: date-time
              */
@@ -8329,6 +8369,18 @@ export interface components {
             updated_by_member_id: string;
             /** Version */
             version: number;
+        };
+        /** PayoutReturn */
+        PayoutReturn: {
+            /** Amount Krw */
+            amount_krw: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Occurred On */
+            occurred_on: string | null;
         };
         /** @enum {string} */
         PercentUnavailable: "no_previous_month" | "current_missing" | "unconfirmed" | "zero_previous_total" | "negative_previous_total";

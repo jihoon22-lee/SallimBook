@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { CornerDownRight, Plus } from "lucide-react";
@@ -6,7 +6,7 @@ import type { components } from "@sallimbook/api-client";
 import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
 import { DocumentSection } from "../../shared/DocumentSection";
 import { formatDayKo, formatKrw, parseKrwBigInt, todaySeoul } from "../../shared/format";
-import { useLinkTarget, type LinkTarget } from "../../shared/links";
+import { useLinkedItem, useLinkTarget } from "../../shared/links";
 import { personLabel, useHouseholdPeople } from "../../shared/OwnerFilterBar";
 import { ErrorBanner, PageSkeleton } from "../../shared/Skeleton";
 import {
@@ -23,7 +23,7 @@ import {
 } from "../../shared/ui";
 import { awaitsPayment, BENEFIT_KO, claimState, unpaidKrw, VISIT_KIND_KO } from "./caseLabels";
 import { EditCaseSheet } from "./CaseSheets";
-import { ClaimSheet, CreateClaimSheet, type Receipt } from "./ClaimSheets";
+import { claimable, ClaimSheet, CreateClaimSheet, type Receipt } from "./ClaimSheets";
 import { PayoutSheet, RecordPayoutSheet } from "./PayoutSheets";
 import { policiesOptions, workspaceOptions } from "./queries";
 import { ReceiptSheet } from "./ReceiptSheet";
@@ -50,7 +50,21 @@ function CasePage({ caseId }: { caseId: string }) {
   const target = useLinkTarget();
   const workspace = useQuery(workspaceOptions(caseId));
   const [sheet, setSheet] = useState<Sheet | null>(null);
-  useFocusedSheet(target, workspace.isFetching ? undefined : workspace.data, setSheet);
+  useLinkedItem<Sheet>(target, [workspace], {
+    // An old answer may lack the receipt of a visit it already has.
+    find: (id) =>
+      workspace.data && !workspace.isFetching ? sheetOf(workspace.data, id) : undefined,
+    // A share of a deposit is only known by asking.
+    lookUp: async (id) => {
+      const share = await apiCall(() =>
+        apiClient.GET("/api/v1/insurance/payout-allocations/{allocation_id}", {
+          params: { path: { allocation_id: id } },
+        }),
+      );
+      return share.case_id === caseId ? { kind: "payout", id: share.payout_id } : undefined;
+    },
+    open: setSheet,
+  });
 
   if (workspace.isPending) return <PageSkeleton />;
   const error = workspace.isError && (
@@ -87,7 +101,9 @@ function CasePage({ caseId }: { caseId: string }) {
     id: row.id,
     name: nameOf(row),
     on: row.cash.occurred_on,
-    amount: row.cash.amount_krw,
+    amount: String(parseKrwBigInt(row.cash.amount_krw) - parseKrwBigInt(row.refunded_krw)),
+    refunded: row.refunded_krw,
+    claimed: row.claimed,
   }));
   const close = () => setSheet(null);
   const openClaim = (id: string) => setSheet({ kind: "claim", id });
@@ -135,8 +151,7 @@ function CasePage({ caseId }: { caseId: string }) {
                         visit={visit}
                         nested={nested}
                         name={visit.provider_name || visit.label}
-                        amount={null}
-                        onOpen={() => setSheet({ kind: "add-receipt", visit })}
+                        onOpen={() => setSheet(withoutReceipt(visit))}
                       />
                     );
                   return rows.map((row) => (
@@ -145,8 +160,7 @@ function CasePage({ caseId }: { caseId: string }) {
                       visit={visit}
                       nested={nested}
                       name={nameOf(row)}
-                      on={row.cash.occurred_on}
-                      amount={row.cash.amount_krw}
+                      expense={row}
                       onOpen={() => openReceipt(row.id)}
                     />
                   ));
@@ -157,8 +171,7 @@ function CasePage({ caseId }: { caseId: string }) {
                     <VisitRow
                       key={row.id}
                       name={nameOf(row)}
-                      on={row.cash.occurred_on}
-                      amount={row.cash.amount_krw}
+                      expense={row}
                       onOpen={() => openReceipt(row.id)}
                     />
                   ))}
@@ -235,7 +248,6 @@ function CasePage({ caseId }: { caseId: string }) {
       )}
       {sheet?.kind === "claim" && (
         <ClaimSheet
-          caseId={caseId}
           claimId={sheet.id}
           item={claims.items.find((row) => row.id === sheet.id)}
           receipts={receipts}
@@ -264,38 +276,23 @@ function CasePage({ caseId }: { caseId: string }) {
   );
 }
 
-/** Opens what a link points at: a claim, a receipt, a visit or a deposit of this case. */
-function useFocusedSheet(
-  target: LinkTarget | null,
-  workspace: Workspace | undefined,
-  open: (next: Sheet) => void,
-) {
-  const handled = useRef<LinkTarget | null>(null);
-  useEffect(() => {
-    if (!target || !workspace || handled.current === target) return;
-    handled.current = target;
-    const { id } = target;
-    const { claims, expenses, nodes, payouts } = workspace;
-    if (claims.items.some((row) => row.id === id)) return open({ kind: "claim", id });
-    if (expenses.items.some((row) => row.id === id)) return open({ kind: "receipt", id });
-    if (payouts.items.some((row) => row.id === id)) return open({ kind: "payout", id });
-    const visit = nodes.items.find((row) => row.id === id);
-    if (visit) {
-      const receipt = expenses.items.find((row) => row.node_id === id);
-      return open(receipt ? { kind: "receipt", id: receipt.id } : { kind: "add-receipt", visit });
-    }
-    // A share of a deposit is only known by asking. An address that fits nothing opens nothing.
-    apiCall(() =>
-      apiClient.GET("/api/v1/insurance/payout-allocations/{allocation_id}", {
-        params: { path: { allocation_id: id } },
-      }),
-    )
-      .then((share) => {
-        if (share.case_id === workspace.case.id) open({ kind: "payout", id: share.payout_id });
-      })
-      .catch(() => undefined);
-  }, [target, workspace, open]);
+/** What a link points at: a claim, a receipt, a visit or a deposit of this case. */
+function sheetOf({ claims, expenses, nodes, payouts }: Workspace, id: string): Sheet | undefined {
+  if (claims.items.some((row) => row.id === id)) return { kind: "claim", id };
+  if (expenses.items.some((row) => row.id === id)) return { kind: "receipt", id };
+  if (payouts.items.some((row) => row.id === id)) return { kind: "payout", id };
+  const visit = nodes.items.find((row) => row.id === id);
+  if (!visit) return undefined;
+  const receipt = expenses.items.find((row) => row.node_id === id);
+  return receipt ? { kind: "receipt", id: receipt.id } : withoutReceipt(visit);
 }
+
+/** Prescriptions written with earlier versions never hold an amount. Any other visit asks for it. */
+const isPrescription = (visit: Visit) => visit.kind === "prescription";
+const withoutReceipt = (visit: Visit): Sheet => ({
+  kind: isPrescription(visit) ? "visit" : "add-receipt",
+  visit,
+});
 
 /** Newest visit first, each followed by the pharmacies that belong to it. */
 function orderVisits(nodes: Visit[]): Array<{ visit: Visit; nested: boolean }> {
@@ -385,19 +382,18 @@ function VisitRow({
   visit,
   nested = false,
   name,
-  on,
-  amount,
+  expense,
   onOpen,
 }: {
   visit?: Visit;
   /** Belongs to the visit above it, as a pharmacy does. */
   nested?: boolean;
   name: string;
-  on?: string | null;
-  amount: string | null;
+  /** What was paid, once its receipt is written down. */
+  expense?: Expense;
   onOpen: () => void;
 }) {
-  const day = on ?? visit?.start_on;
+  const day = expense?.cash.occurred_on ?? visit?.start_on;
   return (
     <Row
       lead={
@@ -411,7 +407,14 @@ function VisitRow({
         visit && VISIT_KIND_KO[visit.kind],
         visit?.note && <span className="line-clamp-1">{visit.note}</span>,
       ]}
-      amount={<Amount krw={amount} empty="영수증 적기" />}
+      amount={
+        expense || !visit || !isPrescription(visit) ? (
+          <Amount krw={expense?.cash.amount_krw} empty="영수증 적기" />
+        ) : undefined
+      }
+      amountSub={
+        expense && expense.refunded_krw !== "0" && `환불 ${formatKrw(expense.refunded_krw)}`
+      }
       onOpen={onOpen}
     />
   );
@@ -460,10 +463,7 @@ function Claims({ workspace, onOpen }: { workspace: Workspace; onOpen: (id: stri
   );
 }
 
-/**
- * Offers to claim what surely has not been claimed. The page knows how many receipts each claim
- * holds but not which, so it stays silent when the numbers leave room for doubt.
- */
+/** Offers to claim the receipts that no claim holds, until the case is marked as finished. */
 function Unclaimed({
   workspace,
   receipts,
@@ -473,14 +473,11 @@ function Unclaimed({
   receipts: Receipt[];
   onClaim: () => void;
 }) {
-  const { case: item, claims, summary } = workspace;
-  const claimed = claims.items
-    .filter((claim) => claim.claim_state !== "withdrawn")
-    .reduce((count, claim) => count + claim.expense_count, 0);
+  const { case: item, claims } = workspace;
   if (claims.items.length === 0 && receipts.length === 0)
     return <EmptyLine>영수증을 적으면 골라서 청구를 적을 수 있어요.</EmptyLine>;
-  const left = receipts.length - claimed;
-  if (left <= 0 || item.financial_state === "settled" || summary.net_medical_krw === "0")
+  const left = receipts.filter((receipt) => !receipt.claimed && claimable(receipt)).length;
+  if (left === 0 || item.financial_state === "settled")
     return claims.items.length === 0 ? <EmptyLine>적은 청구가 없어요.</EmptyLine> : null;
   return (
     <div
@@ -488,11 +485,7 @@ function Unclaimed({
         claims.items.length > 0 ? "border-t border-[var(--border)]" : ""
       }`}
     >
-      <p className="text-[var(--text-secondary)]">
-        {claimed === 0
-          ? `청구하지 않은 영수증이 ${left}건 있어요.`
-          : "청구하지 않은 영수증이 있어요."}
-      </p>
+      <p className="text-[var(--text-secondary)]">청구하지 않은 영수증이 {left}건 있어요.</p>
       <button type="button" className="sb-btn-secondary shrink-0" onClick={onClaim}>
         청구하기
       </button>

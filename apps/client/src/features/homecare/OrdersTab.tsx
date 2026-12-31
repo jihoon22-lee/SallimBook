@@ -1,46 +1,51 @@
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDayKo, formatKrw, todaySeoul } from "../../shared/format";
-import type { LinkTarget } from "../../shared/links";
-import { EmptyState, ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
+import { useLinkedItem, type LinkTarget } from "../../shared/links";
+import { EmptyState, ErrorBanner, ListSkeleton, MissingParts } from "../../shared/Skeleton";
 import { Row, Rows, Section, SectionColumns, Status } from "../../shared/ui";
 import { homecareErrorKo, usePlanOrder, useReceiveOrder } from "./actions";
 import { counted, quantityToBuy, type Adding, type Order, type PurchaseNeed } from "./homecare";
 import { OrderSheet } from "./OrderSheets";
-import { ordersOptions, PLAN_DAYS, purchasePlanOptions } from "./queries";
+import { orderOptions, ordersOptions, PLAN_DAYS, purchasePlanOptions } from "./queries";
 
 /** What to buy before it runs out, and what is on its way. */
 export function OrdersTab({
   target,
-  onFollowed,
   added,
   onAdd,
 }: {
   /** A purchase, or a consumable with something to buy or on its way. */
   target: LinkTarget | null;
-  onFollowed: () => void;
   /** Purchase just added: its row is highlighted. */
   added: string | null;
   onAdd: (next: Adding) => void;
 }) {
+  const qc = useQueryClient();
   const today = todaySeoul();
   const orders = useQuery(ordersOptions);
   const plan = useQuery(purchasePlanOptions(today));
+  const buy = usePlanOrder();
   const [openId, setOpenId] = useState<string | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
 
   const underWay = orders.data?.items;
   const needs = plan.data?.items;
-  const planLoading = plan.isLoading;
-  useEffect(() => {
-    if (!target || !underWay || planLoading) return;
-    onFollowed();
-    const named =
-      underWay.some((order) => order.consumable_id === target.id) ||
-      needs?.some((need) => need.consumable.id === target.id);
-    if (named) setPointed(target.id);
-    else setOpenId(target.id);
-  }, [target, underWay, needs, planLoading, onFollowed]);
+  useLinkedItem(target, [orders, plan], {
+    find: (id) => {
+      if (underWay?.some((order) => order.id === id)) return () => setOpenId(id);
+      const named =
+        underWay?.some((order) => order.consumable_id === id) ||
+        needs?.some((need) => need.consumable.id === id);
+      return named ? () => setPointed(id) : undefined;
+    },
+    // A finished purchase is no longer listed.
+    lookUp: async (id) => {
+      await qc.fetchQuery(orderOptions(id));
+      return () => setOpenId(id);
+    },
+    open: (show) => show(),
+  });
 
   if (!underWay) {
     return orders.isError ? (
@@ -57,28 +62,34 @@ export function OrdersTab({
     a.consumable_name.localeCompare(b.consumable_name, "ko"),
   );
 
+  const nothing = toBuy.length === 0 && coming.length === 0;
+
   return (
     <div className="space-y-3.5">
-      {plan.isError && !needs && (
+      {plan.isError && !needs ? (
         <ErrorBanner
           message="사야 할 것을 불러오지 못했어요."
           onRetry={() => void plan.refetch()}
         />
+      ) : (
+        !needs && (nothing ? <ListSkeleton /> : <MissingParts queries={[plan]} />)
       )}
-      {toBuy.length === 0 && coming.length === 0 ? (
-        <EmptyState
-          title="지금은 살 것이 없어요"
-          description={`${PLAN_DAYS}일 안에 바꿀 소모품이 모자라면 여기에 보여 드려요.`}
-          action={
-            <button
-              type="button"
-              className="sb-btn-primary"
-              onClick={() => onAdd({ kind: "order" })}
-            >
-              구매 추가
-            </button>
-          }
-        />
+      {nothing ? (
+        needs && (
+          <EmptyState
+            title="지금은 살 것이 없어요"
+            description={`${PLAN_DAYS}일 안에 바꿀 소모품이 모자라면 여기에 보여 드려요.`}
+            action={
+              <button
+                type="button"
+                className="sb-btn-primary"
+                onClick={() => onAdd({ kind: "order" })}
+              >
+                구매 추가
+              </button>
+            }
+          />
+        )
       ) : (
         <SectionColumns>
           {toBuy.length > 0 && (
@@ -88,6 +99,7 @@ export function OrdersTab({
                   <NeedRow
                     key={need.consumable.id}
                     need={need}
+                    buy={buy}
                     focused={need.consumable.id === pointed}
                   />
                 ))}
@@ -124,8 +136,16 @@ export function OrdersTab({
   );
 }
 
-function NeedRow({ need, focused }: { need: PurchaseNeed; focused: boolean }) {
-  const plan = usePlanOrder();
+function NeedRow({
+  need,
+  buy,
+  focused,
+}: {
+  need: PurchaseNeed;
+  /** Shared by all rows: the next one can be added once this one is saved. */
+  buy: ReturnType<typeof usePlanOrder>;
+  focused: boolean;
+}) {
   const { consumable } = need;
   const quantity = quantityToBuy(need);
   const amount = counted(quantity, consumable.unit);
@@ -148,9 +168,9 @@ function NeedRow({ need, focused }: { need: PurchaseNeed; focused: boolean }) {
           type="button"
           className="sb-btn-secondary sb-above shrink-0"
           aria-label={`${consumable.name} ${amount} 살 목록에 담기`}
-          disabled={plan.disabled}
+          disabled={buy.disabled}
           onClick={() =>
-            plan.mutate({
+            buy.mutate({
               order: { consumableId: consumable.id, quantity },
               name: consumable.name,
               unit: consumable.unit,

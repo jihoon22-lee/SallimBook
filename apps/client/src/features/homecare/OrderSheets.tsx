@@ -6,6 +6,7 @@ import { apiCall, apiClient } from "../../platform/api";
 import { BottomSheet } from "../../shared/BottomSheet";
 import { formatDayKo, formatKrw, parseKrwBigInt } from "../../shared/format";
 import { invalidateHomecare } from "../../shared/invalidations";
+import { SheetLoading } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 import {
   Choice,
@@ -51,7 +52,12 @@ export function OrderSheet({
   const [editing, setEditing] = useState(false);
   const finished = useQuery({ ...orderOptions(orderId), enabled: !listed });
   const order = listed ?? finished.data;
-  if (!order) return null;
+  if (!order)
+    return (
+      <BottomSheet open onClose={onClose} title="구매">
+        <SheetLoading query={finished} />
+      </BottomSheet>
+    );
   return (
     <>
       <OrderDetail order={order} onClose={onClose} onEdit={() => setEditing(true)} />

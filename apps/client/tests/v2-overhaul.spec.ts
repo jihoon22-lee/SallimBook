@@ -147,6 +147,58 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
+  test("A link to what the partner has just added opens it, and says so when it is gone", async ({
+    page,
+  }) => {
+    const added = (id: string, target_name: string) => ({
+      id: `act-${id}`,
+      action: "create",
+      entity_type: "card",
+      entity_id: id,
+      actor_member_id: PERSON_ME.id,
+      actor_user_id: MEMBER_ME.user_id,
+      occurred_at: "2026-12-14T23:58:00Z",
+      target_name,
+      target_path: `/living?tab=cards&focus=${id}`,
+      related_count: 0,
+    });
+    await mockV2Api(page, {
+      activity: [added(CARD_ID, "생활비 주력카드"), added(POLICY_ID, "지운 카드")],
+    });
+    let cards: "empty" | "current" | "failing" = "empty";
+    await page.route(
+      (url) => url.pathname === "/api/v1/cards",
+      (route) =>
+        cards === "current"
+          ? route.fallback()
+          : cards === "empty"
+            ? route.fulfill({ json: { items: [], next_cursor: null } })
+            : route.fulfill({ status: 503, json: { error: { code: "REQUEST_FAILED" } } }),
+    );
+    const follow = async (name: string) => {
+      await page.getByRole("link", { name: "홈", exact: true }).click();
+      await page.getByRole("link", { name }).click();
+    };
+    await page.goto("/living?tab=cards");
+    await expect(page.getByText("아직 등록한 카드가 없어요")).toBeVisible();
+
+    // The list on the screen is older than the link.
+    cards = "failing";
+    await follow("생활비 주력카드");
+    await expect(page.getByRole("status")).toContainText("요청을 처리하지 못했어요");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    cards = "current";
+    await follow("생활비 주력카드");
+    const detail = page.getByRole("dialog", { name: "생활비 주력카드" });
+    await expect(detail).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+
+    await follow("지운 카드");
+    await expect(page.getByText("삭제했거나 찾을 수 없는 항목이에요.")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
   test("Home and assets still open from an answer without the newer fields", async ({ page }) => {
     await mockV2Api(page, { olderServer: true });
     await page.goto("/");
@@ -411,6 +463,236 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     await expect(page.getByText("85,000원")).toBeVisible();
   });
 
+  test("Insurance: money that came back or went back changes what counts and what is left to claim", async ({
+    page,
+  }) => {
+    await mockV2Api(page);
+    const stamp = {
+      household_id: MEMBER_ME.household_id,
+      created_at: "2026-11-20T00:00:00Z",
+      updated_at: "2026-11-20T00:00:00Z",
+      created_by_member_id: MEMBER_ME.member_id,
+      updated_by_member_id: MEMBER_ME.member_id,
+      version: 1,
+    };
+    const cash = (id: string, occurred_on: string, amount_krw: string) => ({
+      ...stamp,
+      id: `cash-${id}`,
+      state: "active",
+      occurred_on,
+      period_month: occurred_on.slice(0, 7),
+      amount_krw,
+      account_id: null,
+      card_id: null,
+      note: null,
+    });
+    const node = (id: string, kind: string, name: string) => ({
+      ...stamp,
+      id,
+      case_id: CASE_ID,
+      parent_id: null,
+      kind,
+      label: name,
+      provider_name: name,
+      start_on: "2026-11-20",
+      end_on: null,
+      note: null,
+      sort_order: 0,
+    });
+    const expense = (id: string, amount: string, refunded_krw: string, claimed: boolean) => ({
+      ...stamp,
+      id,
+      case_id: CASE_ID,
+      node_id: `visit-${id}`,
+      provider_name: null,
+      cash: cash(id, "2026-11-20", amount),
+      refunded_krw,
+      claimed,
+      line_count: 0,
+      gross_medical_krw: null,
+      public_coverage_krw: null,
+      receipt_reference: null,
+      correction_of_id: null,
+      correction_reason: null,
+    });
+    const claim = {
+      ...stamp,
+      id: "claim-a",
+      case_id: CASE_ID,
+      policy_id: POLICY_ID,
+      claim_state: "submitted",
+      submitted_on: "2026-11-25",
+      requested_krw: "30000",
+      decided_krw: null,
+      claim_reference: null,
+      decision_note: null,
+      expense_count: 1,
+      received_krw: "20000",
+      returned_krw: "0",
+      net_received_krw: "20000",
+    };
+    const payout = {
+      ...stamp,
+      id: "payout-a",
+      insurer_note: "합성 보험금",
+      cash: cash("payout-a", "2025-12-20", "90000"),
+      allocation_count: 2,
+      cases: [{ id: CASE_ID, title: "발목 염좌 통원 치료" }],
+      correction_of_id: null,
+      correction_reason: null,
+      returns: [{ id: "return-a", occurred_on: "2026-01-05", amount_krw: "15000" }],
+    };
+    const workspace = {
+      case: {
+        ...stamp,
+        id: CASE_ID,
+        title: "발목 염좌 통원 치료",
+        patient_member_id: PERSON_ME.id,
+        start_on: "2026-11-20",
+        end_on: null,
+        treatment_state: "ongoing",
+        financial_state: "open",
+        diagnosis_note: null,
+      },
+      summary: {
+        case_id: CASE_ID,
+        medical_paid_krw: "97000",
+        medical_refunded_krw: "27000",
+        net_medical_krw: "70000",
+        insurance_received_krw: "20000",
+        insurance_returned_krw: "0",
+        net_received_krw: "20000",
+        net_burden_krw: "50000",
+        benefits: [],
+      },
+      nodes: {
+        items: [
+          node("visit-claimed", "outpatient", "가온정형외과"),
+          node("visit-partly", "outpatient", "나래병원"),
+          node("visit-wholly", "pharmacy", "다솜약국"),
+          node("old-note", "prescription", "옛 처방전"),
+        ],
+        next_cursor: null,
+      },
+      expenses: {
+        items: [
+          expense("claimed", "30000", "0", true),
+          expense("partly", "50000", "10000", false),
+          expense("wholly", "17000", "17000", false),
+        ],
+        next_cursor: null,
+      },
+      claims: { items: [claim], next_cursor: null },
+      payouts: { items: [], next_cursor: null },
+    };
+    const answers: Record<string, unknown> = {
+      [`/api/v1/insurance/cases/${CASE_ID}/workspace`]: workspace,
+      [`/api/v1/insurance/cases/${CASE_ID}/nodes/old-note`]: workspace.nodes.items[3],
+      "/api/v1/insurance/claims/claim-a": {
+        ...claim,
+        expense_ids: ["claimed"],
+        evidence_summaries: [],
+      },
+    };
+    await page.route("**/api/v1/insurance/**", (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === "/api/v1/insurance/payouts") {
+        // The share of the claim is in the answer only when the claim is asked for.
+        const share = url.searchParams.has("claim_id") ? { claim_amount_krw: "20000" } : {};
+        return route.fulfill({ json: { items: [{ ...payout, ...share }], next_cursor: null } });
+      }
+      const answer = answers[url.pathname];
+      return answer ? route.fulfill({ json: answer }) : route.fallback();
+    });
+
+    // What went back counts in the year it went back.
+    await page.goto("/insurance?tab=payouts");
+    const thisYear = page.getByRole("region", { name: "올해" });
+    await expect(thisYear.getByRole("listitem")).toContainText("보험사에 돌려준 돈");
+    await expect(thisYear.getByText("−15,000")).toHaveCount(2);
+    await expect(page.getByRole("region", { name: "2025년" }).getByText("90,000")).toHaveCount(2);
+
+    await page.goto(`/insurance/cases/${CASE_ID}`);
+    const visits = page.getByRole("list", { name: "진료와 영수증" });
+    await expect(visits.getByRole("listitem").filter({ hasText: "나래병원" })).toContainText(
+      "환불 10,000원",
+    );
+    await expect(page.getByText("청구하지 않은 영수증이 1건 있어요.")).toBeVisible();
+    // Prescriptions of earlier versions cannot hold an amount, so none is asked for.
+    await expect(visits.getByText("영수증 적기")).toHaveCount(0);
+    await visits.getByRole("button", { name: "옛 처방전" }).click();
+    await expect(page.getByRole("dialog", { name: "진료 정보 수정" })).toBeVisible();
+    await page.getByRole("button", { name: "창 닫기" }).click();
+
+    // Only what was really paid is offered, and the one already claimed is not ticked.
+    await page.getByRole("button", { name: "청구하기" }).click();
+    const form = page.getByRole("dialog", { name: "보험 청구 추가" });
+    await expect(form.getByRole("checkbox")).toHaveCount(2);
+    await expect(form.getByRole("checkbox", { name: /나래병원/ })).toBeChecked();
+    await expect(form.getByRole("checkbox", { name: /가온정형외과/ })).not.toBeChecked();
+    await expect(form.getByText("환불 10,000원을 뺐어요")).toBeVisible();
+    await expect(form.getByLabel("청구 금액")).toHaveValue("40,000");
+    await page.getByRole("button", { name: "창 닫기" }).click();
+
+    // A deposit for several claims shows the part of this one.
+    await page.getByRole("list", { name: "보험 청구" }).getByRole("button").click();
+    const paid = page.getByRole("dialog").getByRole("listitem").filter({ hasText: "합성 보험금" });
+    await expect(paid).toContainText("입금 90,000원 중");
+    await expect(paid.getByText("20,000", { exact: false })).toBeVisible();
+  });
+
+  test("Insurance: a deposit can start its own case, and a failed part says so", async ({
+    page,
+  }) => {
+    await mockV2Api(page);
+    let cases: object[] = [];
+    let failing = true;
+    let saved: { allocations?: Array<{ case_id: string }> } | null = null;
+    await page.route("**/api/v1/insurance/**", (route) => {
+      const { pathname } = new URL(route.request().url());
+      const method = route.request().method();
+      if (pathname === "/api/v1/insurance/cases") {
+        if (method === "GET") return route.fulfill({ json: { items: cases, next_cursor: null } });
+        const body = route.request().postDataJSON() as object;
+        cases = [{ ...body, id: "new-case", net_burden_krw: "0", version: 1 }];
+        return route.fulfill({ status: 201, json: cases[0] });
+      }
+      if (pathname === "/api/v1/insurance/claims")
+        return route.fulfill({ json: { items: [], next_cursor: null } });
+      if (pathname === "/api/v1/insurance/payouts" && method === "POST") {
+        saved = route.request().postDataJSON() as typeof saved;
+        return route.fulfill({ status: 201, json: { id: "po-1", version: 1 } });
+      }
+      if (pathname === "/api/v1/insurance/summary" && failing)
+        return route.fulfill({ status: 503, json: { error: { code: "REQUEST_FAILED" } } });
+      return route.fallback();
+    });
+
+    await page.goto("/insurance?tab=payouts");
+    await page.getByRole("button", { name: "받은 보험금 추가" }).last().click();
+    const form = page.getByRole("dialog", { name: "받은 보험금 추가" });
+    await form.getByLabel("받은 금액").fill("70000");
+    await form.getByRole("button", { name: "목록에 없는 사건 추가" }).click();
+    await page.getByLabel("사건 이름").fill("독감 예방 뒤 진료");
+    await page.getByRole("button", { name: "사건 만들기" }).click();
+    await expect(form.getByLabel("어느 사건의 보험금인가요?")).toHaveValue("new-case");
+    // The deposit kept what was typed, and saving the case did not save the deposit.
+    await expect(form.getByLabel("받은 금액")).toHaveValue("70,000");
+    expect(saved).toBeNull();
+    await form.getByRole("button", { name: "저장", exact: true }).click();
+    await expect(page.getByText("받은 보험금을 적었어요.")).toBeVisible();
+    expect(saved).toMatchObject({ allocations: [{ case_id: "new-case" }] });
+
+    // A premium nobody could read is not a premium nobody wrote down.
+    await page.goto(`/insurance?tab=policies&focus=${POLICY_ID}`);
+    const policy = page.getByRole("dialog", { name: "4세대 실손의료보험" });
+    await expect(policy.getByText("일부 내용을 불러오지 못했어요.")).toBeVisible();
+    await expect(policy.getByText("미입력")).toHaveCount(0);
+    failing = false;
+    await policy.getByRole("button", { name: "다시 시도" }).click();
+    await expect(policy.getByText("미입력")).toBeVisible();
+  });
+
   test("Homecare 1-tap replace with 5s Undo, Global Search & Annual Report", async ({ page }) => {
     const state = await mockV2Api(page);
     await page.goto("/homecare");
@@ -495,6 +777,154 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     // Only the last change can be taken back.
     await expect(page.getByRole("button", { name: "되돌리기" })).toHaveCount(1);
     expect(versions).toEqual(['"3"', '"4"', '"5"', '"6"']);
+  });
+
+  test("Homecare: a purchase under way is waited for, and a replacement without an answer counts once", async ({
+    page,
+  }) => {
+    await mockV2Api(page);
+    let item = {
+      id: "link-1",
+      appliance_id: "appliance-1",
+      appliance_name: "주방 정수기",
+      appliance_location: "주방",
+      consumable_id: "consumable-1",
+      consumable_name: "나노필터",
+      unit: "개",
+      quantity_per_replacement: 1,
+      interval_count: 6,
+      interval_unit: "months",
+      next_check_on: "2026-12-10",
+      stock_quantity: 0,
+      stock_version: 3,
+      low_stock: true,
+      low_stock_threshold: 1,
+      active: true,
+      version: 7,
+    };
+    const order = {
+      id: "order-1",
+      consumable_id: "consumable-1",
+      consumable_name: "나노필터",
+      sku_or_model: null,
+      unit: "개",
+      quantity: 2,
+      unit_cost_krw: null,
+      purchase_url: null,
+      note: null,
+      state: "ordered",
+      ordered_on: "2026-12-12",
+      received_on: null,
+      version: 1,
+    };
+    let orders: "failing" | "listed" | "received" = "failing";
+    const sent: unknown[] = [];
+    await page.route("**/api/v1/**", (route) => {
+      const req = route.request();
+      const { pathname } = new URL(req.url());
+      const list = (items: object[]) => route.fulfill({ json: { items, next_cursor: null } });
+      if (pathname === "/api/v1/homecare/status") return list([item]);
+      if (pathname === "/api/v1/consumable-orders")
+        return orders === "failing"
+          ? route.fulfill({ status: 503, json: { error: { code: "REQUEST_FAILED" } } })
+          : list(orders === "listed" ? [order] : []);
+      if (pathname === "/api/v1/consumable-orders/order-1/receive") {
+        orders = "received";
+        item = { ...item, stock_quantity: 2, stock_version: 4 };
+        return route.fulfill({ json: { ...order, state: "received", version: 2 } });
+      }
+      if (pathname === "/api/v1/consumables/consumable-1")
+        return route.fulfill({
+          json: { id: "consumable-1", version: item.stock_version, stock_quantity: 2 },
+        });
+      if (pathname === "/api/v1/appliance-consumables/link-1/replacements") {
+        const { "if-match": version, "idempotency-key": key } = req.headers();
+        sent.push({ version, key, body: req.postDataJSON() });
+        // Saved, but the connection drops before the answer arrives.
+        item = { ...item, next_check_on: "2027-06-15", stock_version: 5, version: 8 };
+        return sent.length === 1
+          ? route.abort("connectionreset")
+          : route.fulfill({
+              status: 201,
+              json: { id: "movement-1", replacement_id: "replacement-1", stock_version: 5 },
+            });
+      }
+      return route.fallback();
+    });
+
+    await page.goto("/homecare?tab=due");
+    await page.getByRole("button", { name: "나노필터 교체했어요" }).click();
+    const sheet = page.getByRole("dialog", { name: "재고를 채우고 기록할까요?" });
+    // Buying it again would be wrong, but nobody knows yet whether some is on its way.
+    await expect(sheet.getByRole("alert")).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "재고에 더하고 교체 기록" })).toBeDisabled();
+    orders = "listed";
+    await sheet.getByRole("button", { name: "다시 시도" }).click();
+    await expect(sheet.getByRole("radio", { name: "사는 중이던 2개" })).toBeChecked();
+
+    await sheet.getByRole("button", { name: "재고에 더하고 교체 기록" }).click();
+    await expect(sheet.getByText("재고는 채워졌어요. 교체 기록만 남았어요.")).toBeVisible();
+    await expect(page.getByText("네트워크 연결을 확인해 주세요.")).toBeVisible();
+    await sheet.getByRole("button", { name: "교체 기록", exact: true }).click();
+    await expect(page.getByText("나노필터 교체를 기록했어요.")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+  });
+
+  test("Homecare: what to buy is never called empty while unknown, and goes on the list one by one", async ({
+    page,
+  }) => {
+    await mockV2Api(page);
+    const need = (id: string, name: string) => ({
+      consumable: {
+        id,
+        name,
+        unit: "개",
+        stock_quantity: 0,
+        low_stock: true,
+        low_stock_threshold: 1,
+        status: "active",
+        version: 1,
+      },
+      demand_quantity: 1,
+      additional_quantity: 1,
+      open_order_count: 0,
+    });
+    let needs = [need("a", "가습기 필터"), need("b", "정수기 필터")];
+    let failing = true;
+    let answer = () => {};
+    const bought: string[] = [];
+    await page.route("**/api/v1/homecare/purchase-plan**", (route) =>
+      failing
+        ? route.fulfill({ status: 503, json: { error: { code: "REQUEST_FAILED" } } })
+        : route.fulfill({ json: { items: needs, next_cursor: null } }),
+    );
+    await page.route("**/api/v1/consumable-orders", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const { consumable_id: id } = route.request().postDataJSON() as { consumable_id: string };
+      bought.push(id);
+      await new Promise<void>((resolve) => (answer = resolve));
+      needs = needs.filter((row) => row.consumable.id !== id);
+      return route.fulfill({ status: 201, json: { id: `order-${id}`, version: 1 } });
+    });
+
+    await page.goto("/homecare?tab=orders");
+    await expect(page.getByText("사야 할 것을 불러오지 못했어요.")).toBeVisible();
+    await expect(page.getByText("지금은 살 것이 없어요")).toHaveCount(0);
+    failing = false;
+    await page.getByRole("button", { name: "다시 시도" }).click();
+
+    const first = page.getByRole("button", { name: "가습기 필터 1개 살 목록에 담기" });
+    const second = page.getByRole("button", { name: "정수기 필터 1개 살 목록에 담기" });
+    await first.click();
+    await expect(second).toBeDisabled();
+    answer();
+    await expect(first).toHaveCount(0);
+    await second.click();
+    await expect.poll(() => bought).toEqual(["a", "b"]);
+    answer();
+    await expect(page.getByText("지금은 살 것이 없어요")).toBeVisible();
   });
 
   test("Search by keyboard: arrows walk the results, Enter opens one, Escape closes", async ({

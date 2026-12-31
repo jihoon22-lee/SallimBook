@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { formatDayKo, formatDaysLeftKo, todaySeoul } from "../../shared/format";
-import type { LinkTarget } from "../../shared/links";
+import { useLinkedItem, type LinkTarget } from "../../shared/links";
 import { EmptyState, ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
 import { Row, Rows, Section, SectionColumns, Status } from "../../shared/ui";
 import { homecareErrorKo, useReplace, type ReplacementEntry } from "./actions";
@@ -13,12 +13,10 @@ import { RestockSheet } from "./RestockSheet";
 /** What to replace, the most pressing first. Only that gets a button of its own. */
 export function DueReplacementsTab({
   target,
-  onFollowed,
   added,
   onAdd,
 }: {
   target: LinkTarget | null;
-  onFollowed: () => void;
   /** Schedule just added: its row is highlighted. */
   added: string | null;
   onAdd: (next: Adding) => void;
@@ -29,11 +27,12 @@ export function DueReplacementsTab({
   const today = todaySeoul();
 
   const items = query.data?.items;
-  useEffect(() => {
-    if (!target || !items) return;
-    onFollowed();
-    setOpenId(target.id);
-  }, [target, items, onFollowed]);
+  useLinkedItem(target, [query], {
+    find: (id) => items?.find((item) => item.id === id)?.id,
+    // The sheet says that this one is turned off, and where to turn it on.
+    lookUp: async (id) => id,
+    open: setOpenId,
+  });
 
   if (!items) {
     return query.isError ? (

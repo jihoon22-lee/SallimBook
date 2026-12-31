@@ -1,15 +1,15 @@
 import { useState, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
 import { apiCall, apiClient, errorMessageKo, newIdempotencyKey } from "../../platform/api";
 import { BottomSheet } from "../../shared/BottomSheet";
 import { formatKrw, parseKrwBigInt, todaySeoul } from "../../shared/format";
 import { paymentFields, PaymentMethodSelect } from "../../shared/PaymentMethods";
+import { SheetLoading } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 import { Field, MoneyInput, SheetFooter } from "../../shared/ui";
 import { useWriteMutation } from "../../shared/useWriteMutation";
 import { BENEFIT_KO } from "./caseLabels";
-import { SheetLoading } from "./parts";
 import { refreshInsurance, refundsOptions, returnsOptions, useLatest } from "./queries";
 
 type Schema = components["schemas"];
@@ -151,7 +151,7 @@ function ReversePaymentSheet({
   /** Kept with the record when the user writes no reason. */
   reason: string;
   since: string | null;
-  query: { isPending: boolean; isError: boolean; error: unknown; refetch: () => unknown };
+  query: UseQueryResult<unknown>;
   /** What is left to give back, or undefined while that is being read. */
   limit: bigint | undefined;
   send: (body: {

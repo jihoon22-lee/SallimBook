@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -40,7 +40,7 @@ export function AssetsPage() {
   const [added, setAdded] = useState<string | null>(null);
   const { month } = useMonth();
   const { data: people } = useHouseholdPeople();
-  const showEveryone = useCallback(() => setOwnerFilter("all"), []);
+  const showEveryone = () => setOwnerFilter("all");
 
   const openTab = (next: AssetsTab) =>
     setSearchParams(next === "holdings" ? {} : { tab: next }, { replace: true });

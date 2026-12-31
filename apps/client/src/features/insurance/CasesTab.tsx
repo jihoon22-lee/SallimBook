@@ -31,8 +31,7 @@ function waitsFor(item: Case): boolean {
     (next.unlinked_expense_count ||
       next.documents_required_count ||
       next.reviewing_count ||
-      next.below_decision_count ||
-      next.insurance_returned_krw !== "0"),
+      next.below_decision_count),
   );
 }
 

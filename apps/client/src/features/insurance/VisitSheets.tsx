@@ -11,11 +11,12 @@ import {
 import { BottomSheet } from "../../shared/BottomSheet";
 import { sanitizeKrwInput, todaySeoul } from "../../shared/format";
 import { paymentFields, PaymentMethodSelect } from "../../shared/PaymentMethods";
+import { SheetLoading } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 import { ConfirmButton, Field, MoneyInput, SheetFooter } from "../../shared/ui";
 import { useWriteMutation } from "../../shared/useWriteMutation";
 import { VISIT_KIND_KO, type VisitKind } from "./caseLabels";
-import { ChangedNotice, SheetLoading } from "./parts";
+import { ChangedNotice } from "./parts";
 import { refreshInsurance, useOpened, visitOptions } from "./queries";
 
 type Visit = components["schemas"]["MedicalNodeResponse"];

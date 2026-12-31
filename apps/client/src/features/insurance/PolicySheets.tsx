@@ -11,12 +11,13 @@ import {
 import { BottomSheet } from "../../shared/BottomSheet";
 import { parseKrwBigInt, sanitizeKrwInput, todaySeoul } from "../../shared/format";
 import { OwnerSelect, useHouseholdPeople } from "../../shared/OwnerFilterBar";
+import { SheetLoading } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 import { Choice, ConfirmButton, Field, MoneyInput, SheetFooter } from "../../shared/ui";
 import { useWriteMutation } from "../../shared/useWriteMutation";
 import { useAuth } from "../auth/AuthProvider";
 import { POLICY_STATUS_KO, type PolicyStatus } from "./caseLabels";
-import { ChangedNotice, Notice, SheetLoading } from "./parts";
+import { ChangedNotice, Notice } from "./parts";
 import { policyTail } from "./policyNumber";
 import { createPremiumPlan, linkPremiumPlan, NO_PREMIUM } from "./premium";
 import { PremiumFields } from "./PremiumSheet";

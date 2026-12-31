@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiCall, apiClient, errorMessageKo, newIdempotencyKey } from "../../platform/api";
 import {
@@ -11,7 +11,7 @@ import {
   todaySeoul,
 } from "../../shared/format";
 import { invalidateFinancial } from "../../shared/invalidations";
-import type { LinkTarget } from "../../shared/links";
+import { useLinkedItem, type LinkTarget } from "../../shared/links";
 import {
   ownerMatches,
   personLabel,
@@ -140,13 +140,13 @@ export function IncomeAndBonusTab({
   const bonuses = bonusQuery.data?.items.filter((item) => item.active);
 
   const focusId = target?.id ?? added;
-  const handled = useRef<LinkTarget | null>(null);
-  useEffect(() => {
-    if (!target || !expected || !received || !bonuses || handled.current === target) return;
-    handled.current = target;
-    const item = [...expected, ...received, ...bonuses].find((row) => row.id === target.id);
-    if (item && !ownerMatches(ownerFilter, item.member_id, "individual")) onShowEveryone();
-  }, [target, expected, received, bonuses, ownerFilter, onShowEveryone]);
+  useLinkedItem(target, [receivedQuery, expectedQuery, bonusQuery], {
+    find: (id) =>
+      [...(expected ?? []), ...(received ?? []), ...(bonuses ?? [])].find((row) => row.id === id),
+    open: (item) => {
+      if (!ownerMatches(ownerFilter, item.member_id, "individual")) onShowEveryone();
+    },
+  });
 
   if (!summary || !expected || !received || !bonuses) {
     const failed = queries.find((query) => query.isError);

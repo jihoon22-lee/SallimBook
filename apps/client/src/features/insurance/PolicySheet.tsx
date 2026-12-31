@@ -6,6 +6,7 @@ import { DocumentSection } from "../../shared/DocumentSection";
 import { formatDateKo, formatDayKo, formatKrw, todaySeoul } from "../../shared/format";
 import { personLabel, useHouseholdPeople } from "../../shared/OwnerFilterBar";
 import { expensePlansOptions } from "../../shared/queries";
+import { MissingParts } from "../../shared/Skeleton";
 import { Amount, Fact, Facts, Row, Rows, Status } from "../../shared/ui";
 import { useReveal } from "../auth/useReveal";
 import { planCadence, planNow } from "../living/plans";
@@ -63,6 +64,7 @@ function PolicyDetail({
   const summary = useQuery(insuranceSummaryOptions);
   const links = useQuery(premiumLinksOptions(policy.id));
   const plans = useQuery(expensePlansOptions);
+  const claims = useQuery(claimsOptions({ policy_id: policy.id }));
   const money = summary.data?.policies.find((row) => row.policy_id === policy.id);
   const today = todaySeoul();
   const linked = (links.data?.items ?? []).filter((link) => link.active);
@@ -98,12 +100,15 @@ function PolicyDetail({
         </button>
       }
     >
+      <MissingParts queries={[links, summary, plans, claims]} />
       {active && (
         <>
           <p className="text-xs text-[var(--text-muted)]">한 달 보험료</p>
           <p className="pb-3 text-2xl font-bold tracking-tight tabular-nums">
-            {links.isPending || summary.isPending
-              ? "확인하는 중"
+            {!links.data || !summary.data
+              ? links.isFetching || summary.isFetching
+                ? "확인하는 중"
+                : "확인하지 못했어요"
               : monthly && monthly !== "0"
                 ? formatKrw(monthly)
                 : linked.length > 0
@@ -156,35 +161,35 @@ function PolicyDetail({
         )}
       </Facts>
 
-      <SheetSection
-        title="보험료로 나가는 지출"
-        aside={
-          linked.length > 0 && (
-            <button
-              type="button"
-              className="sb-btn-ghost -mr-2.5"
-              onClick={() => onOver({ kind: "premium" })}
-            >
-              바꾸기
-            </button>
-          )
-        }
-      >
-        {paidBy.length > 0 ? (
-          <Rows>
-            {paidBy.map(({ id, title, now }) => (
-              <Row
-                key={id}
-                title={now?.terms.title ?? title}
-                sub={now && planCadence(now.terms)}
-                amount={now && <Amount krw={now.terms.expected_amount_krw} empty="금액 미정" />}
-                to={`/living?tab=plans&focus=${id}`}
-                chevron
-              />
-            ))}
-          </Rows>
-        ) : (
-          links.data && (
+      {links.data && (
+        <SheetSection
+          title="보험료로 나가는 지출"
+          aside={
+            linked.length > 0 && (
+              <button
+                type="button"
+                className="sb-btn-ghost -mr-2.5"
+                onClick={() => onOver({ kind: "premium" })}
+              >
+                바꾸기
+              </button>
+            )
+          }
+        >
+          {paidBy.length > 0 ? (
+            <Rows>
+              {paidBy.map(({ id, title, now }) => (
+                <Row
+                  key={id}
+                  title={now?.terms.title ?? title}
+                  sub={now && planCadence(now.terms)}
+                  amount={now && <Amount krw={now.terms.expected_amount_krw} empty="금액 미정" />}
+                  to={`/living?tab=plans&focus=${id}`}
+                  chevron
+                />
+              ))}
+            </Rows>
+          ) : (
             <div className="flex items-center justify-between gap-3 py-1">
               <p className="text-[var(--text-muted)]">연결한 지출이 없어요.</p>
               {(active || links.data.items.length > 0) && (
@@ -197,11 +202,11 @@ function PolicyDetail({
                 </button>
               )}
             </div>
-          )
-        )}
-      </SheetSection>
+          )}
+        </SheetSection>
+      )}
 
-      <PolicyClaims policyId={policy.id} />
+      <PolicyClaims claims={claims.data?.items ?? []} />
 
       <div className="mt-5">
         <DocumentSection targetKind="policy" targetId={policy.id} title="약관과 증권" compact />
@@ -249,8 +254,7 @@ function PolicyNumber({ policy, onAdd }: { policy: Policy; onAdd: () => void }) 
 }
 
 /** Claims made with this policy, each on the page of its case. */
-function PolicyClaims({ policyId }: { policyId: string }) {
-  const claims = useQuery(claimsOptions({ policy_id: policyId })).data?.items ?? [];
+function PolicyClaims({ claims }: { claims: Schema["ClaimListItem"][] }) {
   const cases = useQuery({ ...casesOptions, enabled: claims.length > 0 });
   const today = todaySeoul();
   if (claims.length === 0) return null;

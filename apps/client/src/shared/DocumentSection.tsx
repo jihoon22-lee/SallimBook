@@ -11,9 +11,11 @@ import {
   uploadDocumentContent,
 } from "../platform/api";
 import { isNativeAuth, nativeAuth } from "../platform/nativeAuth";
+import { useOnlineStatus } from "../platform/offlineCache";
 import { documentType, HEAD_BYTES } from "./documentType";
 import { formatBytes, formatDateKo } from "./format";
 import { allPages } from "./pages";
+import { ErrorBanner } from "./Skeleton";
 import { useToast } from "./ToastProvider";
 import { ConfirmButton, Row, Rows, Section, Status } from "./ui";
 import { useWriteMutation } from "./useWriteMutation";
@@ -73,6 +75,7 @@ export function DocumentSection({
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const online = useOnlineStatus();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const queryKey = ["documents", targetKind, targetId] as const;
@@ -233,15 +236,17 @@ export function DocumentSection({
         ))}
       </Rows>
     ) : query.isError ? (
-      <p role="alert" className="pb-1 text-xs text-[var(--danger)]">
-        서류를 불러오지 못했어요.
-      </p>
+      <div className={compact ? "" : "pb-3"}>
+        <ErrorBanner message="서류를 불러오지 못했어요." onRetry={() => void query.refetch()} />
+      </div>
     ) : query.data ? (
       <p className="pb-1 text-xs text-[var(--text-muted)]">
         {EXAMPLES[targetKind] ?? "관련 서류를"} 사진이나 PDF로 첨부해 두세요.
       </p>
+    ) : online ? (
+      <div aria-hidden className="sb-skeleton mb-1 h-5 w-56" />
     ) : (
-      query.isLoading && <div aria-hidden className="sb-skeleton mb-1 h-5 w-56" />
+      <p className="pb-1 text-xs text-[var(--text-muted)]">연결하면 볼 수 있어요.</p>
     );
 
   if (!compact)

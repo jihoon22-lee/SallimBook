@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { isUnanswered } from "../../platform/api";
 import { BottomSheet } from "../../shared/BottomSheet";
 import { invalidateHomecare } from "../../shared/invalidations";
+import { SheetLoading } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 import { Choice, Field, MoneyInput, SheetFooter } from "../../shared/ui";
 import { useWriteMutation } from "../../shared/useWriteMutation";
@@ -33,8 +35,8 @@ export function RestockSheet({ entry, onClose }: { entry: ReplacementEntry; onCl
   const saved = useReplacementSaved();
   const orders = useQuery(ordersOptions);
   const missing = shortBy(item, quantity);
-  const underWay = (orders.data?.items ?? []).filter((o) => o.consumable_id === item.consumable_id);
-  const order = underWay.find((o) => o.quantity >= missing);
+  const underWay = orders.data?.items.filter((o) => o.consumable_id === item.consumable_id);
+  const order = underWay?.find((o) => o.quantity >= missing);
 
   const [chosen, setChosen] = useState<"order" | "bought" | null>(null);
   const [bought, setBought] = useState(String(missing));
@@ -44,6 +46,8 @@ export function RestockSheet({ entry, onClose }: { entry: ReplacementEntry; onCl
   const from = order ? (chosen ?? "order") : "bought";
   // It may also have arrived on the other phone, or here just before the connection was lost.
   const covered = stocked !== null || missing === 0;
+  // A replacement whose answer never came is sent again just as it was, so it counts only once.
+  const unanswered = useRef<{ entry: ReplacementEntry; before: Stock } | null>(null);
 
   const now: Stock = { version: item.stock_version, quantity: item.stock_quantity };
   const takeIn = async () => {
@@ -61,16 +65,21 @@ export function RestockSheet({ entry, onClose }: { entry: ReplacementEntry; onCl
   };
   const mutation = useWriteMutation({
     mutationFn: async () => {
-      const before = stocked ? newer(stocked, now) : covered ? now : await takeIn();
-      setStocked(before);
-      keepStock(qc, item.consumable_id, before);
-      return { before, created: await recordReplacement(entry, before) };
+      if (!unanswered.current) {
+        const before = stocked ? newer(stocked, now) : covered ? now : await takeIn();
+        setStocked(before);
+        keepStock(qc, item.consumable_id, before);
+        unanswered.current = { entry, before };
+      }
+      const sent = unanswered.current;
+      return { ...sent, created: await recordReplacement(sent.entry, sent.before) };
     },
-    onSuccess: ({ before, created }) => {
+    onSuccess: ({ entry: recorded, before, created }) => {
       onClose();
-      return saved(entry, before, created);
+      return saved(recorded, before, created);
     },
     onError: (err) => {
+      if (!isUnanswered(err)) unanswered.current = null;
       toast({ message: homecareErrorKo(err), tone: "error" });
       void invalidateHomecare(qc);
     },
@@ -93,10 +102,11 @@ export function RestockSheet({ entry, onClose }: { entry: ReplacementEntry; onCl
           submitLabel={covered ? "교체 기록" : "재고에 더하고 교체 기록"}
           pending={mutation.isPending}
           disabled={
-            mutation.disabled || (!covered && from === "bought" && Number(bought) < missing)
+            mutation.disabled ||
+            (!covered && (!underWay || (from === "bought" && Number(bought) < missing)))
           }
         >
-          {!covered && underWay.length === 0 && (
+          {!covered && underWay?.length === 0 && (
             <button
               type="button"
               className="sb-btn-ghost -ml-2.5"
@@ -127,6 +137,9 @@ export function RestockSheet({ entry, onClose }: { entry: ReplacementEntry; onCl
           <p role="status" className="py-1 text-[var(--text-secondary)]">
             재고는 채워졌어요. 교체 기록만 남았어요.
           </p>
+        ) : !underWay ? (
+          // Without them a purchase that is on its way would be added a second time.
+          <SheetLoading query={orders} />
         ) : (
           <>
             {order && (

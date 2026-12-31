@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -57,9 +57,9 @@ export function MoneyFlowPage() {
   const { month } = useMonth();
   const { data: people } = useHouseholdPeople();
 
-  const showEveryone = useCallback(() => setOwnerFilter("all"), []);
-  const openPlanNow = useCallback((id: string) => setPlan({ id, month: currentMonthSeoul() }), []);
-  const openPlanOfMonth = useCallback((id: string) => setPlan({ id, month }), [month]);
+  const showEveryone = () => setOwnerFilter("all");
+  const openPlanNow = (id: string) => setPlan({ id, month: currentMonthSeoul() });
+  const openPlanOfMonth = (id: string) => setPlan({ id, month });
   const openTab = (next: FlowTab) =>
     setSearchParams(next === "plans" ? {} : { tab: next }, { replace: true });
   const close = () => setAdding(null);

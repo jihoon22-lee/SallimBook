@@ -82,7 +82,10 @@ const CLAIM = {
 /** The mock household lives on one day, so no test depends on the date it runs. */
 const NOW = "2026-12-15T09:00:00+09:00";
 
-export async function mockV2Api(page: Page, { olderServer = false } = {}) {
+export async function mockV2Api(
+  page: Page,
+  { olderServer = false, activity = [] }: { olderServer?: boolean; activity?: object[] } = {},
+) {
   await page.clock.setFixedTime(NOW);
   // Two sheets under one key leave a copy behind that no button closes.
   page.on("console", (message) => {
@@ -302,6 +305,7 @@ export async function mockV2Api(page: Page, { olderServer = false } = {}) {
           margin_after_transfers_krw: "1900000",
         },
         recent_activity: [
+          ...activity,
           {
             id: "act-1",
             action: "update",

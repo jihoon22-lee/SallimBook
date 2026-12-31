@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@sallimbook/api-client";
 import { errorMessageKo } from "../../platform/api";
@@ -11,7 +11,7 @@ import {
   parseKrwBigInt,
 } from "../../shared/format";
 import { invalidateFinancial } from "../../shared/invalidations";
-import type { LinkTarget } from "../../shared/links";
+import { useLinkedItem, type LinkTarget } from "../../shared/links";
 import { overviewOptions, type Holding } from "../../shared/overviewQuery";
 import {
   ownerMatches,
@@ -75,18 +75,18 @@ export function HoldingsSection({
 
   const overview = overviewQuery.data;
   const everything = overview?.holdings.items;
-  const handled = useRef<LinkTarget | null>(null);
-  useEffect(() => {
-    if (!target || !everything || handled.current === target) return;
-    handled.current = target;
-    const item = everything.find((i) => i.asset_id === target.id || i.account_id === target.id);
-    if (!item) {
-      setEnded({ focus: target.id });
-      return;
-    }
-    if (!ownerMatches(ownerFilter, item.owner_member_id, item.ownership_kind)) onShowEveryone();
-    setDetailId(item.asset_id);
-  }, [target, everything, ownerFilter, onShowEveryone]);
+  useLinkedItem(target, [overviewQuery, accountsQuery, assetsQuery], {
+    find: (id) => {
+      const assetId = accountsQuery.data?.items.find((a) => a.id === id)?.asset_id ?? id;
+      const held = everything?.find((i) => i.asset_id === assetId || i.account_id === id);
+      return held ?? assetsQuery.data?.items.find((a) => a.id === assetId && a.ended_on);
+    },
+    open: (item) => {
+      if (!("asset_id" in item)) return setEnded({ focus: item.id });
+      if (!ownerMatches(ownerFilter, item.owner_member_id, item.ownership_kind)) onShowEveryone();
+      setDetailId(item.asset_id);
+    },
+  });
 
   if (!overview || !everything) {
     return overviewQuery.isError ? (
@@ -184,7 +184,6 @@ export function HoldingsSection({
         <EndedSheet
           past={past}
           focus={ended.focus}
-          loading={assetsQuery.isPending}
           people={people}
           accountOf={(id) => accounts.get(id)}
           onClose={() => setEnded(null)}
@@ -377,54 +376,39 @@ function Totals({ items, separate }: { items: Holding[]; separate: boolean }) {
 function EndedSheet({
   past,
   focus,
-  loading,
   people,
   accountOf,
   onClose,
 }: {
   past: Asset[];
   focus?: string;
-  loading: boolean;
   people: HouseholdPerson[] | undefined;
   accountOf: (assetId: string) => Account | undefined;
   onClose: () => void;
 }) {
-  const isFocus = (asset: Asset) =>
-    focus !== undefined && (asset.id === focus || accountOf(asset.id)?.id === focus);
   const sorted = [...past].sort((a, b) => (b.ended_on ?? "").localeCompare(a.ended_on ?? ""));
   return (
     <BottomSheet open onClose={onClose} title="종료한 항목">
-      {loading ? (
-        <p role="status" className="py-3 text-[var(--text-muted)]">
-          불러오고 있어요.
-        </p>
-      ) : (
-        <>
-          {focus && !past.some(isFocus) && (
-            <p className="py-3 text-[var(--text-secondary)]">삭제했거나 찾을 수 없는 항목이에요.</p>
-          )}
-          <Rows>
-            {sorted.map((asset) => (
-              <Row
-                key={asset.id}
-                focused={isFocus(asset)}
-                title={asset.name}
-                sub={[
-                  accountOf(asset.id)?.institution_name,
-                  personLabel(people, asset.owner_member_id, asset.ownership_kind),
-                ]
-                  .filter(Boolean)
-                  .join(", ")}
-                end={
-                  <span className="text-xs text-[var(--text-muted)] tabular-nums">
-                    {formatDateKo(asset.ended_on)} 종료
-                  </span>
-                }
-              />
-            ))}
-          </Rows>
-        </>
-      )}
+      <Rows>
+        {sorted.map((asset) => (
+          <Row
+            key={asset.id}
+            focused={asset.id === focus}
+            title={asset.name}
+            sub={[
+              accountOf(asset.id)?.institution_name,
+              personLabel(people, asset.owner_member_id, asset.ownership_kind),
+            ]
+              .filter(Boolean)
+              .join(", ")}
+            end={
+              <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                {formatDateKo(asset.ended_on)} 종료
+              </span>
+            }
+          />
+        ))}
+      </Rows>
     </BottomSheet>
   );
 }

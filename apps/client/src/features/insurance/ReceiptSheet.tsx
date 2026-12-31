@@ -18,6 +18,7 @@ import {
   paymentSelection,
   usePaidWith,
 } from "../../shared/PaymentMethods";
+import { MissingParts, SheetLoading } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 import {
   Amount,
@@ -33,7 +34,7 @@ import {
 } from "../../shared/ui";
 import { useWriteMutation } from "../../shared/useWriteMutation";
 import { claimState, VISIT_KIND_KO } from "./caseLabels";
-import { ChangedNotice, Notice, SheetLoading, SheetSection } from "./parts";
+import { ChangedNotice, Notice, SheetSection } from "./parts";
 import {
   claimsOptions,
   expenseOptions,
@@ -147,6 +148,7 @@ function ReceiptDetail({
   const paid = paidWith(expense.cash);
   const refunded = addKrw((refunds.query.data ?? []).map((row) => row.cash.amount_krw));
   const isRefunded = parseKrwBigInt(refunded) > 0n;
+  const left = parseKrwBigInt(expense.cash.amount_krw) - parseKrwBigInt(refunded);
   const cited = claims.data?.items ?? [];
   const ready = Boolean(latest && refunds.latest && claims.data);
   const memos = [...new Set([visit?.note, expense.cash.note].filter(Boolean))];
@@ -171,6 +173,7 @@ function ReceiptDetail({
         </button>
       }
     >
+      <MissingParts queries={[query, refunds.query, claims, policies]} />
       <p className="text-xs text-[var(--text-muted)]">
         {expense.cash.occurred_on
           ? `${formatDayKo(expense.cash.occurred_on, today)}에 결제했어요`
@@ -181,11 +184,7 @@ function ReceiptDetail({
       </p>
 
       <Facts>
-        {isRefunded && (
-          <Fact label="환불을 뺀 금액">
-            {formatKrw(parseKrwBigInt(expense.cash.amount_krw) - parseKrwBigInt(refunded))}
-          </Fact>
-        )}
+        {isRefunded && <Fact label="환불을 뺀 금액">{formatKrw(left)}</Fact>}
         <Fact label="결제수단">
           {paid ? (
             <Link to={paid.to} className="sb-inline-btn">
@@ -214,38 +213,38 @@ function ReceiptDetail({
         ))}
       </Facts>
 
-      <SheetSection title="보험 청구">
-        {cited.length > 0 ? (
-          <Rows>
-            {cited.map((claim) => {
-              const state = claimState(claim);
-              return (
-                <Row
-                  key={claim.id}
-                  title={nameOf(claim.policy_id)}
-                  sub={[
-                    claim.submitted_on && `${formatDayKo(claim.submitted_on, today)} 청구`,
-                    <Status key="state" tone={state.tone}>
-                      {state.label}
-                    </Status>,
-                  ]}
-                  onOpen={() => onOpenClaim(claim.id)}
-                  chevron
-                />
-              );
-            })}
-          </Rows>
-        ) : (
-          claims.data && (
+      {claims.data && (cited.length > 0 || left > 0n) && (
+        <SheetSection title="보험 청구">
+          {cited.length > 0 ? (
+            <Rows>
+              {cited.map((claim) => {
+                const state = claimState(claim);
+                return (
+                  <Row
+                    key={claim.id}
+                    title={nameOf(claim.policy_id)}
+                    sub={[
+                      claim.submitted_on && `${formatDayKo(claim.submitted_on, today)} 청구`,
+                      <Status key="state" tone={state.tone}>
+                        {state.label}
+                      </Status>,
+                    ]}
+                    onOpen={() => onOpenClaim(claim.id)}
+                    chevron
+                  />
+                );
+              })}
+            </Rows>
+          ) : (
             <div className="flex items-center justify-between gap-3 py-1">
               <p className="text-[var(--text-muted)]">아직 청구하지 않은 영수증이에요.</p>
               <button type="button" className="sb-btn-secondary shrink-0" onClick={onClaim}>
                 청구하기
               </button>
             </div>
-          )
-        )}
-      </SheetSection>
+          )}
+        </SheetSection>
+      )}
 
       {isRefunded && (
         <SheetSection title="환불">

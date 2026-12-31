@@ -6,11 +6,12 @@ import { BottomSheet } from "../../shared/BottomSheet";
 import { formatKrw, parseKrwBigInt, todaySeoul } from "../../shared/format";
 import { PaymentMethodSelect } from "../../shared/PaymentMethods";
 import { expensePlansOptions } from "../../shared/queries";
+import { SheetLoading } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
 import { Choice, Field, MoneyInput, Row, Rows, SheetFooter } from "../../shared/ui";
 import { useWriteMutation } from "../../shared/useWriteMutation";
 import { planCadence, planNow } from "../living/plans";
-import { Notice, SheetLoading } from "./parts";
+import { Notice } from "./parts";
 import { createPremiumPlan, linkPremiumPlan, NO_PREMIUM, type PremiumDraft } from "./premium";
 import { premiumLinksOptions, refreshPremiums, useLatest } from "./queries";
 
