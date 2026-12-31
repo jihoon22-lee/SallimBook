@@ -2,6 +2,7 @@
 
 import hashlib
 from io import BytesIO
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import pytest
@@ -13,6 +14,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from test_accounts import key_file as key_file
 from test_accounts import make_actor
+from test_document_validation import HEIC_PHOTO
 from test_documents import asset, detail, pending, upload
 from test_household_integrity import headers
 from test_recurring import alembic_config
@@ -33,12 +35,12 @@ def synthetic_image(fmt):
     return data.getvalue()
 
 
-def pending_image(client, actor, data, mime):
+def pending_image(client, actor, data, mime, *, name=None):
     result = client.post(
         "/api/v1/documents",
         headers=headers(actor),
         json={
-            "original_name": "합성 영수증." + mime.split("/")[1],
+            "original_name": name or "합성 영수증." + mime.split("/")[1],
             "mime_type": mime,
             "size_bytes": len(data),
             "checksum_sha256": hashlib.sha256(data).hexdigest(),
@@ -79,6 +81,30 @@ def test_reencoded_upload_reserves_and_serves_the_cleaned_size_once(client, db_e
         charge = reservations[0]
         assert charge.document_id == UUID(row["id"]) and charge.released_at is None
         assert charge.size_bytes == len(clean) + 16
+
+
+@pytest.mark.parametrize(
+    ("name", "mime", "data", "kept", "kept_mime"),
+    [
+        ("IMG_0001.HEIC", "image/heic", HEIC_PHOTO, "IMG_0001.jpg", "image/jpeg"),
+        ("화면 캡처.jpg", "image/jpeg", synthetic_image("PNG"), "화면 캡처.jpg", "image/jpeg"),
+        ("화면 캡처.jpg", "image/png", synthetic_image("PNG"), "화면 캡처.png", "image/png"),
+    ],
+    ids=["heic", "png declared by its name", "png declared by its content"],
+)
+def test_phone_photo_is_kept_in_the_type_its_name_ends_with(
+    client, db_engine, name, mime, data, kept, kept_mime
+):
+    actor = make_actor(db_engine)
+    row = pending_image(client, actor, data, mime, name=name)
+    assert upload(client, actor, row, content=data).status_code == 200
+    metadata = detail(client, actor, row)
+    assert (metadata["original_name"], metadata["mime_type"]) == (kept, kept_mime)
+    download = client.get(f"/api/v1/documents/{row['id']}/download", headers=actor.headers)
+    assert download.headers["content-type"] == kept_mime
+    assert quote(kept) in download.headers["content-disposition"]
+    assert "image/" + Image.open(BytesIO(download.content)).format.lower() == kept_mime
+    assert len(download.content) == metadata["size_bytes"]
 
 
 @pytest.mark.parametrize("db_engine", ["0029_v2_overhaul"], indirect=True)

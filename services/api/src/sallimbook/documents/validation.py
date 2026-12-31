@@ -1,12 +1,14 @@
 """Lightweight, safe in-app document validation for household attachments.
 
-Images (JPEG/PNG/WebP) are decoded with Pillow under pixel bounds, EXIF-transposed,
-and cleanly re-encoded to strip metadata (supporting Samsung Motion Photos, UltraHDR,
-and screenshots without false rejections).
+Images (JPEG/PNG/WebP/HEIC) are decoded under pixel bounds, EXIF-transposed, and cleanly
+re-encoded to strip metadata (supporting Samsung Motion Photos, UltraHDR, and screenshots
+without false rejections). Decoding decides what a picture is, not its name: messengers save
+PNGs as .jpg, and the result is written in the declared type either way.
 
 PDFs up to 50 MiB with no page count limit (e.g., full insurance policy booklets)
 are parsed with pypdf and checked only for active execution risks (/JavaScript,
-/JS, /Launch, /EmbeddedFile, or script-triggering /OpenAction).
+/JS, /Launch, /EmbeddedFile, or script-triggering /OpenAction). One that restricts only
+editing or printing opens without a password, so it is checked and kept like any other.
 """
 
 import hashlib
@@ -14,25 +16,16 @@ import io
 import threading
 from dataclasses import dataclass
 
-from PIL import Image, ImageOps, UnidentifiedImageError
-from pypdf import PdfReader
+from pypdf import PasswordType, PdfReader
 from pypdf.errors import PdfReadError
 from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 
 from sallimbook.core.errors import DomainError
+from sallimbook.documents import pictures
 from sallimbook.documents.models import MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES
 
 ALLOWED_MIME_TYPES = frozenset({"application/pdf", "image/jpeg", "image/png", "image/webp"})
-MAX_IMAGE_PIXELS = 40_000_000
-# Configure Pillow's decompression-bomb limit once at import time to avoid thread races.
-Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 _INSPECTION_SLOT = threading.BoundedSemaphore(4)
-
-_PIL_FORMAT = {
-    "image/jpeg": "JPEG",
-    "image/png": "PNG",
-    "image/webp": "WEBP",
-}
 
 _DANGEROUS_PDF_KEYS = frozenset(
     {"/JavaScript", "/JS", "/Launch", "/EmbeddedFile", "/AA", "/RichMedia", "/XFA"}
@@ -43,7 +36,11 @@ _DANGEROUS_PDF_ACTIONS = frozenset(
 
 _ERRORS = {
     "DOCUMENT_TOO_LARGE": (413, "첨부파일 크기를 확인해 주세요. (PDF 50MB · 이미지 15MB 이하)"),
-    "DOCUMENT_UNSAFE": (422, "지원하는 PDF·JPEG·PNG·WebP 파일인지 확인해 주세요."),
+    "DOCUMENT_UNSAFE": (422, "PDF나 사진(JPEG·PNG·WebP·HEIC) 파일인지 확인해 주세요."),
+    "DOCUMENT_PASSWORD_REQUIRED": (
+        422,
+        "열 때 비밀번호가 필요한 PDF예요. 비밀번호를 푼 파일로 다시 첨부해 주세요.",
+    ),
     "DOCUMENT_IMAGE_UNSUPPORTED": (
         422,
         "이미지 파일을 읽지 못했어요. 다시 저장한 뒤 첨부해 주세요.",
@@ -68,33 +65,12 @@ def _fail(code: str) -> None:
 
 
 def _clean_image(data: bytes, declared_mime: str) -> bytes:
-    expected_format = _PIL_FORMAT[declared_mime]
+    rewrite = pictures.rewrite_heic if pictures.is_heic(data) else pictures.rewrite
     try:
-        with Image.open(io.BytesIO(data)) as img:
-            if (img.format or "").upper() != expected_format:
-                _fail("DOCUMENT_UNSAFE")
-            img.load()
-            normalized = ImageOps.exif_transpose(img)
-            out = io.BytesIO()
-            if expected_format == "JPEG":
-                if normalized.mode not in ("RGB", "L"):
-                    normalized = normalized.convert("RGB")
-                normalized.save(out, format="JPEG", quality=92, optimize=True)
-            elif expected_format == "PNG":
-                if normalized.mode not in ("RGB", "RGBA", "L", "LA"):
-                    normalized = normalized.convert("RGBA")
-                normalized.save(out, format="PNG", optimize=True)
-            else:
-                if normalized.mode not in ("RGB", "RGBA"):
-                    normalized = normalized.convert("RGBA")
-                normalized.save(out, format="WEBP", quality=90)
-            cleaned = out.getvalue()
-            if not cleaned or len(cleaned) > MAX_IMAGE_BYTES:
-                _fail("DOCUMENT_TOO_LARGE")
-            return cleaned
-    except DomainError:
-        raise
-    except UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError:
+        return rewrite(data, declared_mime, MAX_IMAGE_BYTES)
+    except pictures.PictureTooLarge:
+        _fail("DOCUMENT_TOO_LARGE")
+    except pictures.PictureUnreadable:
         _fail("DOCUMENT_IMAGE_UNSUPPORTED")
 
 
@@ -160,8 +136,8 @@ def _validate_pdf(data: bytes) -> int:
         _fail("DOCUMENT_UNSAFE")
     try:
         reader = PdfReader(io.BytesIO(data), strict=False)
-        if reader.is_encrypted:
-            _fail("DOCUMENT_UNSAFE")
+        if reader.is_encrypted and reader.decrypt("") is PasswordType.NOT_DECRYPTED:
+            _fail("DOCUMENT_PASSWORD_REQUIRED")
         page_count = len(reader.pages)
         if page_count < 1:
             _fail("DOCUMENT_UNSAFE")
@@ -170,6 +146,9 @@ def _validate_pdf(data: bytes) -> int:
         return page_count
     except DomainError:
         raise
+    except NotImplementedError:
+        # A viewer-specific lock (DRM) cannot be opened here, so its contents cannot be checked.
+        _fail("DOCUMENT_PASSWORD_REQUIRED")
     except PdfReadError, ValueError, TypeError, KeyError, IndexError, RecursionError:
         _fail("DOCUMENT_UNSAFE")
 

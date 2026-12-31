@@ -82,7 +82,7 @@
 - `GET / POST /api/v1/appliance-consumables`, `POST /api/v1/appliance-consumables/{id}/replacements`, `POST .../cancel`
 - `GET / POST /api/v1/consumable-orders`, `POST /api/v1/consumable-orders/{id}/{submit,receive,cancel}`
 - `GET / POST /api/v1/documents`, `PUT /api/v1/documents/{id}/content` (PDF 50 MiB / 이미지 15 MiB), `GET /api/v1/documents/{id}/download`, `POST /api/v1/documents/{id}/delete`
-- 첨부 요청의 바이트 수와 SHA-256은 업로드 원본 기준이다. 이미지 저장 완료 뒤 조회하는 `size_bytes`와 `checksum_sha256`은 메타데이터를 제거하고 재인코딩한 파일 기준이다. PDF는 원본 값이 유지된다. 용량 예약과 저장 완료 규칙은 [DB 모델](data-model.md)에 정리했다.
+- 첨부 요청의 바이트 수와 SHA-256은 업로드 원본 기준이다. 이미지 저장 완료 뒤 조회하는 `size_bytes`와 `checksum_sha256`은 메타데이터를 제거하고 재인코딩한 파일 기준이다. PDF는 원본 값이 유지된다. `mime_type`에 `image/heic`·`image/heif`를 보내면 `image/jpeg`로 저장한다. `original_name`의 확장자는 저장 형식에 맞춰 바꾸거나 붙인다. 열 때 비밀번호가 필요한 PDF는 `DOCUMENT_PASSWORD_REQUIRED`(422)로 거부한다. 용량 예약과 저장 완료 규칙은 [DB 모델](data-model.md)에 정리했다.
 - `POST /api/v1/exports` (JSON/CSV/ZIP), `GET /api/v1/activity-events`, `GET /api/v1/audit-events`
 - `activity-events`는 한 번의 저장을 한 줄로 돌려준다. `target_name`은 지금 이름, `target_path`는 그 기록을 보여 주는 화면(없으면 `null`), `related_count`는 같은 저장에서 같은 종류·같은 동작으로 바뀐 다른 기록 수다. 첨부는 저장이 끝난 파일과 그 삭제만 나오며 연결된 항목의 화면을 연다. 커서는 저장 단위로 이어진다. 홈의 `recent_activity`는 이 목록의 맨 위 5줄이고, `audit-events`는 모든 이벤트를 하나씩 돌려준다.
 
