@@ -13,7 +13,7 @@
 | 계정·가계 접근 | 서버 세션/기기/구성원 상태 (`identity`), Web CSRF, Android Keystore refresh token | 프런트 boolean 플래그, 타 가계 ID 전달, 폐기된 기기/세션 |
 | 카드·계좌·보험 민감 번호 | 로그인된 부부 세션 + 서버 AES-256-GCM 필드 암호화 + AAD (`household_id`, `entity_id`, `field`) | 일반 목록 API·오프라인 캐시·로그·감사·내보내기 평문 노출, E2EE 과장 표기 |
 | Android 네이티브 브리지 | 고정 HTTPS origin + `/api/v1/` 경로·헤더 검증 ([ApiBoundaryPolicy.kt](../../apps/client/android/app/src/main/java/io/github/jihoon22lee/sallimbook/auth/ApiBoundaryPolicy.kt)), Keystore 토큰, 선택형 생체 앱 잠금 | 경로 이탈(`..`), `/auth/native/refresh` JS 직접 호출, 임의 외부 도메인 프록시 |
-| 첨부 문서 (최대 50 MiB PDF / 15 MiB 이미지) | 앱 내 Pillow EXIF 제거 재인코딩 + `pypdf` 스크립트/실행 차단 ([validation.py](../../services/api/src/sallimbook/documents/validation.py)), HEIC 해독은 제한된 별도 프로세스 ([pictures.py](../../services/api/src/sallimbook/documents/pictures.py)) | `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile` PDF, 비인가 타 가계 다운로드 |
+| 첨부 문서 (최대 50 MiB PDF / 15 MiB 이미지) | 앱 내 Pillow EXIF 제거 재인코딩 + `pypdf` 스크립트/실행 차단 ([validation.py](../../services/api/src/sallimbook/documents/validation.py)), 모든 첨부는 한도를 둔 별도 프로세스에서 읽기 ([inspection.py](../../services/api/src/sallimbook/documents/inspection.py)) | `/JavaScript`, `/JS`, `/Launch` PDF, 읽지 못하는 객체가 든 PDF, 비인가 타 가계 다운로드 |
 | 오프라인 읽기 전용 캐시 | 비민감 읽기 전용 쿼리 키 화이트리스트 ([offlineCache.ts](../../apps/client/src/platform/offlineCache.ts)) | `/reveal`, `/stored-details`, CVC 등 민감 평문 캐싱 |
 
 ## 2. 인증 및 비밀 처리 흐름

@@ -19,7 +19,7 @@
 - **비노출 경계**:
   - 일반 목록 API는 마스킹된 값(`masked_number`, `last_four`, `has_stored_details`)만 반환합니다.
   - 서버 요청/응답/예외 로그, 감사 로그, 사용자 내보내기(JSON/CSV/ZIP), IndexedDB 오프라인 캐시에는 민감 평문을 절대 포함하지 않습니다.
-  - Android에서 민감 번호 복사 시 `ClipDescription.EXTRA_IS_SENSITIVE` 플래그를 적용하고 3분 후 클립보드를 자동 비웁니다.
+  - Android에서 민감 번호 복사 시 `ClipDescription.EXTRA_IS_SENSITIVE` 플래그를 적용하고 3분 뒤 클립보드에서 지웁니다. 그때 다른 앱을 쓰고 있으면 앱으로 돌아왔을 때 지우며, 그사이 다른 내용을 복사했으면 건드리지 않습니다.
   - 열람한 번호와 입력 중인 번호는 그 시트를 닫거나 앱이 잠길 때까지 유지됩니다. 다른 앱에 다녀와도 지우지 않습니다. ([열람·잠금·첨부 제한 조정](adr/everyday-viewing-and-attachments.md))
 
 ---
@@ -34,10 +34,10 @@
 
 ## 4. 첨부 문서 보안 (경량 앱 내 검증)
 
-ClamAV·Tesseract 별도 컨테이너 없이 API 프로세스 내부([validation.py](../services/api/src/sallimbook/documents/validation.py))에서 안전하게 검증합니다.
+ClamAV·Tesseract 별도 컨테이너 없이 앱 안([validation.py](../services/api/src/sallimbook/documents/validation.py))에서 검증합니다. 파일을 읽는 일은 업로드마다 따로 띄우는 프로세스([inspection.py](../services/api/src/sallimbook/documents/inspection.py))가 맡습니다. 이 프로세스는 첨부 내용만 받고 API의 키·세션·설정을 물려받지 않으며, 읽기 시작한 뒤에는 파일과 연결을 새로 열 수 없습니다. 메모리(768 MiB)·시간(60초)·결과 크기에 한도를 두고, 손상된 파일은 422로 거절합니다.
 
-- **이미지 (JPEG/PNG/WebP/HEIC, 최대 15 MiB)**: 서버에서 15 MiB 상한을 강제하고 디코딩 검증 후 EXIF/GPS/메타데이터를 제거해 재인코딩합니다. 형식은 파일 이름이 아니라 디코딩 결과로 판단합니다. HEIC는 JPEG로 바꿔 저장하며, 해독은 메모리와 시간을 제한한 별도 프로세스([pictures.py](../services/api/src/sallimbook/documents/pictures.py))에서만 합니다. Android의 `촬영`은 카메라 권한 없이 기기의 카메라 앱을 엽니다. 찍은 사진은 앱 전용 저장소에 잠시 두고, 10분이 지난 것은 앱을 다시 볼 때 지웁니다.
-- **PDF (최대 50 MiB, 페이지 수 제한 없음)**: `pypdf`로 파싱하여 `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile` 및 JS 기반 `/OpenAction`이 포함된 문서만 차단합니다. 편집·인쇄만 제한한 PDF는 비밀번호 없이 열어 같은 검사를 한 뒤 원본을 보관하고, 열 때 비밀번호가 필요한 PDF는 이유를 알리고 받지 않습니다.
+- **이미지 (JPEG/PNG/WebP/HEIC, 최대 15 MiB)**: 서버에서 15 MiB 상한을 강제하고 디코딩 검증 후 EXIF/GPS/메타데이터를 제거해 재인코딩합니다. 형식은 파일 이름이 아니라 디코딩 결과로 판단합니다. 사진에 적힌 설명 글도 남기지 않습니다. HEIC는 JPEG로 바꿔 저장합니다. Android의 `촬영`은 카메라 권한 없이 기기의 카메라 앱을 엽니다. 찍은 사진은 앱 전용 저장소에 잠시 두고, 10분이 지난 것은 앱을 다시 볼 때 지웁니다.
+- **PDF (최대 50 MiB, 페이지 수 제한 없음)**: `pypdf`로 문서 전체를 따라가며 스크립트(`/JavaScript`, `/JS`), 프로그램 실행(`/Launch`), 자동 동작(`/AA`), 양식 전송(`/SubmitForm`, `/ImportData`, `/XFA`), 다른 문서로의 이동(`/GoToR`, `/GoToE`)과 `/RichMedia`가 있으면 차단합니다. 문서에 있는 객체를 읽지 못해도 받지 않습니다. 파일을 붙여 둔 PDF는 받습니다. 편집·인쇄만 제한한 PDF는 비밀번호 없이 열어 같은 검사를 한 뒤 원본을 보관하고, 열 때 비밀번호가 필요한 PDF는 이유를 알리고 받지 않습니다.
 - **저장·할당량·정리**: 모든 문서는 비공개 저장소에 암호화 저장(가계 할당량 1 GiB, 전역 4 GiB)되며 가계 권한(`household_id`) 검증을 통과한 lock-free 다운로드 요청으로만 스트리밍합니다. 고아·삭제 파일은 매일 04:00 KST `document-cleanup` 예약 작업이 정리합니다.
 
 ---
