@@ -60,6 +60,23 @@ test("Settings lists are independently recoverable and a missing family never of
   expect(homeRequests).toBe(0);
 });
 
+test("A device named after its kind says so once", async ({ page }) => {
+  await mockV2Api(page);
+  const browser = {
+    ...otherDevice,
+    id: randomUUID(),
+    platform: "web",
+    current: true,
+    label: "웹 브라우저",
+  };
+  await page.route(/\/api\/v1\/devices(\?|$)/, (route) =>
+    route.fulfill({ json: list([browser, otherDevice]) }),
+  );
+  await page.goto("/settings");
+  await expect(row(page, browser.label).getByText(browser.label, { exact: true })).toHaveCount(1);
+  await expect(row(page, otherDevice.label)).toContainText("Android 앱");
+});
+
 test("Settings family edits use a version, invalidate the list and keep the selected theme", async ({
   page,
 }) => {

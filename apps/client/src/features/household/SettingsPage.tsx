@@ -586,28 +586,31 @@ function DevicesSection() {
       )}
       {query.isLoading && <div aria-hidden className="sb-skeleton mb-3 h-24" />}
       <Rows label="로그인한 기기">
-        {devices.map((device) => (
-          <Row
-            key={device.id}
-            title={device.label}
-            sub={[
-              device.current && <Status tone="accent">이 기기</Status>,
-              device.platform === "android" ? "Android 앱" : "웹 브라우저",
-              `${formatRelativeKo(device.last_seen_at)} 사용`,
-            ]}
-            end={
-              !device.current && (
-                <RowConfirm
-                  name={device.label}
-                  action="로그아웃"
-                  pending={revoke.isPending && revoke.variables.id === device.id}
-                  disabled={revoke.disabled}
-                  onConfirm={() => revoke.mutate(device)}
-                />
-              )
-            }
-          />
-        ))}
+        {devices.map((device) => {
+          const kind = device.platform === "android" ? "Android 앱" : "웹 브라우저";
+          return (
+            <Row
+              key={device.id}
+              title={device.label}
+              sub={[
+                device.current && <Status tone="accent">이 기기</Status>,
+                kind !== device.label && kind,
+                `${formatRelativeKo(device.last_seen_at)} 사용`,
+              ]}
+              end={
+                !device.current && (
+                  <RowConfirm
+                    name={device.label}
+                    action="로그아웃"
+                    pending={revoke.isPending && revoke.variables.id === device.id}
+                    disabled={revoke.disabled}
+                    onConfirm={() => revoke.mutate(device)}
+                  />
+                )
+              }
+            />
+          );
+        })}
       </Rows>
       {revokingOthers && (
         <RevokeOtherDevicesSheet

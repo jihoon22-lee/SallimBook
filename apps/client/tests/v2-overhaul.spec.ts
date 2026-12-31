@@ -79,6 +79,20 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     ]);
   });
 
+  test("Nothing that scrolls past shows through the phone's menu", async ({ page }) => {
+    await mockV2Api(page);
+    await page.setViewportSize({ width: 412, height: 839 });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.goto("/");
+      // Browsers report an opaque colour as rgb() and a see-through one as rgba().
+      await expect(page.getByRole("navigation", { name: "하단 탭 메뉴" })).toHaveCSS(
+        "background-color",
+        /^rgb\(/,
+      );
+    }
+  });
+
   test("Larger text on the phone keeps every amount in one piece", async ({ page }) => {
     await mockV2Api(page);
     // An Android web view scales the root size by the text size chosen on the phone.
