@@ -468,6 +468,7 @@
         "type": "string"
       },
       "ActivityEventResponse": {
+        "description": "One save, led by its most telling event.",
         "properties": {
           "action": {
             "title": "Action",
@@ -526,6 +527,12 @@
             "title": "Occurred At",
             "type": "string"
           },
+          "related_count": {
+            "description": "Other records of the same kind changed the same way in this save; 0 for a single one.",
+            "minimum": 0.0,
+            "title": "Related Count",
+            "type": "integer"
+          },
           "request_id": {
             "anyOf": [
               {
@@ -572,7 +579,8 @@
           "occurred_at",
           "changed_fields",
           "target_name",
-          "target_path"
+          "target_path",
+          "related_count"
         ],
         "title": "ActivityEventResponse",
         "type": "object"
@@ -2873,6 +2881,79 @@
           "points"
         ],
         "title": "AssetTrendResponse",
+        "type": "object"
+      },
+      "AttentionItem": {
+        "description": "Something to look after as of today, with the screen that settles it.",
+        "properties": {
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days until due_on; negative once it has passed.",
+            "title": "Days Left"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "due_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due On"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "replacement",
+              "claim_documents",
+              "warranty"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "route": {
+            "title": "Route",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "title",
+          "detail",
+          "due_on",
+          "days_left",
+          "route"
+        ],
+        "title": "AttentionItem",
         "type": "object"
       },
       "AuditEventResponse": {
@@ -7557,6 +7638,18 @@
         "title": "DeviceResponse",
         "type": "object"
       },
+      "DisplayGroup": {
+        "enum": [
+          "cash",
+          "investment",
+          "savings",
+          "real_estate",
+          "deposit",
+          "other",
+          "loan"
+        ],
+        "type": "string"
+      },
       "DocumentCreate": {
         "additionalProperties": false,
         "properties": {
@@ -8331,6 +8424,102 @@
           "unknown_count"
         ],
         "title": "ExpectedMemberSummary",
+        "type": "object"
+      },
+      "ExpectedReceipt": {
+        "description": "The actual income of the month that settles one active expected income.",
+        "properties": {
+          "amount_krw": {
+            "maxLength": 20,
+            "pattern": "^(0|[1-9][0-9]{0,19})$",
+            "title": "Amount Krw",
+            "type": "string"
+          },
+          "cash_record_id": {
+            "format": "uuid",
+            "title": "Cash Record Id",
+            "type": "string"
+          },
+          "expected_income_id": {
+            "format": "uuid",
+            "title": "Expected Income Id",
+            "type": "string"
+          },
+          "occurred_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred On"
+          }
+        },
+        "required": [
+          "expected_income_id",
+          "cash_record_id",
+          "amount_krw",
+          "occurred_on"
+        ],
+        "title": "ExpectedReceipt",
+        "type": "object"
+      },
+      "ExpectedReceive": {
+        "additionalProperties": false,
+        "description": "One month's actual receipt of an expected income.",
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to follow the account of the previous matching record; null for none.",
+            "title": "Account Id"
+          },
+          "amount_krw": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(0|[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to use the expected amount.",
+            "title": "Amount Krw"
+          },
+          "occurred_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred On"
+          },
+          "period_month": {
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            "title": "Period Month",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period_month"
+        ],
+        "title": "ExpectedReceive",
         "type": "object"
       },
       "ExpectedResponse": {
@@ -10058,6 +10247,13 @@
           "appliances": {
             "$ref": "#/components/schemas/RegisteredItems"
           },
+          "attention": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionItem"
+            },
+            "title": "Attention",
+            "type": "array"
+          },
           "cards": {
             "$ref": "#/components/schemas/RegisteredItems"
           },
@@ -10087,6 +10283,9 @@
             },
             "title": "Recent Activity",
             "type": "array"
+          },
+          "upcoming_payments": {
+            "$ref": "#/components/schemas/UpcomingPayments"
           }
         },
         "required": [
@@ -10096,7 +10295,9 @@
           "cards",
           "appliances",
           "insurance",
-          "plan"
+          "plan",
+          "upcoming_payments",
+          "attention"
         ],
         "title": "HouseholdOverviewResponse",
         "type": "object"
@@ -10657,6 +10858,13 @@
           "expected": {
             "$ref": "#/components/schemas/ExpectedIncomeSummary"
           },
+          "expected_receipts": {
+            "items": {
+              "$ref": "#/components/schemas/ExpectedReceipt"
+            },
+            "title": "Expected Receipts",
+            "type": "array"
+          },
           "members": {
             "items": {
               "$ref": "#/components/schemas/MemberIncomeSummary"
@@ -10677,7 +10885,8 @@
           "period_month",
           "totals",
           "members",
-          "expected"
+          "expected",
+          "expected_receipts"
         ],
         "title": "IncomeSummaryResponse",
         "type": "object"
@@ -13929,6 +14138,10 @@
           "category": {
             "$ref": "#/components/schemas/AssetCategory"
           },
+          "display_group": {
+            "$ref": "#/components/schemas/DisplayGroup",
+            "description": "What the item is for: an account by its type, anything else by category."
+          },
           "group": {
             "$ref": "#/components/schemas/HoldingGroup"
           },
@@ -14004,6 +14217,7 @@
           "ownership_kind",
           "owner_member_id",
           "group",
+          "display_group",
           "included",
           "input_amount_krw",
           "household_share",
@@ -17920,12 +18134,26 @@
         "type": "object"
       },
       "RecentActivityItem": {
+        "description": "One save by a member, by the same rules as the activity list.",
         "properties": {
           "action": {
             "title": "Action",
             "type": "string"
           },
+          "actor_member_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Member Id"
+          },
           "actor_user_id": {
+            "description": "Kept for older apps; the same as actor_member_id.",
             "format": "uuid",
             "title": "Actor User Id",
             "type": "string"
@@ -17948,6 +18176,33 @@
             "format": "date-time",
             "title": "Occurred At",
             "type": "string"
+          },
+          "related_count": {
+            "minimum": 0.0,
+            "title": "Related Count",
+            "type": "integer"
+          },
+          "target_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Name"
+          },
+          "target_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Path"
           }
         },
         "required": [
@@ -17956,7 +18211,11 @@
           "entity_id",
           "action",
           "actor_user_id",
-          "occurred_at"
+          "actor_member_id",
+          "occurred_at",
+          "target_name",
+          "target_path",
+          "related_count"
         ],
         "title": "RecentActivityItem",
         "type": "object"
@@ -20067,6 +20326,142 @@
           "verified"
         ],
         "type": "string"
+      },
+      "UpcomingPayment": {
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "due_date": {
+            "format": "date",
+            "title": "Due Date",
+            "type": "string"
+          },
+          "economic_type": {
+            "title": "Economic Type",
+            "type": "string"
+          },
+          "expected_amount_krw": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(0|[1-9][0-9]{0,19})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Amount Krw"
+          },
+          "month": {
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            "title": "Month",
+            "type": "string"
+          },
+          "payment_method_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Method Name"
+          },
+          "rule_id": {
+            "format": "uuid",
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "month",
+          "title",
+          "due_date",
+          "expected_amount_krw",
+          "economic_type",
+          "account_id",
+          "card_id",
+          "payment_method_name"
+        ],
+        "title": "UpcomingPayment",
+        "type": "object"
+      },
+      "UpcomingPayments": {
+        "description": "Budgeted calendar payments from today through the next week that nobody checked yet.\n\nThe counts and the known sum cover every such payment; items lists only the first few.",
+        "properties": {
+          "count": {
+            "minimum": 0.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "from_date": {
+            "format": "date",
+            "title": "From Date",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UpcomingPayment"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "known_krw": {
+            "maxLength": 20,
+            "pattern": "^(0|[1-9][0-9]{0,19})$",
+            "title": "Known Krw",
+            "type": "string"
+          },
+          "through": {
+            "format": "date",
+            "title": "Through",
+            "type": "string"
+          },
+          "unknown_count": {
+            "minimum": 0.0,
+            "title": "Unknown Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_date",
+          "through",
+          "count",
+          "known_krw",
+          "unknown_count",
+          "items"
+        ],
+        "title": "UpcomingPayments",
+        "type": "object"
       },
       "VerificationState": {
         "enum": [
@@ -40754,6 +41149,163 @@
           }
         },
         "summary": "Change Expected",
+        "tags": [
+          "income"
+        ]
+      }
+    },
+    "/api/v1/income-planning/expected/{record_id}/receive": {
+      "post": {
+        "operationId": "receiveExpectedIncome",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Record Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpectedReceive"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Quoted immutable cash record version.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "Created income resource path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Receive Expected",
         "tags": [
           "income"
         ]

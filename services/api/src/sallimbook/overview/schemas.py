@@ -14,9 +14,13 @@ from sallimbook.assets.schemas import (
     HouseholdShare,
     OwnershipKind,
 )
+from sallimbook.cashflow.expense_plan_schemas import UpcomingPayments
 from sallimbook.core.types import KrwString, SignedKrwString, YearMonth
 
 type HoldingGroup = Literal["accounts", "financial", "real_estate", "deposit", "loan", "other"]
+type DisplayGroup = Literal[
+    "cash", "investment", "savings", "real_estate", "deposit", "other", "loan"
+]
 
 
 class OverviewHolding(BaseModel):
@@ -30,6 +34,9 @@ class OverviewHolding(BaseModel):
     ownership_kind: OwnershipKind
     owner_member_id: UUID | None
     group: HoldingGroup
+    display_group: DisplayGroup = Field(
+        description="What the item is for: an account by its type, anything else by category."
+    )
     included: bool
     input_amount_krw: KrwString | None
     household_share: HouseholdShare
@@ -169,13 +176,31 @@ class HomecareOverview(BaseModel):
     warranty_expiring_count: int = 0
 
 
+class AttentionItem(BaseModel):
+    """Something to look after as of today, with the screen that settles it."""
+
+    kind: Literal["replacement", "claim_documents", "warranty"]
+    id: UUID
+    title: str
+    detail: str | None
+    due_on: date | None
+    days_left: int | None = Field(description="Days until due_on; negative once it has passed.")
+    route: str
+
+
 class RecentActivityItem(BaseModel):
+    """One save by a member, by the same rules as the activity list."""
+
     id: UUID
     entity_type: str
     entity_id: UUID
     action: str
-    actor_user_id: UUID
+    actor_user_id: UUID = Field(description="Kept for older apps; the same as actor_member_id.")
+    actor_member_id: UUID | None
     occurred_at: datetime
+    target_name: str | None
+    target_path: str | None
+    related_count: int = Field(ge=0)
 
 
 class HouseholdOverviewResponse(BaseModel):
@@ -188,3 +213,5 @@ class HouseholdOverviewResponse(BaseModel):
     plan: MonthlyPlanOverview
     homecare: HomecareOverview = Field(default_factory=HomecareOverview)
     recent_activity: list[RecentActivityItem] = Field(default_factory=list)
+    upcoming_payments: UpcomingPayments
+    attention: list[AttentionItem]

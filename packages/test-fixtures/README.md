@@ -56,3 +56,6 @@ P16의 보충 예제 `edge_cases.shared_purchase_plan`은 두 기기 수요 1개
 P17의 `edge_cases.annual_family_cash_year`는 환자별 실제 지불·환불·보험금 배분·반환과
 이전 연도 원본의 당해 연도 환불·반환으로 생기는 음수를 구분한다. 서버 계산 및 PostgreSQL
 읽기용 연간 자료에서 검증하며, 청구액과 보험료·연금은 환자별 순부담에 더하지 않는다.
+
+`edge_cases.investment_return`은 넣은 돈 대비 수익률을 소수 첫째 자리까지 반올림하는 경계다.
+서버의 투자 합계와 자산 화면의 묶음 소계가 같은 값을 보이는지 양쪽 시험에서 함께 읽는다.

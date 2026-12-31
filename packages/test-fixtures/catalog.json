@@ -1025,6 +1025,58 @@
         "owned_krw": "300000000"
       }
     ],
+    "investment_return": [
+      {
+        "value_krw": "5730000",
+        "put_in_krw": "5000000",
+        "percent": "14.6"
+      },
+      {
+        "value_krw": "4930000",
+        "put_in_krw": "5000000",
+        "percent": "-1.4"
+      },
+      {
+        "value_krw": "5000000",
+        "put_in_krw": "5000000",
+        "percent": "0.0"
+      },
+      {
+        "value_krw": "5002499",
+        "put_in_krw": "5000000",
+        "percent": "0.0"
+      },
+      {
+        "value_krw": "5002500",
+        "put_in_krw": "5000000",
+        "percent": "0.1"
+      },
+      {
+        "value_krw": "4997501",
+        "put_in_krw": "5000000",
+        "percent": "0.0"
+      },
+      {
+        "value_krw": "4997500",
+        "put_in_krw": "5000000",
+        "percent": "-0.1"
+      },
+      {
+        "value_krw": "0",
+        "put_in_krw": "5000000",
+        "percent": "-100.0"
+      },
+      {
+        "value_krw": "90071992547409931",
+        "put_in_krw": "3",
+        "percent": "3002399751580330933.3"
+      },
+      {
+        "value_krw": "100",
+        "put_in_krw": "0",
+        "percent": null
+      }
+    ],
     "annual_leap_day": {
       "anchor_month": 2,
       "anchor_day": 29,

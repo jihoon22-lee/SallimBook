@@ -15,6 +15,7 @@ from sallimbook.assets.calculations import (
     owned_valuation,
 )
 from sallimbook.core.types import MAX_KRW, decimal_krw
+from sallimbook.overview.service import percent
 
 CATALOG = json.loads(
     (Path(__file__).resolve().parents[3] / "packages/test-fixtures/catalog.json").read_text()
@@ -79,6 +80,12 @@ def test_ownership_half_up_and_already_owned_values(case):
     assert owned_valuation(
         decimal_krw(case["amount_krw"]), household_share=Decimal(case["share"]), basis=case["basis"]
     ) == int(case["owned_krw"])
+
+
+@pytest.mark.parametrize("case", CATALOG["edge_cases"]["investment_return"])
+def test_return_over_money_put_in_rounds_half_up_without_a_negative_zero(case):
+    put_in = int(case["put_in_krw"])
+    assert percent(int(case["value_krw"]) - put_in, put_in) == case["percent"]
 
 
 def test_ownership_does_not_round_intermediate_decimal_or_lose_large_integer():

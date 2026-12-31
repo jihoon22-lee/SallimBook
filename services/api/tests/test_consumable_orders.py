@@ -598,7 +598,7 @@ def test_order_activity_uses_current_sku_name_and_preserves_actor_without_notes(
         }
         assert all(
             row["target_name"] == "합성 새 필터 이름"
-            and row["target_path"] == f"/consumable-orders/{order['id']}"
+            and row["target_path"] == f"/homecare?tab=orders&focus={order['id']}"
             for row in rows
         )
         assert "합성 비공개 주문 메모" not in response.text

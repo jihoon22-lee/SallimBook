@@ -141,6 +141,32 @@ class PlanCalendarResponse(BaseModel):
     total_count: int = Field(ge=0)
 
 
+class UpcomingPayment(BaseModel):
+    rule_id: UUID
+    month: YearMonth
+    title: str
+    due_date: DateOnly
+    expected_amount_krw: KrwString | None
+    economic_type: str
+    account_id: UUID | None
+    card_id: UUID | None
+    payment_method_name: str | None
+
+
+class UpcomingPayments(BaseModel):
+    """Budgeted calendar payments from today through the next week that nobody checked yet.
+
+    The counts and the known sum cover every such payment; items lists only the first few.
+    """
+
+    from_date: DateOnly
+    through: DateOnly
+    count: int = Field(ge=0)
+    known_krw: KrwString
+    unknown_count: int = Field(ge=0)
+    items: list[UpcomingPayment]
+
+
 class PlanPaidCheckInput(InputModel):
     check_id: UUID | None = None
     month: YearMonth

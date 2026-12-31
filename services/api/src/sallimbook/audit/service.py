@@ -10,6 +10,7 @@ from uuid import UUID
 
 from sqlalchemy import and_, or_, select
 
+from sallimbook.audit.activity import business_events, latest_saves, project_activity
 from sallimbook.audit.schemas import AuditEventResponse, AuditListResponse
 from sallimbook.core.audit import ACTIONS, ENTITY_TYPES, KNOWN_FIELDS, AuditEvent
 from sallimbook.core.database import begin_readonly_snapshot
@@ -166,23 +167,7 @@ def list_events(
     binding = hashlib.sha256(json.dumps(filters).encode()).hexdigest()
     query = projection(principal.household_id)
     if activity:
-        from sallimbook.audit.activity import BUSINESS_TYPES
-        from sallimbook.cashflow.models import INCOME_KINDS, CashRecord
-
-        query = query.where(
-            AuditEvent.entity_type.in_(BUSINESS_TYPES), AuditEvent.action != "reveal"
-        )
-        query = query.where(
-            or_(
-                AuditEvent.entity_type != "cash_record",
-                AuditEvent.entity_id.in_(
-                    select(CashRecord.id).where(
-                        CashRecord.household_id == principal.household_id,
-                        CashRecord.kind.in_((*INCOME_KINDS, "income_return")),
-                    )
-                ),
-            )
-        )
+        query = query.where(*business_events(principal.household_id))
     for column, value in (
         (AuditEvent.entity_type, entity_type),
         (AuditEvent.entity_id, entity_id),
@@ -195,29 +180,30 @@ def list_events(
         query = query.where(AuditEvent.occurred_at >= since)
     if until is not None:
         query = query.where(AuditEvent.occurred_at < until)
-    if cursor:
-        occurred, identifier = _decode(cursor, binding)
-        query = query.where(
-            or_(
-                AuditEvent.occurred_at < occurred,
-                and_(AuditEvent.occurred_at == occurred, AuditEvent.id < identifier),
+    before = _decode(cursor, binding) if cursor else None
+    if activity:
+        rows, related = latest_saves(session, principal.household_id, query, limit + 1, before)
+    else:
+        if before is not None:
+            occurred, identifier = before
+            query = query.where(
+                or_(
+                    AuditEvent.occurred_at < occurred,
+                    and_(AuditEvent.occurred_at == occurred, AuditEvent.id < identifier),
+                )
             )
+        rows = (
+            session.execute(
+                query.order_by(AuditEvent.occurred_at.desc(), AuditEvent.id.desc()).limit(limit + 1)
+            )
+            .mappings()
+            .all()
         )
-    rows = (
-        session.execute(
-            query.order_by(AuditEvent.occurred_at.desc(), AuditEvent.id.desc()).limit(limit + 1)
-        )
-        .mappings()
-        .all()
-    )
     items = [AuditEventResponse(**safe_row(row)) for row in rows[:limit]]
     next_cursor = None
     if len(rows) > limit:
         last = items[-1]
         next_cursor = _encode([last.occurred_at.astimezone(UTC).isoformat(), str(last.id), binding])
-    result = AuditListResponse(items=items, next_cursor=next_cursor)
     if activity:
-        from sallimbook.audit.activity import project_activity
-
-        result = project_activity(session, principal.household_id, items, next_cursor)
-    return result
+        return project_activity(session, principal.household_id, items, next_cursor, related)
+    return AuditListResponse(items=items, next_cursor=next_cursor)

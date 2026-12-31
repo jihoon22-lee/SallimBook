@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, aliased
 from sallimbook.accounts.models import FinancialAccount
 from sallimbook.assets.models import Asset
 from sallimbook.cards.models import Card
-from sallimbook.cashflow.calculations import IncomeValue, income_totals
+from sallimbook.cashflow.calculations import IncomeValue, income_totals, match_receipts
 from sallimbook.cashflow.models import (
     FLOWS,
     INCOME_KINDS,
@@ -28,6 +28,7 @@ from sallimbook.cashflow.schemas import (
     CashResponse,
     ConversionResponse,
     DuplicateResponse,
+    ExpectedReceipt,
     IncomeConvert,
     IncomeCreate,
     IncomeHistoryResponse,
@@ -836,12 +837,10 @@ def duplicates(session, principal, *, month, kind, member_id, date_precision):
     )
 
 
-def expected_summary(session, principal):
-    """Current baseline, independent of the selected historical cash month."""
+def active_expected(session, principal):
     from sallimbook.cashflow.planning_models import ExpectedIncome
-    from sallimbook.cashflow.schemas import ExpectedIncomeSummary, ExpectedMemberSummary
 
-    rows = list(
+    return list(
         session.scalars(
             select(ExpectedIncome).where(
                 ExpectedIncome.household_id == principal.household_id,
@@ -849,6 +848,14 @@ def expected_summary(session, principal):
             )
         )
     )
+
+
+def expected_summary(session, principal, rows=None):
+    """Current baseline, independent of the selected historical cash month."""
+    from sallimbook.cashflow.schemas import ExpectedIncomeSummary, ExpectedMemberSummary
+
+    if rows is None:
+        rows = active_expected(session, principal)
 
     def values(records):
         try:
@@ -936,9 +943,20 @@ def summary(session, principal, month):
             ) from None
 
     members = sorted({row.member_id for row in rows}, key=lambda value: str(value or ""))
+    expected = active_expected(session, principal)
+    receipts = match_receipts(expected, (row for row in rows if row.kind in INCOME_KINDS))
     return IncomeSummaryResponse(
         period_month=month,
-        expected=expected_summary(session, principal),
+        expected=expected_summary(session, principal, expected),
+        expected_receipts=[
+            ExpectedReceipt(
+                expected_income_id=expected_id,
+                cash_record_id=row.id,
+                amount_krw=krw_string(row.amount_krw),
+                occurred_on=row.occurred_on,
+            )
+            for expected_id, row in receipts.items()
+        ],
         totals=totals(rows),
         members=[
             MemberIncomeSummary(

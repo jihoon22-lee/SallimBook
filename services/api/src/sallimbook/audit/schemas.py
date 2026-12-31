@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class AuditEventResponse(BaseModel):
@@ -23,8 +23,16 @@ class AuditListResponse(BaseModel):
 
 
 class ActivityEventResponse(AuditEventResponse):
+    """One save, led by its most telling event."""
+
     target_name: str | None
     target_path: str | None
+    related_count: int = Field(
+        ge=0,
+        description=(
+            "Other records of the same kind changed the same way in this save; 0 for a single one."
+        ),
+    )
 
 
 class ActivityListResponse(BaseModel):

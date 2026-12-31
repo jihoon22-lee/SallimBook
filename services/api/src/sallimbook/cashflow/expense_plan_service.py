@@ -1,11 +1,14 @@
 """One version store for plans and schedules; no cash or snapshot side effects."""
 
 from collections import defaultdict
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
+from sallimbook.accounts.models import FinancialAccount
+from sallimbook.assets.models import Asset
+from sallimbook.cards.models import Card
 from sallimbook.cashflow import recurring_service as recurring
 from sallimbook.cashflow import service as cash
 from sallimbook.cashflow.expense_plan_schemas import (
@@ -19,6 +22,8 @@ from sallimbook.cashflow.expense_plan_schemas import (
     PlanSummaryResponse,
     PlanTerms,
     PlanVersionResponse,
+    UpcomingPayment,
+    UpcomingPayments,
 )
 from sallimbook.cashflow.recurring_models import (
     ExpensePlanCheck,
@@ -34,6 +39,9 @@ from sallimbook.core.name_search import search_names
 from sallimbook.core.pagination import keyset_page
 from sallimbook.core.types import krw_string, month_end, month_start
 from sallimbook.identity.people_service import require_person
+
+UPCOMING_DAYS = 7
+UPCOMING_PREVIEW = 5
 
 
 def monthly_equivalent(version):
@@ -414,8 +422,6 @@ def _calendar_occurrences(session, principal, month: str, *, only_rule_id=None):
     for version in versions:
         versions_by_rule.setdefault(version.rule_id, []).append(version)
 
-    from datetime import timedelta
-
     from sallimbook.cashflow.scheduling import occurrence_dates
 
     for rule_id, rule_versions in versions_by_rule.items():
@@ -540,6 +546,92 @@ def get_calendar(session, principal, month: str) -> PlanCalendarResponse:
         remaining_krw=krw_string(max(0, total_due - paid_total)),
         checked_count=sum(item.checked for item in items),
         total_count=len(items),
+    )
+
+
+def _method_names(session, principal, versions):
+    """Display names of the accounts and cards these terms are paid from, by id."""
+    accounts = {version.account_id for version in versions} - {None}
+    cards = {version.card_id for version in versions} - {None}
+    if not accounts and not cards:
+        return {}
+    return {
+        identifier: name
+        for identifier, name in session.execute(
+            select(FinancialAccount.id, Asset.name)
+            .join(
+                Asset,
+                (Asset.household_id == FinancialAccount.household_id)
+                & (Asset.id == FinancialAccount.asset_id),
+            )
+            .where(
+                FinancialAccount.household_id == principal.household_id,
+                FinancialAccount.id.in_(accounts),
+            )
+            .union_all(
+                select(
+                    Card.id, func.coalesce(func.nullif(Card.alias, ""), Card.product_name)
+                ).where(Card.household_id == principal.household_id, Card.id.in_(cards))
+            )
+        )
+    }
+
+
+def upcoming_payments(session, principal, today: date) -> UpcomingPayments:
+    """Budgeted payments on the calendar from today through a week, minus the checked ones."""
+    begin_readonly_snapshot(session)
+    through = today + timedelta(days=UPCOMING_DAYS)
+    # A week touches this month and at most the next one, also across a year's end.
+    months = sorted({day.strftime("%Y-%m") for day in (today, through)})
+    checked = {
+        tuple(row)
+        for row in session.execute(
+            select(ExpensePlanCheck.rule_id, ExpensePlanCheck.period_month).where(
+                ExpensePlanCheck.household_id == principal.household_id,
+                ExpensePlanCheck.period_month.in_([month_start(month) for month in months]),
+            )
+        )
+    }
+    due = sorted(
+        (
+            (due_date, month, version)
+            for month in months
+            for rule_id, version, due_date, _ in _calendar_occurrences(session, principal, month)
+            if today <= due_date <= through
+            and version.budget_treatment == "included"
+            and (rule_id, month_start(month)) not in checked
+        ),
+        key=lambda row: (row[0], row[2].title, str(row[2].rule_id)),
+    )
+    amounts = [version.expected_amount_krw for _, _, version in due]
+    try:
+        known = krw_string(sum(int(amount) for amount in amounts if amount is not None))
+    except ValueError:
+        raise DomainError(
+            "TOTAL_OUT_OF_RANGE", "합산 가능한 금액 범위를 확인해 주세요.", 422
+        ) from None
+    shown = due[:UPCOMING_PREVIEW]
+    names = _method_names(session, principal, [version for _, _, version in shown])
+    return UpcomingPayments(
+        from_date=today,
+        through=through,
+        count=len(due),
+        known_krw=known,
+        unknown_count=amounts.count(None),
+        items=[
+            UpcomingPayment(
+                rule_id=version.rule_id,
+                month=month,
+                title=version.title,
+                due_date=due_date,
+                expected_amount_krw=recurring._money(version.expected_amount_krw),
+                economic_type=version.economic_type,
+                account_id=version.account_id,
+                card_id=version.card_id,
+                payment_method_name=names.get(version.account_id or version.card_id),
+            )
+            for due_date, month, version in shown
+        ],
     )
 
 

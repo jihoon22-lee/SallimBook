@@ -214,8 +214,18 @@ class ExpectedIncomeSummary(BaseModel):
     members: list[ExpectedMemberSummary]
 
 
+class ExpectedReceipt(BaseModel):
+    """The actual income of the month that settles one active expected income."""
+
+    expected_income_id: UUID
+    cash_record_id: UUID
+    amount_krw: KrwString
+    occurred_on: DateOnly | None
+
+
 class IncomeSummaryResponse(BaseModel):
     period_month: YearMonth
     totals: IncomeTotalsResponse
     members: list[MemberIncomeSummary]
     expected: ExpectedIncomeSummary
+    expected_receipts: list[ExpectedReceipt]
