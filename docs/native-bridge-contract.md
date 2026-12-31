@@ -49,7 +49,7 @@ SallimBook은 출처와 최상위 프레임을 검증하는 WebMessageListener�
 ### 플랫폼 편의 기능
 | 메서드 / 이벤트 | 용도 |
 |---|---|
-| `copySensitiveText({ text, label? })` | Android 13+ `ClipDescription.EXTRA_IS_SENSITIVE` 민감 클립보드 복사 및 3분 후 자동 비움 |
+| `copySensitiveText({ text, label? })` | Android 13+ `ClipDescription.EXTRA_IS_SENSITIVE` 민감 클립보드 복사. 3분 뒤, 그때 다른 앱을 쓰고 있으면 앱으로 돌아왔을 때 지움 |
 | `getNotificationPermission()` / `requestNotificationPermission()` | Android 13+ 알림 권한(`POST_NOTIFICATIONS`) 확인 및 요청 |
 | `scheduleReminders({ items })` | `AlarmManager` 기반 소모품 교체·보험 서류 로컬 알림 예약(`BOOT_COMPLETED` 재등록, 빈 목록 시 자동 취소) |
 | `updateWidgetData({ netWorth, margin, dueSummary, updatedLabel })` | 4x2 홈 화면 위젯([SallimWidgetProvider.kt](../apps/client/android/app/src/main/java/io/github/jihoon22lee/sallimbook/widget/SallimWidgetProvider.kt)) 갱신 (다크 모드·금액 숨김 토글 지원) |

@@ -94,11 +94,12 @@ internal class AppLockController private constructor(private val app: Applicatio
 
     private fun cameBack() {
         val previous = policy.ticket(AppRequestKind.PROTECTED).generation
-        val deviceLocked = keyguard.isDeviceLocked
+        // A lock screen without a PIN, or one that a trusted place keeps open, hides the app just the same.
+        val deviceLocked = keyguard.isKeyguardLocked || keyguard.isDeviceLocked
         policy.resume(SystemClock.elapsedRealtime(), deviceLocked)
         watchGrace()
         if (previous != policy.ticket(AppRequestKind.PROTECTED).generation) changed()
-        // Android can resume the app a moment before it calls the device unlocked, and no later
+        // Android can resume the app a moment before the lock screen is gone, and no later
         // event is certain to follow. The countdown must not run on once the app is in use.
         main.removeCallbacks(lookAgain)
         if (deviceLocked && policy.enabled) main.postDelayed(lookAgain, LOOK_AGAIN_MILLIS)
