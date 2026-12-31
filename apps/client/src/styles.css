@@ -494,7 +494,7 @@
   }
 
   /* Under a name the extra touch area grows downwards only, so the name still opens the row. */
-  .sb-row-sub .sb-inline-btn::after {
+  .sb-row-open ~ .sb-row-sub .sb-inline-btn::after {
     inset: -0.125rem -0.75rem -0.75rem;
   }
 }
