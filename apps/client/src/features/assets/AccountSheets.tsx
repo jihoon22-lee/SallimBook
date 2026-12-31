@@ -1,15 +1,25 @@
-import { saveInitialBalance } from "./initialBalance";
-import { useToast } from "../../shared/ToastProvider";
-import { useHouseholdPeople, OwnerSelect } from "../../shared/OwnerFilterBar";
-import { useState, useEffect, type FormEvent, useRef } from "react";
-import { type components } from "@sallimbook/api-client";
-import { todaySeoul, sanitizeKrwInput, formatKrwInputDisplay } from "../../shared/format";
-import { INVESTMENT_ACCOUNT_TYPES, ACCOUNT_TYPE_KO } from "./assetLabels";
-import { useWriteMutation } from "../../shared/useWriteMutation";
-import { apiCall, apiClient, newIdempotencyKey, errorMessageKo } from "../../platform/api";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { components } from "@sallimbook/api-client";
+import { apiCall, apiClient, errorMessageKo, newIdempotencyKey } from "../../platform/api";
 import { BottomSheet } from "../../shared/BottomSheet";
+import {
+  currentMonthSeoul,
+  formatMonthShortKo,
+  sanitizeKrwInput,
+  todaySeoul,
+} from "../../shared/format";
+import { OwnerSelect, useHouseholdPeople } from "../../shared/OwnerFilterBar";
 import { PaymentSwitchPanel } from "../../shared/PaymentMethods";
-import { Trash2, Archive } from "lucide-react";
+import { useToast } from "../../shared/ToastProvider";
+import { ConfirmButton, Field, MoneyInput, SheetFooter } from "../../shared/ui";
+import { useWriteMutation } from "../../shared/useWriteMutation";
+import { accountTail } from "./accountNumber";
+import { ACCOUNT_TYPE_KO, INVESTMENT_ACCOUNT_TYPES } from "./assetLabels";
+import { saveInitialBalance } from "./initialBalance";
+
+type Account = components["schemas"]["AccountResponse"];
+type AccountType = Account["account_type"];
 
 export function CreateAccountSheet({
   open,
@@ -18,43 +28,34 @@ export function CreateAccountSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (assetId: string) => void;
 }) {
   const { toast } = useToast();
   const { data: people } = useHouseholdPeople();
   const [name, setName] = useState("");
   const [institution, setInstitution] = useState("");
-  const [accountType, setAccountType] =
-    useState<components["schemas"]["AccountCreate"]["account_type"]>("checking");
+  const [accountType, setAccountType] = useState<AccountType>("checking");
   const [ownerId, setOwnerId] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
-  const [initialBalance, setInitialBalance] = useState("");
-  const [contributedKrw, setContributedKrw] = useState("");
+  const [balance, setBalance] = useState("");
+  const [contributed, setContributed] = useState("");
   const [contributedAsOf, setContributedAsOf] = useState(() => todaySeoul());
   const [purpose, setPurpose] = useState("");
   const [excluded, setExcluded] = useState(false);
 
   const isInvestment = INVESTMENT_ACCOUNT_TYPES.has(accountType);
-  const selectedPerson = people?.find((p) => p.id === ownerId);
+  const chooseOwner = (next: string) => {
+    setOwnerId(next);
+    setExcluded(people?.find((p) => p.id === next)?.relation === "parent");
+  };
   useEffect(() => {
-    if (!open) {
-      setAccountNumber("");
-    }
+    if (!open) setAccountNumber("");
   }, [open]);
-  const selectedPersonId = selectedPerson?.id ?? "";
-  const selectedPersonRelation = selectedPerson?.relation ?? null;
-  useEffect(() => {
-    if (selectedPersonId) {
-      setExcluded(selectedPersonRelation === "parent");
-    } else {
-      setExcluded(false);
-    }
-  }, [selectedPersonId, selectedPersonRelation]);
 
   const mutation = useWriteMutation({
     mutationFn: async () => {
       const startedOn = todaySeoul();
-      const cleanContrib = isInvestment ? sanitizeKrwInput(contributedKrw) : "";
+      const principal = isInvestment ? sanitizeKrwInput(contributed) : "";
       const created = await apiCall(() =>
         apiClient.POST("/api/v1/accounts", {
           params: { header: { "Idempotency-Key": newIdempotencyKey() } },
@@ -63,11 +64,8 @@ export function CreateAccountSheet({
             account_type: accountType,
             account_number: accountNumber.trim() || null,
             purpose: purpose.trim() || null,
-            ...(cleanContrib !== ""
-              ? {
-                  contributed_krw: cleanContrib,
-                  contributed_as_of: contributedAsOf || todaySeoul(),
-                }
+            ...(principal !== ""
+              ? { contributed_krw: principal, contributed_as_of: contributedAsOf || startedOn }
               : {}),
             asset: {
               name: name.trim(),
@@ -83,341 +81,211 @@ export function CreateAccountSheet({
           },
         }),
       );
-      return saveInitialBalance(created.asset_id, startedOn, initialBalance, "계좌");
+      const notice = await saveInitialBalance(created.asset_id, startedOn, balance, "계좌");
+      return { assetId: created.asset_id, notice };
     },
-    onSuccess: (notice) => {
+    onSuccess: ({ assetId, notice }) => {
       setName("");
       setInstitution("");
       setAccountNumber("");
-      setInitialBalance("");
-      setContributedKrw("");
+      setBalance("");
+      setContributed("");
       setPurpose("");
       toast(notice);
-      onCreated();
+      onCreated(assetId);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
 
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    mutation.mutate();
-  };
-
   return (
-    <BottomSheet open={open} onClose={onClose} title="새 계좌 추가">
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="space-y-1">
-          <label htmlFor="acc-name" className="text-xs font-semibold text-[var(--text-secondary)]">
-            계좌 이름 *
-          </label>
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title="계좌 추가"
+      footer={
+        <SheetFooter
+          formId="account-create"
+          submitLabel="저장"
+          pending={mutation.isPending}
+          disabled={mutation.disabled}
+        />
+      }
+    >
+      <form
+        id="account-create"
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          mutation.mutate();
+        }}
+      >
+        <Field label="이름" htmlFor="acc-name">
           <input
             id="acc-name"
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="예: 생활비 통장, 미국주식 위탁계좌"
+            placeholder="생활비 통장"
             className="sb-input"
           />
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label
-              htmlFor="acc-inst"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
-              금융기관 *
-            </label>
-            <input
-              id="acc-inst"
-              required
-              value={institution}
-              onChange={(e) => setInstitution(e.target.value)}
-              placeholder="예: 국민은행, 토스증권"
-              className="sb-input"
-            />
-          </div>
-          <div className="space-y-1">
-            <label
-              htmlFor="acc-type"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
-              계좌 종류
-            </label>
-            <select
-              id="acc-type"
-              value={accountType}
-              onChange={(e) =>
-                setAccountType(
-                  e.target.value as components["schemas"]["AccountCreate"]["account_type"],
-                )
-              }
-              className="sb-input"
-            >
-              {Object.entries(ACCOUNT_TYPE_KO).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="space-y-1">
-          <label htmlFor="acc-owner" className="text-xs font-semibold text-[var(--text-secondary)]">
-            소유자 (명의)
-          </label>
-          <OwnerSelect id="acc-owner" people={people} value={ownerId} onChange={setOwnerId} />
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label htmlFor="acc-num" className="text-xs font-semibold text-[var(--text-secondary)]">
-              계좌번호 (선택 · 암호화)
-            </label>
-            <input
-              id="acc-num"
-              inputMode="text"
-              value={accountNumber}
-              onChange={(e) => setAccountNumber(e.target.value)}
-              placeholder="예: 110-123-456789"
-              className="sb-input font-mono tabular-nums"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="acc-bal" className="text-xs font-semibold text-[var(--text-secondary)]">
-              현재 잔액 (원 · 선택) · {todaySeoul().slice(0, 7)}
-            </label>
-            <input
-              id="acc-bal"
-              inputMode="numeric"
-              value={formatKrwInputDisplay(initialBalance)}
-              onChange={(e) => setInitialBalance(sanitizeKrwInput(e.target.value))}
-              placeholder="예: 5,000,000"
-              className="sb-input text-right tabular-nums"
-            />
-          </div>
-        </div>
-
+        </Field>
+        <InstitutionAndType
+          prefix="acc"
+          institution={institution}
+          onInstitution={setInstitution}
+          accountType={accountType}
+          onAccountType={setAccountType}
+        />
+        <Field label={`${formatMonthShortKo(currentMonthSeoul())} 금액`} htmlFor="acc-bal" optional>
+          <MoneyInput id="acc-bal" value={balance} onChange={setBalance} />
+        </Field>
         {isInvestment && (
-          <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 p-3">
-            <div className="space-y-1">
-              <label
-                htmlFor="acc-contrib"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
-                투자 원금 (납입 총액 · 선택)
-              </label>
-              <input
-                id="acc-contrib"
-                inputMode="numeric"
-                value={formatKrwInputDisplay(contributedKrw)}
-                onChange={(e) => setContributedKrw(sanitizeKrwInput(e.target.value))}
-                placeholder="예: 10,000,000"
-                className="sb-input text-right tabular-nums"
-              />
-            </div>
-            <div className="space-y-1">
-              <label
-                htmlFor="acc-contrib-date"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
-                원금 기준일
-              </label>
-              <input
-                id="acc-contrib-date"
-                type="date"
-                value={contributedAsOf}
-                onChange={(e) => setContributedAsOf(e.target.value)}
-                className="sb-input"
-              />
-            </div>
-          </div>
+          <Principal
+            prefix="acc"
+            krw={contributed}
+            onKrw={setContributed}
+            asOf={contributedAsOf}
+            onAsOf={setContributedAsOf}
+          />
         )}
-
-        <div className="space-y-1">
-          <label
-            htmlFor="acc-purpose"
-            className="text-xs font-semibold text-[var(--text-secondary)]"
-          >
-            용도 메모 (선택)
-          </label>
+        <Field label="명의" htmlFor="acc-owner">
+          <OwnerSelect id="acc-owner" people={people} value={ownerId} onChange={chooseOwner} />
+        </Field>
+        <Field
+          label="계좌번호"
+          htmlFor="acc-num"
+          hint="서버에 암호화해서 보관하고 목록에는 끝 네 자리만 보여요."
+          optional
+        >
           <input
-            id="acc-purpose"
-            value={purpose}
-            onChange={(e) => setPurpose(e.target.value)}
-            placeholder="예: 공과금 자동이체"
-            className="sb-input"
+            id="acc-num"
+            autoComplete="off"
+            value={accountNumber}
+            onChange={(e) => setAccountNumber(e.target.value)}
+            className="sb-input tabular-nums"
           />
-        </div>
-
-        <label className="flex items-center gap-2.5 rounded-xl bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
-          <input
-            type="checkbox"
-            checked={excluded}
-            onChange={(e) => setExcluded(e.target.checked)}
-            className="h-4 w-4 accent-[var(--accent)]"
-          />
-          <span>우리 집 순자산 합계에서 제외 (별도 관리 · 부모님 명의 기본값)</span>
-        </label>
-
-        <div className="flex justify-end gap-2 pt-2">
-          <button type="button" onClick={onClose} className="sb-btn-secondary">
-            취소
-          </button>
-          <button type="submit" disabled={mutation.disabled} className="sb-btn-primary">
-            {mutation.isPending ? "저장 중..." : "계좌 저장"}
-          </button>
-        </div>
+        </Field>
+        <Purpose id="acc-purpose" value={purpose} onChange={setPurpose} />
+        <ExcludeCheck checked={excluded} onChange={setExcluded} />
       </form>
     </BottomSheet>
   );
 }
 
+/** Mounted per account and keeps the version it opened with, so a later change ends in a 409. */
 export function EditAccountSheet({
-  target,
+  account,
+  focusField,
   onClose,
   onSaved,
+  onRemoved,
 }: {
-  target: {
-    account: components["schemas"]["AccountResponse"];
-    focusNumber?: boolean;
-  } | null;
+  account: Account;
+  focusField?: "number" | "contributed";
   onClose: () => void;
-  onSaved: (accountId?: string) => void;
+  onSaved: () => void;
+  onRemoved: () => void;
 }) {
   const { toast } = useToast();
   const { data: people } = useHouseholdPeople();
-  const acc = target?.account ?? null;
-
-  const [name, setName] = useState("");
-  const [institution, setInstitution] = useState("");
-  const [accountType, setAccountType] =
-    useState<components["schemas"]["AccountCreate"]["account_type"]>("checking");
-  const [ownerId, setOwnerId] = useState("");
+  const [acc] = useState(account);
+  const [name, setName] = useState(acc.asset.name);
+  const [institution, setInstitution] = useState(acc.institution_name);
+  const [accountType, setAccountType] = useState<AccountType>(acc.account_type);
+  const [ownerId, setOwnerId] = useState(acc.asset.owner_member_id ?? "");
   const [accountNumber, setAccountNumber] = useState("");
   const [clearNumber, setClearNumber] = useState(false);
-  const [contributedKrw, setContributedKrw] = useState("");
-  const [contributedAsOf, setContributedAsOf] = useState("");
-  const [purpose, setPurpose] = useState("");
-  const [excluded, setExcluded] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<"delete" | "archive" | null>(null);
+  const [contributed, setContributed] = useState(acc.contributed_krw ?? "");
+  const [contributedAsOf, setContributedAsOf] = useState(acc.contributed_as_of ?? todaySeoul());
+  const [purpose, setPurpose] = useState(acc.purpose ?? "");
+  const [excluded, setExcluded] = useState(acc.asset.inclusion_status === "excluded");
+  const [ending, setEnding] = useState(false);
 
-  const numberInputRef = useRef<HTMLInputElement>(null);
   const isInvestment = INVESTMENT_ACCOUNT_TYPES.has(accountType);
-
-  useEffect(() => {
-    if (!acc) return;
-    setName(acc.asset.name);
-    setInstitution(acc.institution_name);
-    setAccountType(acc.account_type);
-    setOwnerId(acc.asset.owner_member_id ?? "");
-    setAccountNumber("");
-    setClearNumber(false);
-    setContributedKrw(acc.contributed_krw ?? "");
-    setContributedAsOf(acc.contributed_as_of ?? todaySeoul());
-    setPurpose(acc.purpose ?? "");
-    setExcluded(acc.asset.inclusion_status === "excluded");
-    setConfirmAction(null);
-    if (target?.focusNumber) {
-      queueMicrotask(() => numberInputRef.current?.focus());
-    }
-  }, [acc, target?.focusNumber]);
+  const numberRef = useRef<HTMLInputElement | null>(null);
+  useLayoutEffect(() => {
+    if (focusField === "number") numberRef.current?.focus();
+  }, [focusField]);
 
   const saveMutation = useWriteMutation({
     mutationFn: async () => {
-      if (!acc) return false;
-      const trimmedInst = institution.trim();
-      const trimmedPurpose = purpose.trim() || null;
-      const trimmedNum = accountNumber.trim();
-      const trimmedName = name.trim();
-      const nextOwnershipKind: "individual" | "joint" = ownerId ? "individual" : "joint";
-      const nextOwnerId = ownerId || null;
+      const nextName = name.trim();
+      const nextInstitution = institution.trim();
+      const nextPurpose = purpose.trim() || null;
+      const nextNumber = accountNumber.trim();
+      const nextOwnership: "individual" | "joint" = ownerId ? "individual" : "joint";
+      const nextOwner = ownerId || null;
       const nextInclusion: "included" | "excluded" = excluded ? "excluded" : "included";
-      const cleanContrib = isInvestment ? sanitizeKrwInput(contributedKrw) : "";
-      const nextContrib = cleanContrib !== "" ? cleanContrib : null;
-      const nextContribDate = nextContrib ? contributedAsOf || todaySeoul() : null;
+      const principal = (isInvestment && sanitizeKrwInput(contributed)) || null;
+      const principalDate = principal ? contributedAsOf || todaySeoul() : null;
 
-      const accountPatch: components["schemas"]["AccountPatch"] = {};
-      if (trimmedInst !== acc.institution_name) accountPatch.institution_name = trimmedInst;
-      if (accountType !== acc.account_type) accountPatch.account_type = accountType;
-      if (trimmedPurpose !== (acc.purpose ?? null)) accountPatch.purpose = trimmedPurpose;
-      if (nextContrib !== (acc.contributed_krw ?? null)) {
-        accountPatch.contributed_krw = nextContrib;
-        accountPatch.contributed_as_of = nextContribDate;
-      } else if (nextContrib && nextContribDate !== (acc.contributed_as_of ?? null)) {
-        accountPatch.contributed_as_of = nextContribDate;
+      const patch: components["schemas"]["AccountPatch"] = {};
+      if (nextInstitution !== acc.institution_name) patch.institution_name = nextInstitution;
+      if (accountType !== acc.account_type) patch.account_type = accountType;
+      if (nextPurpose !== (acc.purpose ?? null)) patch.purpose = nextPurpose;
+      if (principal !== (acc.contributed_krw ?? null)) {
+        patch.contributed_krw = principal;
+        patch.contributed_as_of = principalDate;
+      } else if (principal && principalDate !== (acc.contributed_as_of ?? null)) {
+        patch.contributed_as_of = principalDate;
       }
-      if (clearNumber) {
-        accountPatch.account_number = null;
-      } else if (trimmedNum) {
-        accountPatch.account_number = trimmedNum;
-      }
-
-      const assetChanged =
-        trimmedName !== acc.asset.name ||
-        nextOwnershipKind !== acc.asset.ownership_kind ||
-        nextOwnerId !== (acc.asset.owner_member_id ?? null) ||
-        nextInclusion !== acc.asset.inclusion_status;
-
-      const accountChanged = Object.keys(accountPatch).length > 0;
-      if (!accountChanged && !assetChanged) {
-        return false;
-      }
-
-      if (assetChanged) {
-        accountPatch.asset = {
+      if (clearNumber) patch.account_number = null;
+      else if (nextNumber) patch.account_number = nextNumber;
+      if (
+        nextName !== acc.asset.name ||
+        nextOwnership !== acc.asset.ownership_kind ||
+        nextOwner !== (acc.asset.owner_member_id ?? null) ||
+        nextInclusion !== acc.asset.inclusion_status
+      ) {
+        patch.asset = {
           version: acc.asset.version,
-          name: trimmedName,
-          ownership_kind: nextOwnershipKind,
-          owner_member_id: nextOwnerId,
+          name: nextName,
+          ownership_kind: nextOwnership,
+          owner_member_id: nextOwner,
           inclusion_status: nextInclusion,
         };
       }
+      if (Object.keys(patch).length === 0) return false;
       await apiCall(() =>
         apiClient.PATCH("/api/v1/accounts/{account_id}", {
           params: {
             path: { account_id: acc.id },
             header: { "If-Match": `"${acc.version}"` },
           },
-          body: accountPatch,
+          body: patch,
         }),
       );
       return true;
     },
     onSuccess: (changed) => {
-      toast(changed ? "계좌 정보를 저장했어요." : "변경된 내용이 없어요.");
-      onSaved(acc?.id);
+      toast(changed ? "계좌 정보를 저장했어요." : "바뀐 내용이 없어요.");
+      onSaved();
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
 
   const deleteMutation = useWriteMutation({
-    mutationFn: async () => {
-      if (!acc) return;
-      await apiCall(() =>
+    mutationFn: () =>
+      apiCall(() =>
         apiClient.DELETE("/api/v1/accounts/{account_id}", {
           params: {
             path: { account_id: acc.id },
             header: { "If-Match": `"${acc.version}"` },
           },
         }),
-      );
-    },
+      ),
     onSuccess: () => {
       toast("계좌를 삭제했어요.");
-      onSaved(acc?.id);
+      onRemoved();
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
 
   const archiveMutation = useWriteMutation({
     mutationFn: async (links: components["schemas"]["PaymentLinksResponse"]) => {
-      if (!acc || links.resource_id !== acc.id || links.as_of_date !== todaySeoul())
+      if (links.resource_id !== acc.id || links.as_of_date !== todaySeoul())
         throw new Error("연결 내역을 다시 확인해 주세요.");
-      const endedOn = links.as_of_date;
-      const closureAck = links.requires_confirmation;
-      const usageDigest = closureAck ? links.usage_digest : null;
+      const acknowledged = links.requires_confirmation;
       return apiCall(() =>
         apiClient.POST("/api/v1/assets/{asset_id}/archive", {
           params: {
@@ -425,75 +293,43 @@ export function EditAccountSheet({
             header: { "If-Match": `"${acc.asset.version}"` },
           },
           body: {
-            ended_on: endedOn,
-            closure_ack: closureAck,
-            ...(usageDigest ? { usage_digest: usageDigest } : {}),
+            ended_on: links.as_of_date,
+            closure_ack: acknowledged,
+            ...(acknowledged ? { usage_digest: links.usage_digest } : {}),
           },
         }),
       );
     },
     onSuccess: () => {
-      toast("계좌를 사용 종료(보관) 처리했어요.");
-      onSaved(acc?.id);
+      toast("계좌 사용을 종료했어요. 지난 금액은 남아 있어요.");
+      onRemoved();
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
 
-  if (!acc) return null;
-
   return (
     <BottomSheet
-      open={Boolean(acc)}
+      open
       onClose={onClose}
-      title="계좌 정보 수정"
-      subtitle={`${acc.institution_name} · ${acc.asset.name}`}
+      title="계좌 수정"
+      footer={
+        <SheetFooter
+          formId="account-edit"
+          submitLabel="저장"
+          pending={saveMutation.isPending}
+          disabled={saveMutation.disabled}
+        />
+      }
     >
       <form
+        id="account-edit"
+        className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           saveMutation.mutate();
         }}
-        className="space-y-4"
       >
-        <div className="space-y-1">
-          <label htmlFor="eacc-num" className="text-xs font-semibold text-[var(--text-secondary)]">
-            계좌번호{" "}
-            {acc.has_number ? "(새 번호 입력 시 교체 · 암호화)" : "(추가 · 서버 암호화 저장)"}
-          </label>
-          <input
-            ref={numberInputRef}
-            id="eacc-num"
-            inputMode="text"
-            disabled={clearNumber}
-            value={accountNumber}
-            onChange={(e) => setAccountNumber(e.target.value)}
-            placeholder={
-              acc.has_number
-                ? `현재: ${acc.masked_number ?? "저장됨"} (비워두면 유지)`
-                : "예: 110-123-456789"
-            }
-            className="sb-input font-mono tabular-nums"
-          />
-          {acc.has_number && (
-            <label className="mt-1 flex items-center gap-2 text-xs text-[var(--text-muted)]">
-              <input
-                type="checkbox"
-                checked={clearNumber}
-                onChange={(e) => {
-                  setClearNumber(e.target.checked);
-                  if (e.target.checked) setAccountNumber("");
-                }}
-                className="h-3.5 w-3.5 accent-[var(--danger)]"
-              />
-              <span>저장된 계좌번호 지우기</span>
-            </label>
-          )}
-        </div>
-
-        <div className="space-y-1">
-          <label htmlFor="eacc-name" className="text-xs font-semibold text-[var(--text-secondary)]">
-            계좌 이름 *
-          </label>
+        <Field label="이름" htmlFor="eacc-name">
           <input
             id="eacc-name"
             required
@@ -501,177 +337,218 @@ export function EditAccountSheet({
             onChange={(e) => setName(e.target.value)}
             className="sb-input"
           />
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label
-              htmlFor="eacc-inst"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
-              금융기관 *
-            </label>
+        </Field>
+        <InstitutionAndType
+          prefix="eacc"
+          institution={institution}
+          onInstitution={setInstitution}
+          accountType={accountType}
+          onAccountType={setAccountType}
+        />
+        {isInvestment && (
+          <Principal
+            prefix="eacc"
+            krw={contributed}
+            onKrw={setContributed}
+            asOf={contributedAsOf}
+            onAsOf={setContributedAsOf}
+            focusOnMount={focusField === "contributed"}
+          />
+        )}
+        <Field label="명의" htmlFor="eacc-owner">
+          <OwnerSelect id="eacc-owner" people={people} value={ownerId} onChange={setOwnerId} />
+        </Field>
+        <Field
+          label="계좌번호"
+          htmlFor="eacc-num"
+          hint={
+            acc.has_number
+              ? "비워 두면 지금 번호를 그대로 써요."
+              : "서버에 암호화해서 보관하고 목록에는 끝 네 자리만 보여요."
+          }
+          optional={!acc.has_number}
+        >
+          <input
+            ref={numberRef}
+            id="eacc-num"
+            autoComplete="off"
+            disabled={clearNumber}
+            value={accountNumber}
+            onChange={(e) => setAccountNumber(e.target.value)}
+            placeholder={acc.has_number ? `•••• ${accountTail(acc.masked_number) ?? ""}` : ""}
+            className="sb-input tabular-nums"
+          />
+        </Field>
+        {acc.has_number && (
+          <label className="sb-check !-mt-1">
             <input
-              id="eacc-inst"
-              required
-              value={institution}
-              onChange={(e) => setInstitution(e.target.value)}
-              className="sb-input"
+              type="checkbox"
+              checked={clearNumber}
+              onChange={(e) => {
+                setClearNumber(e.target.checked);
+                if (e.target.checked) setAccountNumber("");
+              }}
+            />
+            저장된 계좌번호 지우기
+          </label>
+        )}
+        <Purpose id="eacc-purpose" value={purpose} onChange={setPurpose} />
+        <ExcludeCheck checked={excluded} onChange={setExcluded} />
+      </form>
+      <div className="mt-3 border-t border-[var(--border)] pt-2">
+        {ending ? (
+          <>
+            <PaymentSwitchPanel
+              source={{ source_kind: "account", source_id: acc.id }}
+              disabled={archiveMutation.disabled}
+              onArchive={(links) => archiveMutation.mutate(links)}
+            />
+            <button type="button" className="sb-btn-ghost" onClick={() => setEnding(false)}>
+              종료하지 않기
+            </button>
+          </>
+        ) : (
+          <div className="-ml-2.5 flex flex-wrap">
+            <button type="button" className="sb-btn-ghost" onClick={() => setEnding(true)}>
+              사용 종료
+            </button>
+            <ConfirmButton
+              label="삭제"
+              confirmLabel="정말 삭제"
+              pendingLabel="삭제 중..."
+              pending={deleteMutation.isPending}
+              disabled={deleteMutation.disabled}
+              onConfirm={() => deleteMutation.mutate()}
             />
           </div>
-          <div className="space-y-1">
-            <label
-              htmlFor="eacc-type"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
-              계좌 종류
-            </label>
-            <select
-              id="eacc-type"
-              value={accountType}
-              onChange={(e) =>
-                setAccountType(
-                  e.target.value as components["schemas"]["AccountCreate"]["account_type"],
-                )
-              }
-              className="sb-input"
-            >
-              {Object.entries(ACCOUNT_TYPE_KO).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="space-y-1">
-          <label
-            htmlFor="eacc-owner"
-            className="text-xs font-semibold text-[var(--text-secondary)]"
-          >
-            소유자 (명의)
-          </label>
-          <OwnerSelect id="eacc-owner" people={people} value={ownerId} onChange={setOwnerId} />
-        </div>
-
-        {isInvestment && (
-          <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 p-3">
-            <div className="space-y-1">
-              <label
-                htmlFor="eacc-contrib"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
-                투자 원금 (납입 총액)
-              </label>
-              <input
-                id="eacc-contrib"
-                inputMode="numeric"
-                value={formatKrwInputDisplay(contributedKrw)}
-                onChange={(e) => setContributedKrw(sanitizeKrwInput(e.target.value))}
-                placeholder="비워두면 수익률 미계산"
-                className="sb-input text-right tabular-nums"
-              />
-            </div>
-            <div className="space-y-1">
-              <label
-                htmlFor="eacc-contrib-date"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
-                원금 기준일
-              </label>
-              <input
-                id="eacc-contrib-date"
-                type="date"
-                value={contributedAsOf}
-                onChange={(e) => setContributedAsOf(e.target.value)}
-                className="sb-input"
-              />
-            </div>
-          </div>
         )}
-
-        <div className="space-y-1">
-          <label
-            htmlFor="eacc-purpose"
-            className="text-xs font-semibold text-[var(--text-secondary)]"
-          >
-            용도 메모 (선택)
-          </label>
-          <input
-            id="eacc-purpose"
-            value={purpose}
-            onChange={(e) => setPurpose(e.target.value)}
-            placeholder="예: 공과금 자동이체"
-            className="sb-input"
-          />
-        </div>
-
-        <label className="flex items-center gap-2.5 rounded-xl bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
-          <input
-            type="checkbox"
-            checked={excluded}
-            onChange={(e) => setExcluded(e.target.checked)}
-            className="h-4 w-4 accent-[var(--accent)]"
-          />
-          <span>우리 집 순자산 합계에서 제외 (별도 관리)</span>
-        </label>
-
-        {confirmAction === "archive" && (
-          <PaymentSwitchPanel
-            source={{ source_kind: "account", source_id: acc.id }}
-            disabled={archiveMutation.disabled}
-            onArchive={(links) => archiveMutation.mutate(links)}
-          />
-        )}
-        <div className="flex items-center justify-between gap-2 pt-2">
-          <div className="flex items-center gap-1.5">
-            {confirmAction === "delete" ? (
-              <button
-                type="button"
-                disabled={deleteMutation.disabled}
-                onClick={() => deleteMutation.mutate()}
-                className="sb-btn-danger !min-h-9 !px-3 text-xs"
-              >
-                {deleteMutation.isPending ? "삭제 중..." : "정말 삭제"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmAction("delete")}
-                className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
-              >
-                <Trash2 className="h-3.5 w-3.5" /> 삭제
-              </button>
-            )}
-            {confirmAction === "archive" ? (
-              <button
-                type="button"
-                className="sb-btn-ghost text-xs"
-                onClick={() => setConfirmAction(null)}
-              >
-                종료 취소
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmAction("archive")}
-                className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--text-muted)]"
-              >
-                <Archive className="h-3.5 w-3.5" /> 사용 종료
-              </button>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <button type="button" onClick={onClose} className="sb-btn-secondary">
-              취소
-            </button>
-            <button type="submit" disabled={saveMutation.disabled} className="sb-btn-primary">
-              {saveMutation.isPending ? "저장 중..." : "저장"}
-            </button>
-          </div>
-        </div>
-      </form>
+      </div>
     </BottomSheet>
+  );
+}
+
+function InstitutionAndType({
+  prefix,
+  institution,
+  onInstitution,
+  accountType,
+  onAccountType,
+}: {
+  prefix: string;
+  institution: string;
+  onInstitution: (next: string) => void;
+  accountType: AccountType;
+  onAccountType: (next: AccountType) => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <Field label="금융기관" htmlFor={`${prefix}-inst`}>
+        <input
+          id={`${prefix}-inst`}
+          required
+          value={institution}
+          onChange={(e) => onInstitution(e.target.value)}
+          placeholder="국민은행"
+          className="sb-input"
+        />
+      </Field>
+      <Field label="종류" htmlFor={`${prefix}-type`}>
+        <select
+          id={`${prefix}-type`}
+          value={accountType}
+          onChange={(e) => onAccountType(e.target.value as AccountType)}
+          className="sb-input"
+        >
+          {Object.entries(ACCOUNT_TYPE_KO).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </Field>
+    </div>
+  );
+}
+
+function Principal({
+  prefix,
+  krw,
+  onKrw,
+  asOf,
+  onAsOf,
+  focusOnMount,
+}: {
+  prefix: string;
+  krw: string;
+  onKrw: (next: string) => void;
+  asOf: string;
+  onAsOf: (next: string) => void;
+  focusOnMount?: boolean;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <Field
+        label="넣은 원금"
+        htmlFor={`${prefix}-contrib`}
+        hint="적으면 수익률이 보여요."
+        optional
+      >
+        <MoneyInput
+          id={`${prefix}-contrib`}
+          value={krw}
+          onChange={onKrw}
+          focusOnMount={focusOnMount}
+        />
+      </Field>
+      <Field label="원금 기준일" htmlFor={`${prefix}-contrib-date`}>
+        <input
+          id={`${prefix}-contrib-date`}
+          type="date"
+          value={asOf}
+          onChange={(e) => onAsOf(e.target.value)}
+          className="sb-input"
+        />
+      </Field>
+    </div>
+  );
+}
+
+function Purpose({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  return (
+    <Field label="용도" htmlFor={id} optional>
+      <input
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="공과금 자동이체"
+        className="sb-input"
+      />
+    </Field>
+  );
+}
+
+/** Parents' things start outside the household total and can be put back in. */
+export function ExcludeCheck({
+  checked,
+  onChange,
+  children = "우리 집 순자산 합계에서 제외",
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  children?: ReactNode;
+}) {
+  return (
+    <label className="sb-check">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      {children}
+    </label>
   );
 }

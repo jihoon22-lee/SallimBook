@@ -96,7 +96,7 @@ export function CreateExpensePlanSheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label htmlFor="ep-title" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="ep-title" className="sb-label">
             항목 이름 *
           </label>
           <input
@@ -111,7 +111,7 @@ export function CreateExpensePlanSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="ep-cat" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ep-cat" className="sb-label">
               카테고리
             </label>
             <input
@@ -124,7 +124,7 @@ export function CreateExpensePlanSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="ep-amt" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ep-amt" className="sb-label">
               예상 금액 (원)
             </label>
             <input
@@ -140,7 +140,7 @@ export function CreateExpensePlanSheet({
 
         <div className="grid grid-cols-3 gap-2.5">
           <div className="space-y-1">
-            <label htmlFor="ep-eco" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ep-eco" className="sb-label">
               성격
             </label>
             <select
@@ -161,7 +161,7 @@ export function CreateExpensePlanSheet({
             </select>
           </div>
           <div className="space-y-1">
-            <label htmlFor="ep-freq" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ep-freq" className="sb-label">
               주기
             </label>
             <select
@@ -179,7 +179,7 @@ export function CreateExpensePlanSheet({
             </select>
           </div>
           <div className="space-y-1">
-            <label htmlFor="ep-day" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ep-day" className="sb-label">
               {frequency === "days" ? "주기(일)" : "납부일"}
             </label>
             {frequency === "days" ? (
@@ -208,10 +208,7 @@ export function CreateExpensePlanSheet({
 
         {frequency === "annual" && (
           <div className="space-y-1">
-            <label
-              htmlFor="ep-annual-month"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="ep-annual-month" className="sb-label">
               연간 납부월
             </label>
             <select
@@ -230,7 +227,7 @@ export function CreateExpensePlanSheet({
         )}
 
         <div className="space-y-1">
-          <label htmlFor="ep-owner" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="ep-owner" className="sb-label">
             대상자
           </label>
           <OwnerSelect id="ep-owner" people={people} value={subjectId} onChange={setSubjectId} />
@@ -402,7 +399,7 @@ export function EditExpensePlanSheet({
               ? ` · 기존 주기 ${latest.interval_count}${frequency === "annual" ? "년" : "개월"} 유지`
               : ""}
           </p>
-          <label htmlFor="eep-title" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eep-title" className="sb-label">
             항목 이름 *
           </label>
           <input
@@ -416,7 +413,7 @@ export function EditExpensePlanSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="eep-cat" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="eep-cat" className="sb-label">
               카테고리
             </label>
             <input
@@ -428,7 +425,7 @@ export function EditExpensePlanSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="eep-amt" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="eep-amt" className="sb-label">
               예상 금액 (원)
             </label>
             <input
@@ -443,7 +440,7 @@ export function EditExpensePlanSheet({
 
         <div className="grid grid-cols-3 gap-2.5">
           <div className="space-y-1">
-            <label htmlFor="eep-eco" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="eep-eco" className="sb-label">
               성격
             </label>
             <select
@@ -464,10 +461,7 @@ export function EditExpensePlanSheet({
             </select>
           </div>
           <div className="space-y-1">
-            <label
-              htmlFor="eep-freq"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eep-freq" className="sb-label">
               주기
             </label>
             <select
@@ -486,10 +480,7 @@ export function EditExpensePlanSheet({
           </div>
           {frequency === "days" ? (
             <div className="space-y-1">
-              <label
-                htmlFor="eep-int"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="eep-int" className="sb-label">
                 간격 (일)
               </label>
               <input
@@ -504,10 +495,7 @@ export function EditExpensePlanSheet({
             </div>
           ) : (
             <div className="space-y-1">
-              <label
-                htmlFor="eep-day"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="eep-day" className="sb-label">
                 납부일
               </label>
               <input
@@ -525,10 +513,7 @@ export function EditExpensePlanSheet({
 
         {frequency === "annual" && (
           <div className="space-y-1">
-            <label
-              htmlFor="eep-annual-month"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eep-annual-month" className="sb-label">
               연간 납부월 (1~12월)
             </label>
             <input
@@ -544,7 +529,7 @@ export function EditExpensePlanSheet({
         )}
 
         <div className="space-y-1">
-          <label htmlFor="eep-owner" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eep-owner" className="sb-label">
             대상자
           </label>
           <OwnerSelect id="eep-owner" people={people} value={subjectId} onChange={setSubjectId} />
@@ -557,7 +542,7 @@ export function EditExpensePlanSheet({
               type="button"
               disabled={deleteMutation.disabled}
               onClick={() => deleteMutation.mutate()}
-              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              className="sb-btn-danger sb-btn-sm"
             >
               {deleteMutation.isPending ? "삭제 중..." : "정말 삭제"}
             </button>
@@ -565,7 +550,7 @@ export function EditExpensePlanSheet({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> 삭제
             </button>

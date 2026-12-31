@@ -178,10 +178,7 @@ export function EditPayoutSheet({
         <div className="grid grid-cols-2 gap-3">
           {!isMultiAllocation && (
             <div className="space-y-1">
-              <label
-                htmlFor="epo-amt"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="epo-amt" className="sb-label">
                 수령 금액 (원) *
               </label>
               <input
@@ -195,7 +192,7 @@ export function EditPayoutSheet({
             </div>
           )}
           <div className={`space-y-1 ${isMultiAllocation ? "col-span-2" : ""}`}>
-            <label htmlFor="epo-dt" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="epo-dt" className="sb-label">
               입금일 *
             </label>
             <input
@@ -210,7 +207,7 @@ export function EditPayoutSheet({
         </div>
         {isMultiAllocation && detailQuery.data && (
           <div className="space-y-2 rounded-2xl bg-[var(--surface-subtle)] p-3">
-            <p className="text-xs font-semibold text-[var(--text-secondary)]">
+            <p className="sb-label">
               배분별 금액 ({detailQuery.data.allocations.length}건 · 합계 자동 계산)
             </p>
             {detailQuery.data.allocations.map((alloc, idx) => (
@@ -237,7 +234,7 @@ export function EditPayoutSheet({
           </div>
         )}
         <div className="space-y-1">
-          <label htmlFor="epo-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="epo-note" className="sb-label">
             메모
           </label>
           <input
@@ -253,7 +250,7 @@ export function EditPayoutSheet({
               type="button"
               disabled={voidMutation.disabled || !ready || correctMutation.isPending}
               onClick={() => voidMutation.mutate()}
-              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              className="sb-btn-danger sb-btn-sm"
             >
               수령 취소 확인
             </button>
@@ -261,7 +258,7 @@ export function EditPayoutSheet({
             <button
               type="button"
               onClick={() => setConfirmVoid(true)}
-              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> 수령 취소
             </button>

@@ -186,7 +186,7 @@ export function DocumentSection({
                 type="button"
                 disabled={uploading}
                 onClick={() => cameraRef.current?.click()}
-                className="sb-btn-secondary !min-h-8 !px-2.5 !py-1 text-xs"
+                className="sb-btn-secondary sb-btn-sm"
               >
                 <Camera className="h-3.5 w-3.5" />
                 촬영
@@ -205,7 +205,7 @@ export function DocumentSection({
             type="button"
             disabled={uploading}
             onClick={() => fileRef.current?.click()}
-            className="sb-btn-secondary !min-h-8 !px-3 !py-1 text-xs"
+            className="sb-btn-secondary sb-btn-sm"
           >
             <Upload className="h-3.5 w-3.5" />
             {uploading ? "올리는 중..." : "파일 첨부"}

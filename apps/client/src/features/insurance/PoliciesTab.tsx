@@ -17,7 +17,7 @@ import { nativeAuth } from "../../platform/nativeAuth";
 import { useWriteMutation } from "../../shared/useWriteMutation";
 import { invalidateInsurance } from "../../shared/invalidations";
 import { PageSkeleton, ErrorBanner, EmptyState, Badge } from "../../shared/Skeleton";
-import { Plus, ShieldCheck, FileText, Pencil, EyeOff, Eye, Copy } from "lucide-react";
+import { Plus, FileText, Pencil, EyeOff, Eye, Copy } from "lucide-react";
 import { PolicyAmounts, PremiumLinks } from "./PremiumLinks";
 import { EditPolicySheet } from "./EditPolicySheet";
 import { BottomSheet } from "../../shared/BottomSheet";
@@ -198,11 +198,7 @@ export function PoliciesTab({
   return (
     <div className="space-y-4">
       <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={() => setCreateOpen(true)}
-          className="sb-btn-primary !min-h-10 text-xs"
-        >
+        <button type="button" onClick={() => setCreateOpen(true)} className="sb-btn-primary">
           <Plus className="h-4 w-4" />
           보험 계약 추가
         </button>
@@ -235,7 +231,6 @@ export function PoliciesTab({
       )}
       {policies.length === 0 ? (
         <EmptyState
-          icon={<ShieldCheck className="h-6 w-6" />}
           title="등록된 보험 계약이 없어요"
           description="실손, 종합, 어린이, 운전자 보험을 등록하고 PDF 약관(최대 50MB)을 함께 보관해 보세요."
         />
@@ -278,7 +273,7 @@ export function PoliciesTab({
                     <button
                       type="button"
                       onClick={() => setDocPolicy(p)}
-                      className="sb-btn-secondary !min-h-8 !px-2.5 text-xs shrink-0"
+                      className="sb-btn-secondary sb-btn-sm shrink-0"
                     >
                       <FileText className="h-3.5 w-3.5" /> 약관
                     </button>
@@ -381,7 +376,7 @@ export function PoliciesTab({
         >
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label htmlFor="ip-co" className="text-xs font-semibold text-[var(--text-secondary)]">
+              <label htmlFor="ip-co" className="sb-label">
                 보험사 *
               </label>
               <input
@@ -394,10 +389,7 @@ export function PoliciesTab({
               />
             </div>
             <div className="space-y-1">
-              <label
-                htmlFor="ip-start"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="ip-start" className="sb-label">
                 보장 시작일 *
               </label>
               <input
@@ -412,7 +404,7 @@ export function PoliciesTab({
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="ip-name" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ip-name" className="sb-label">
               상품명 *
             </label>
             <input
@@ -427,10 +419,7 @@ export function PoliciesTab({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label
-                htmlFor="ip-who"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="ip-who" className="sb-label">
                 피보험자
               </label>
               <OwnerSelect
@@ -442,10 +431,7 @@ export function PoliciesTab({
               />
             </div>
             <div className="space-y-1">
-              <label
-                htmlFor="ip-holder"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="ip-holder" className="sb-label">
                 계약자
               </label>
               <OwnerSelect
@@ -459,7 +445,7 @@ export function PoliciesTab({
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="ip-num" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ip-num" className="sb-label">
               증권번호 (선택 · 서버 암호화 저장)
             </label>
             <input

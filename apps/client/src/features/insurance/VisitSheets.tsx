@@ -84,7 +84,7 @@ export function QuickVisitSheet({
       >
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="qv-kind" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="qv-kind" className="sb-label">
               진료 유형
             </label>
             <select
@@ -101,7 +101,7 @@ export function QuickVisitSheet({
             </select>
           </div>
           <div className="space-y-1">
-            <label htmlFor="qv-date" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="qv-date" className="sb-label">
               방문일 *
             </label>
             <input
@@ -117,7 +117,7 @@ export function QuickVisitSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="qv-hosp" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="qv-hosp" className="sb-label">
               병원 이름 *
             </label>
             <input
@@ -130,7 +130,7 @@ export function QuickVisitSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="qv-hamt" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="qv-hamt" className="sb-label">
               병원비 (원)
             </label>
             <input
@@ -146,10 +146,7 @@ export function QuickVisitSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label
-              htmlFor="qv-pharm"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="qv-pharm" className="sb-label">
               약국 이름 (선택)
             </label>
             <input
@@ -161,7 +158,7 @@ export function QuickVisitSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="qv-pamt" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="qv-pamt" className="sb-label">
               약제비 (원)
             </label>
             <input
@@ -176,7 +173,7 @@ export function QuickVisitSheet({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="qv-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="qv-note" className="sb-label">
             메모 (선택)
           </label>
           <input
@@ -284,7 +281,7 @@ export function EditNodeSheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label htmlFor="en-prov" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="en-prov" className="sb-label">
             병원/약국 이름
           </label>
           <input
@@ -296,7 +293,7 @@ export function EditNodeSheet({
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="en-lbl" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="en-lbl" className="sb-label">
               항목 제목 *
             </label>
             <input
@@ -308,7 +305,7 @@ export function EditNodeSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="en-dt" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="en-dt" className="sb-label">
               방문일 *
             </label>
             <input
@@ -322,7 +319,7 @@ export function EditNodeSheet({
           </div>
         </div>
         <div className="space-y-1">
-          <label htmlFor="en-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="en-note" className="sb-label">
             메모 (선택)
           </label>
           <input
@@ -338,7 +335,7 @@ export function EditNodeSheet({
               type="button"
               disabled={deleteMutation.disabled}
               onClick={() => deleteMutation.mutate()}
-              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              className="sb-btn-danger sb-btn-sm"
             >
               정말 삭제
             </button>
@@ -346,7 +343,7 @@ export function EditNodeSheet({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> 삭제
             </button>
@@ -501,7 +498,7 @@ export function EditExpenseSheet({
         ) : null}
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="ex-amt" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ex-amt" className="sb-label">
               금액 (원) *
             </label>
             <input
@@ -514,7 +511,7 @@ export function EditExpenseSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="ex-dt" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ex-dt" className="sb-label">
               결제일 *
             </label>
             <input
@@ -528,7 +525,7 @@ export function EditExpenseSheet({
           </div>
         </div>
         <div className="space-y-1">
-          <label htmlFor="ex-prov" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="ex-prov" className="sb-label">
             병원/약국
           </label>
           <input
@@ -539,7 +536,7 @@ export function EditExpenseSheet({
           />
         </div>
         <div className="space-y-1">
-          <label htmlFor="ex-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="ex-note" className="sb-label">
             메모
           </label>
           <input
@@ -579,7 +576,7 @@ export function EditExpenseSheet({
               type="button"
               disabled={voidMutation.disabled}
               onClick={() => voidMutation.mutate()}
-              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              className="sb-btn-danger sb-btn-sm"
             >
               기록 취소 확인
             </button>
@@ -587,7 +584,7 @@ export function EditExpenseSheet({
             <button
               type="button"
               onClick={() => setConfirmVoid(true)}
-              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> 기록 취소
             </button>

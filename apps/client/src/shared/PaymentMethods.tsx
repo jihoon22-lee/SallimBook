@@ -300,7 +300,7 @@ export function PaymentSwitchPanel({
                       <button
                         type="button"
                         disabled={busy || preview.isFetching}
-                        className="sb-btn-secondary text-xs"
+                        className="sb-btn-secondary"
                         onClick={() => apply.mutate(row)}
                       >
                         {row.title} 변경 적용
@@ -326,7 +326,7 @@ export function PaymentSwitchPanel({
       )}
       <button
         type="button"
-        className="sb-btn-danger text-xs"
+        className="sb-btn-danger"
         disabled={busy}
         onClick={() => onArchive(usage)}
       >

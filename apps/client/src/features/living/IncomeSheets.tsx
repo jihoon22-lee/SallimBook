@@ -126,7 +126,7 @@ export function QuickIncomeSheet({
       >
         <fieldset className="min-w-0 space-y-4" disabled={mutation.isPending}>
           <div className="space-y-1">
-            <label htmlFor="inc-who" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="inc-who" className="sb-label">
               구성원
             </label>
             <select
@@ -146,10 +146,7 @@ export function QuickIncomeSheet({
           {mode === "actual" && (
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label
-                  htmlFor="inc-kind"
-                  className="text-xs font-semibold text-[var(--text-secondary)]"
-                >
+                <label htmlFor="inc-kind" className="sb-label">
                   구분
                 </label>
                 <select
@@ -166,10 +163,7 @@ export function QuickIncomeSheet({
                 </select>
               </div>
               <div className="space-y-1">
-                <label
-                  htmlFor="inc-date"
-                  className="text-xs font-semibold text-[var(--text-secondary)]"
-                >
+                <label htmlFor="inc-date" className="sb-label">
                   입금일 (선택)
                 </label>
                 <input
@@ -184,10 +178,7 @@ export function QuickIncomeSheet({
           )}
 
           <div className="space-y-1">
-            <label
-              htmlFor="inc-label"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="inc-label" className="sb-label">
               항목명
             </label>
             <input
@@ -201,7 +192,7 @@ export function QuickIncomeSheet({
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="inc-amt" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="inc-amt" className="sb-label">
               금액 (원) *
             </label>
             <input
@@ -314,7 +305,7 @@ export function EditExpectedIncomeSheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label htmlFor="eexp-who" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eexp-who" className="sb-label">
             구성원
           </label>
           <select
@@ -332,10 +323,7 @@ export function EditExpectedIncomeSheet({
         </div>
 
         <div className="space-y-1">
-          <label
-            htmlFor="eexp-label"
-            className="text-xs font-semibold text-[var(--text-secondary)]"
-          >
+          <label htmlFor="eexp-label" className="sb-label">
             항목명 *
           </label>
           <input
@@ -348,7 +336,7 @@ export function EditExpectedIncomeSheet({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="eexp-amt" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eexp-amt" className="sb-label">
             금액 (원)
           </label>
           <input
@@ -376,7 +364,7 @@ export function EditExpectedIncomeSheet({
               type="button"
               disabled={updateMutation.disabled}
               onClick={() => updateMutation.mutate(false)}
-              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              className="sb-btn-danger sb-btn-sm"
             >
               정말 삭제
             </button>
@@ -384,7 +372,7 @@ export function EditExpectedIncomeSheet({
             <button
               type="button"
               onClick={() => setConfirmRemove(true)}
-              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> 삭제
             </button>
@@ -503,10 +491,7 @@ export function EditActualIncomeSheet({
       >
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label
-              htmlFor="eact-who"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eact-who" className="sb-label">
               구성원
             </label>
             <select
@@ -523,10 +508,7 @@ export function EditActualIncomeSheet({
             </select>
           </div>
           <div className="space-y-1">
-            <label
-              htmlFor="eact-date"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eact-date" className="sb-label">
               입금일
             </label>
             <input
@@ -540,7 +522,7 @@ export function EditActualIncomeSheet({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="eact-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eact-note" className="sb-label">
             항목명·메모
           </label>
           <input
@@ -553,7 +535,7 @@ export function EditActualIncomeSheet({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="eact-amt" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eact-amt" className="sb-label">
             금액 (원) *
           </label>
           <input
@@ -572,7 +554,7 @@ export function EditActualIncomeSheet({
               type="button"
               disabled={voidMutation.disabled}
               onClick={() => voidMutation.mutate()}
-              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              className="sb-btn-danger sb-btn-sm"
             >
               {voidMutation.isPending ? "취소 중..." : "정말 취소"}
             </button>
@@ -580,7 +562,7 @@ export function EditActualIncomeSheet({
             <button
               type="button"
               onClick={() => setConfirmVoid(true)}
-              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> 기록 취소
             </button>

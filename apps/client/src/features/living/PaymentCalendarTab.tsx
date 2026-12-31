@@ -24,7 +24,7 @@ import {
   formatDateKo,
 } from "../../shared/format";
 import { PageSkeleton, ErrorBanner, EmptyState, Badge } from "../../shared/Skeleton";
-import { CalendarCheck2, CheckCircle2, Circle } from "lucide-react";
+import { CheckCircle2, Circle } from "lucide-react";
 
 export function PaymentCalendarTab({
   month,
@@ -138,7 +138,6 @@ export function PaymentCalendarTab({
 
       {items.length === 0 ? (
         <EmptyState
-          icon={<CalendarCheck2 className="h-6 w-6" />}
           title="이번 달 납부 예정 항목이 없어요"
           description="지출 계획 탭에서 매월 나가는 항목과 납부일을 등록해 보세요."
         />

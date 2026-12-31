@@ -36,6 +36,7 @@ import {
   LogOut,
 } from "lucide-react";
 import { Badge, ErrorBanner } from "../../shared/Skeleton";
+import { PageHeader } from "../../shared/ui";
 import { APP_VERSION_LABEL } from "./settingsLabels";
 import { BottomSheet } from "../../shared/BottomSheet";
 import { EditPersonSheet, ChangePasswordSheet, RevokeOtherDevicesSheet } from "./SettingsSheets";
@@ -307,13 +308,8 @@ export function SettingsPage() {
   ];
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-extrabold tracking-tight text-[var(--text)]">설정</h1>
-        <p className="text-xs text-[var(--text-muted)]">
-          가족 구성원, 화면 테마, 보안 옵션, 자료 백업을 관리해요.
-        </p>
-      </div>
+    <div className="space-y-3.5">
+      <PageHeader title="설정" back="/more" />
 
       {/* 1. Family Members (household_people) */}
       <section className="sb-card p-5 space-y-3">
@@ -325,7 +321,7 @@ export function SettingsPage() {
           <button
             type="button"
             onClick={() => setAddPersonOpen(true)}
-            className="sb-btn-secondary !min-h-8 !px-3 text-xs"
+            className="sb-btn-secondary sb-btn-sm"
           >
             <Plus className="h-3.5 w-3.5" /> 가족 추가
           </button>
@@ -442,7 +438,7 @@ export function SettingsPage() {
                 type="button"
                 disabled={lockBusy}
                 onClick={() => void handleLockAction(lockNow)}
-                className="sb-btn-secondary !min-h-8 text-xs"
+                className="sb-btn-secondary sb-btn-sm"
               >
                 <Lock className="h-3.5 w-3.5" /> 지금 잠그기
               </button>
@@ -482,7 +478,7 @@ export function SettingsPage() {
             <button
               type="button"
               onClick={() => void handleGenerateCode()}
-              className="sb-btn-secondary text-xs"
+              className="sb-btn-secondary"
             >
               <UserPlus className="h-4 w-4" /> 배우자 연결 코드 발급
             </button>
@@ -490,14 +486,14 @@ export function SettingsPage() {
           <button
             type="button"
             onClick={() => void handleRegisterPasskey()}
-            className="sb-btn-secondary text-xs"
+            className="sb-btn-secondary"
           >
             <KeyRound className="h-4 w-4" /> 이 기기에 패스키 등록
           </button>
           <button
             type="button"
             onClick={() => void handleChangePassword()}
-            className="sb-btn-secondary text-xs"
+            className="sb-btn-secondary"
           >
             <Lock className="h-4 w-4" /> 비밀번호 변경
           </button>
@@ -505,7 +501,7 @@ export function SettingsPage() {
             type="button"
             disabled={exporting}
             onClick={() => void handleExport()}
-            className="sb-btn-secondary text-xs"
+            className="sb-btn-secondary"
           >
             <Download className="h-4 w-4" /> {exporting ? "준비 중..." : "전체 자료 내보내기 (ZIP)"}
           </button>
@@ -537,7 +533,7 @@ export function SettingsPage() {
                 <div key={cred.id} className="flex items-center justify-between gap-2 py-2 text-xs">
                   <div className="min-w-0">
                     <p className="truncate font-semibold text-[var(--text)]">{cred.label}</p>
-                    <p className="text-[11px] text-[var(--text-muted)]">
+                    <p className="text-xs text-[var(--text-muted)]">
                       {cred.last_used_at
                         ? `최근 사용 ${formatRelativeKo(cred.last_used_at)}`
                         : `등록 ${formatRelativeKo(cred.created_at)}`}
@@ -546,7 +542,7 @@ export function SettingsPage() {
                   <button
                     type="button"
                     onClick={() => void handleRevokePasskey(cred)}
-                    className="sb-btn-ghost !min-h-8 !px-2 text-xs text-[var(--danger)]"
+                    className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
                   >
                     해제
                   </button>
@@ -575,7 +571,7 @@ export function SettingsPage() {
                 <button
                   type="button"
                   onClick={() => void handleRevokeOtherDevices()}
-                  className="sb-btn-ghost !min-h-7 !px-2 text-[11px] text-[var(--danger)]"
+                  className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
                 >
                   다른 기기 모두 로그아웃
                 </button>
@@ -596,7 +592,7 @@ export function SettingsPage() {
                         </span>
                         {dev.current && <Badge tone="accent">현재 기기</Badge>}
                       </div>
-                      <p className="text-[11px] text-[var(--text-muted)]">
+                      <p className="text-xs text-[var(--text-muted)]">
                         {dev.platform === "android" ? "Android 앱" : "웹 브라우저"} · 최근 활동{" "}
                         {formatRelativeKo(dev.last_seen_at)}
                       </p>
@@ -605,7 +601,7 @@ export function SettingsPage() {
                       <button
                         type="button"
                         onClick={() => void handleRevokeDevice(dev)}
-                        className="sb-btn-ghost !min-h-8 !px-2 text-xs text-[var(--danger)]"
+                        className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
                       >
                         해제
                       </button>
@@ -617,7 +613,7 @@ export function SettingsPage() {
         )}
 
         <div className="flex items-center justify-between border-t border-[var(--border)] pt-3">
-          <button type="button" onClick={() => void logout()} className="sb-btn-danger text-xs">
+          <button type="button" onClick={() => void logout()} className="sb-btn-danger">
             <LogOut className="h-4 w-4" /> 로그아웃
           </button>
           <span className="text-xs text-[var(--text-muted)] tabular-nums">
@@ -640,7 +636,7 @@ export function SettingsPage() {
           className="space-y-4"
         >
           <div className="space-y-1">
-            <label htmlFor="fp-name" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="fp-name" className="sb-label">
               이름 (표시명) *
             </label>
             <input
@@ -653,7 +649,7 @@ export function SettingsPage() {
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="fp-rel" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="fp-rel" className="sb-label">
               관계
             </label>
             <select

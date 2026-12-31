@@ -1,5 +1,14 @@
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
+import { observeAppResume } from "../platform/appLifecycle";
 import { currentMonthSeoul, shiftMonth } from "./format";
 
 interface MonthContextValue {
@@ -14,6 +23,19 @@ const MonthContext = createContext<MonthContextValue | null>(null);
 
 export function MonthProvider({ children }: { children: ReactNode }) {
   const [month, setMonthState] = useState<string>(() => currentMonthSeoul());
+  const lastCurrent = useRef(month);
+
+  // An app left open overnight follows the new month, unless another month was chosen.
+  useEffect(
+    () =>
+      observeAppResume(() => {
+        const current = currentMonthSeoul();
+        const previous = lastCurrent.current;
+        lastCurrent.current = current;
+        if (current !== previous) setMonthState((m) => (m === previous ? current : m));
+      }),
+    [],
+  );
 
   const setMonth = useCallback((next: string) => {
     if (/^\d{4}-\d{2}$/.test(next)) setMonthState(next);

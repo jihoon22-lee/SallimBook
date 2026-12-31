@@ -264,7 +264,7 @@ export function RecordPayoutSheet({
                   </label>
                   <button
                     type="button"
-                    className="sb-btn-ghost text-xs"
+                    className="sb-btn-ghost"
                     onClick={() => setRows(rows.filter((_, j) => j !== i))}
                   >
                     삭제
@@ -291,7 +291,7 @@ export function RecordPayoutSheet({
         <button
           type="button"
           disabled={rows.length >= 200}
-          className="sb-btn-secondary text-xs"
+          className="sb-btn-secondary"
           onClick={() =>
             setRows([
               ...allocations,

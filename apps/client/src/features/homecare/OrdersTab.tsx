@@ -186,7 +186,7 @@ export function OrdersTab() {
                       qty: p.additional_quantity,
                     })
                   }
-                  className="sb-btn-secondary !min-h-9 text-xs"
+                  className="sb-btn-secondary sb-btn-sm"
                 >
                   <ShoppingCart className="h-3.5 w-3.5" />
                   {p.additional_quantity > 0
@@ -207,7 +207,7 @@ export function OrdersTab() {
           <button
             type="button"
             onClick={() => setOrderOpen(true)}
-            className="sb-btn-secondary !min-h-8 !px-2.5 text-xs"
+            className="sb-btn-secondary sb-btn-sm"
           >
             <Plus className="h-3.5 w-3.5" /> 주문 추가
           </button>
@@ -240,7 +240,7 @@ export function OrdersTab() {
                       type="button"
                       disabled={submitOrderMutation.disabled}
                       onClick={() => submitOrderMutation.mutate(o)}
-                      className="sb-btn-secondary !min-h-9 text-xs"
+                      className="sb-btn-secondary sb-btn-sm"
                     >
                       주문 완료 처리
                     </button>
@@ -249,7 +249,7 @@ export function OrdersTab() {
                     type="button"
                     disabled={receiveMutation.disabled}
                     onClick={() => receiveMutation.mutate(o)}
-                    className="sb-btn-primary !min-h-9 text-xs"
+                    className="sb-btn-primary sb-btn-sm"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     입고 완료
@@ -259,7 +259,7 @@ export function OrdersTab() {
                       type="button"
                       disabled={cancelOrderMutation.disabled}
                       onClick={() => cancelOrderMutation.mutate(o)}
-                      className="sb-btn-danger !min-h-9 !px-2.5 text-xs"
+                      className="sb-btn-danger sb-btn-sm"
                     >
                       취소 확인
                     </button>
@@ -355,7 +355,7 @@ function CreateOrderSheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label htmlFor="ord-con" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="ord-con" className="sb-label">
             소모품 선택 *
           </label>
           <select
@@ -373,7 +373,7 @@ function CreateOrderSheet({
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="ord-qty" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ord-qty" className="sb-label">
               수량 *
             </label>
             <input
@@ -387,10 +387,7 @@ function CreateOrderSheet({
             />
           </div>
           <div className="space-y-1">
-            <label
-              htmlFor="ord-cost"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="ord-cost" className="sb-label">
               단가 (원 · 선택)
             </label>
             <input
@@ -404,7 +401,7 @@ function CreateOrderSheet({
           </div>
         </div>
         <div className="space-y-1">
-          <label htmlFor="ord-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="ord-note" className="sb-label">
             메모 (선택)
           </label>
           <input

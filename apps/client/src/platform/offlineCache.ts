@@ -107,6 +107,19 @@ function safePayload(value: unknown): boolean {
   );
 }
 
+/** What the phone keeps. An insurer's note about missing papers stays on the server. */
+export function offlineCopy(queryKey: readonly unknown[], data: unknown): unknown {
+  const attention = (data as { attention?: { kind: string; detail: string | null }[] } | null)
+    ?.attention;
+  if (queryKey[0] !== "overview" || !attention) return data;
+  return {
+    ...(data as object),
+    attention: attention.map((item) =>
+      item.kind === "claim_documents" ? { ...item, detail: null } : item,
+    ),
+  };
+}
+
 async function writeCache(change: (store: IDBObjectStore) => void) {
   const epoch = cacheEpoch;
   const db = await openCacheDb();
@@ -139,7 +152,15 @@ export async function saveCachedQuery(
   if (!householdId || !isCacheableQueryKey(queryKey) || !safePayload(data)) return;
   return writeCache((store) => {
     const now = Date.now();
-    store.put({ queryKey, data, updatedAt: now, householdId } satisfies CachedEntry, queryHash);
+    store.put(
+      {
+        queryKey,
+        data: offlineCopy(queryKey, data),
+        updatedAt: now,
+        householdId,
+      } satisfies CachedEntry,
+      queryHash,
+    );
     store.put({ lastSyncedAt: now, householdId }, META_KEY);
   });
 }

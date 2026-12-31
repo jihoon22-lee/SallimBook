@@ -7,7 +7,7 @@ import { apiCall, apiClient, newIdempotencyKey, errorMessageKo } from "../../pla
 import { useWriteMutation } from "../../shared/useWriteMutation";
 import { invalidateHomecare } from "../../shared/invalidations";
 import { PageSkeleton, ErrorBanner, EmptyState, Badge } from "../../shared/Skeleton";
-import { Plus, Tv, FileText, Pencil, Trash2 } from "lucide-react";
+import { Plus, FileText, Pencil, Trash2 } from "lucide-react";
 import { formatDateKo } from "../../shared/format";
 import { BottomSheet } from "../../shared/BottomSheet";
 import { DocumentSection } from "../../shared/DocumentSection";
@@ -75,11 +75,7 @@ export function AppliancesTab({ focusId }: { focusId: string | null }) {
   return (
     <div className="space-y-4">
       <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={() => setCreateOpen(true)}
-          className="sb-btn-primary !min-h-10 text-xs"
-        >
+        <button type="button" onClick={() => setCreateOpen(true)} className="sb-btn-primary">
           <Plus className="h-4 w-4" />
           가전 추가
         </button>
@@ -87,7 +83,6 @@ export function AppliancesTab({ focusId }: { focusId: string | null }) {
 
       {items.length === 0 ? (
         <EmptyState
-          icon={<Tv className="h-6 w-6" />}
           title="등록된 가전이 없어요"
           description="냉장고, 건조기, 정수기, 에어컨 등을 등록하고 구매 영수증과 보증 기간을 보관해 보세요."
         />
@@ -118,7 +113,7 @@ export function AppliancesTab({ focusId }: { focusId: string | null }) {
                 <button
                   type="button"
                   onClick={() => setDocApp(app)}
-                  className="sb-btn-secondary !min-h-8 !px-2.5 text-xs shrink-0"
+                  className="sb-btn-secondary sb-btn-sm shrink-0"
                 >
                   <FileText className="h-3.5 w-3.5" /> 서류
                 </button>
@@ -164,10 +159,7 @@ export function AppliancesTab({ focusId }: { focusId: string | null }) {
           className="space-y-4"
         >
           <div className="space-y-1">
-            <label
-              htmlFor="app-name"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="app-name" className="sb-label">
               가전 이름 *
             </label>
             <input
@@ -181,10 +173,7 @@ export function AppliancesTab({ focusId }: { focusId: string | null }) {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label
-                htmlFor="app-mfr"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="app-mfr" className="sb-label">
                 제조사
               </label>
               <input
@@ -196,10 +185,7 @@ export function AppliancesTab({ focusId }: { focusId: string | null }) {
               />
             </div>
             <div className="space-y-1">
-              <label
-                htmlFor="app-loc"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="app-loc" className="sb-label">
                 설치 위치
               </label>
               <input
@@ -212,7 +198,7 @@ export function AppliancesTab({ focusId }: { focusId: string | null }) {
             </div>
           </div>
           <div className="space-y-1">
-            <label htmlFor="app-war" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="app-war" className="sb-label">
               무상 보증 만료일 (선택)
             </label>
             <input
@@ -321,7 +307,7 @@ function EditApplianceSheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label htmlFor="eapp-name" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eapp-name" className="sb-label">
             가전 이름 *
           </label>
           <input
@@ -334,10 +320,7 @@ function EditApplianceSheet({
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label
-              htmlFor="eapp-mfr"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eapp-mfr" className="sb-label">
               제조사
             </label>
             <input
@@ -348,10 +331,7 @@ function EditApplianceSheet({
             />
           </div>
           <div className="space-y-1">
-            <label
-              htmlFor="eapp-mod"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eapp-mod" className="sb-label">
               모델명
             </label>
             <input
@@ -364,10 +344,7 @@ function EditApplianceSheet({
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label
-              htmlFor="eapp-loc"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eapp-loc" className="sb-label">
               설치 위치
             </label>
             <input
@@ -378,10 +355,7 @@ function EditApplianceSheet({
             />
           </div>
           <div className="space-y-1">
-            <label
-              htmlFor="eapp-war"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eapp-war" className="sb-label">
               보증 만료일
             </label>
             <input
@@ -399,7 +373,7 @@ function EditApplianceSheet({
               type="button"
               disabled={deleteMutation.disabled}
               onClick={() => deleteMutation.mutate()}
-              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              className="sb-btn-danger sb-btn-sm"
             >
               정말 삭제
             </button>
@@ -407,7 +381,7 @@ function EditApplianceSheet({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> 삭제
             </button>

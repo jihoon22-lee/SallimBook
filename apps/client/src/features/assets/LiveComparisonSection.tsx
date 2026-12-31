@@ -1,49 +1,48 @@
+import { useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import type { components } from "@sallimbook/api-client";
+import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
 import {
-  type OwnerFilterValue,
-  useHouseholdPeople,
+  currentMonthSeoul,
+  formatKrw,
+  formatKrwPlain,
+  formatKrwSigned,
+  formatMonthShortKo,
+  parseKrwBigInt,
+  shiftMonth,
+} from "../../shared/format";
+import {
   ownerMatches,
   personLabel,
+  useHouseholdPeople,
+  type OwnerFilterValue,
 } from "../../shared/OwnerFilterBar";
-import { useState, useEffect } from "react";
-import {
-  shiftMonth,
-  parseKrwBigInt,
-  formatMonthKo,
-  formatKrw,
-  formatKrwSigned,
-} from "../../shared/format";
-import { useQuery } from "@tanstack/react-query";
-import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
-import { ArrowRightLeft, RefreshCw } from "lucide-react";
-import { ErrorBanner, PageSkeleton, Badge } from "../../shared/Skeleton";
+import { EmptyState, ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
+import { Amount, Field, Row, Rows, Section } from "../../shared/ui";
+import { formatPercentSigned } from "./holdings";
 
-export function LiveComparisonSection({
-  month,
-  ownerFilter,
-}: {
-  month: string;
-  ownerFilter: OwnerFilterValue;
-}) {
-  const [fromMonth, setFromMonth] = useState(() => shiftMonth(month, -1));
-  const [toMonth, setToMonth] = useState(() => month);
+type Item = components["schemas"]["HouseholdComparisonItem"];
+
+/** How much richer or poorer the household got between two months, and because of what. */
+export function LiveComparisonSection({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
+  const current = currentMonthSeoul();
+  const [from, setFrom] = useState(() => shiftMonth(current, -1));
+  const [to, setTo] = useState(current);
+  const [showSame, setShowSame] = useState(false);
   const { data: people } = useHouseholdPeople();
 
-  useEffect(() => {
-    setToMonth(month);
-    setFromMonth(shiftMonth(month, -1));
-  }, [month]);
-
-  const validRange = Boolean(fromMonth && toMonth && fromMonth < toMonth);
+  const valid = Boolean(from && to && from < to);
   const query = useQuery({
-    queryKey: ["comparison", fromMonth, toMonth, ownerFilter],
-    enabled: validRange,
+    queryKey: ["comparison", from, to, ownerFilter],
+    enabled: valid,
+    placeholderData: keepPreviousData,
     queryFn: () =>
       apiCall(() =>
         apiClient.GET("/api/v1/household-comparison", {
           params: {
             query: {
-              from: fromMonth,
-              to: toMonth,
+              from,
+              to,
               ...(ownerFilter === "joint"
                 ? { ownership_kind: "joint" as const }
                 : ownerFilter !== "all"
@@ -54,150 +53,240 @@ export function LiveComparisonSection({
         }),
       ),
   });
+  const data = valid ? query.data : undefined;
 
-  const data = query.data;
-  const items = (data?.items ?? []).filter((it) =>
-    ownerMatches(ownerFilter, it.owner_member_id, it.ownership_kind),
+  const items = (data?.items ?? []).filter((item) =>
+    ownerMatches(ownerFilter, item.owner_member_id, item.ownership_kind),
   );
-  const deltaBig = parseKrwBigInt(data?.net_delta_krw);
+  const size = (item: Item) => {
+    const delta = parseKrwBigInt(item.net_assets_delta_krw);
+    return delta < 0n ? -delta : delta;
+  };
+  const counted = items.filter((item) => item.included);
+  const changed = counted
+    .filter((item) => item.net_assets_delta_krw !== null && size(item) > 0n)
+    .sort((a, b) => (size(b) > size(a) ? 1 : size(b) < size(a) ? -1 : 0));
+  const unknown = counted.filter((item) => item.net_assets_delta_krw === null);
+  const same = counted.filter((item) => item.net_assets_delta_krw !== null && size(item) === 0n);
+  const separate = items.filter((item) => !item.included);
+
+  const presets = [
+    { label: "한 달 전", month: shiftMonth(to, -1) },
+    { label: "지난해 말", month: `${Number(to.slice(0, 4)) - 1}-12` },
+    { label: "1년 전", month: shiftMonth(to, -12) },
+  ].filter((preset, index, all) => all.findIndex((p) => p.month === preset.month) === index);
 
   return (
-    <div className="space-y-4">
-      <div className="sb-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <ArrowRightLeft className="h-4.5 w-4.5 text-[var(--accent)]" />
-            <h2 className="text-base font-bold text-[var(--text)]">실시간 월간 순자산 비교</h2>
-          </div>
-          <div className="flex items-center gap-2 text-xs">
+    <div className="space-y-3.5">
+      <Section title="비교할 달" className="pb-4">
+        <div className="mt-2 grid grid-cols-2 gap-3">
+          <Field label="이 달에서" htmlFor="compare-from">
             <input
+              id="compare-from"
               type="month"
-              aria-label="비교 시작 월"
-              value={fromMonth}
-              onChange={(e) => setFromMonth(e.target.value)}
-              className="sb-input !min-h-9 !w-auto !py-1 text-xs"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              className="sb-input"
             />
-            <span className="text-[var(--text-muted)]">→</span>
+          </Field>
+          <Field label="이 달까지" htmlFor="compare-to">
             <input
+              id="compare-to"
               type="month"
-              aria-label="비교 기준 월"
-              value={toMonth}
-              onChange={(e) => setToMonth(e.target.value)}
-              className="sb-input !min-h-9 !w-auto !py-1 text-xs"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              className="sb-input"
             />
-          </div>
+          </Field>
         </div>
-
-        {!validRange && (
-          <ErrorBanner message="비교 시작 월은 기준 월보다 이전 달로 선택해 주세요." />
-        )}
-        {validRange && query.isLoading && <PageSkeleton />}
-        {validRange && query.isError && (
-          <ErrorBanner message={errorMessageKo(query.error)} onRetry={() => void query.refetch()} />
-        )}
-
-        {validRange && data && (
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="sb-card-subtle p-3.5">
-              <p className="text-xs text-[var(--text-muted)]">
-                {formatMonthKo(data.from_month)} {!data.from_confirmed && "(작성 중)"}
-              </p>
-              <p className="mt-1 text-lg font-extrabold text-[var(--text)] tabular-nums">
-                {data.from_net_assets_krw !== null
-                  ? formatKrw(data.from_net_assets_krw)
-                  : "기록 없음"}
-              </p>
-            </div>
-            <div className="sb-card-subtle p-3.5">
-              <p className="text-xs text-[var(--text-muted)]">
-                {formatMonthKo(data.to_month)} {!data.to_confirmed && "(작성 중)"}
-              </p>
-              <p className="mt-1 text-lg font-extrabold text-[var(--text)] tabular-nums">
-                {data.to_net_assets_krw !== null ? formatKrw(data.to_net_assets_krw) : "기록 없음"}
-              </p>
-            </div>
-            <div className="sb-card-subtle p-3.5">
-              <p className="text-xs text-[var(--text-muted)]">순자산 증감</p>
-              <p
-                className={`mt-1 text-lg font-extrabold tabular-nums ${
-                  deltaBig > 0n
-                    ? "text-[var(--positive)]"
-                    : deltaBig < 0n
-                      ? "text-[var(--danger)]"
-                      : "text-[var(--text)]"
-                }`}
+        {to && (
+          <div role="group" aria-label="빠른 선택" className="mt-3 flex flex-wrap gap-2">
+            {presets.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                aria-pressed={from === preset.month}
+                className="sb-choice"
+                onClick={() => setFrom(preset.month)}
               >
-                {data.net_delta_krw !== null ? formatKrwSigned(data.net_delta_krw) : "—"}
-                {data.change_percent ? ` (${data.change_percent}%)` : ""}
-              </p>
-            </div>
+                {preset.label}
+              </button>
+            ))}
           </div>
         )}
-      </div>
-
-      {validRange &&
-        items.some(
-          (item) =>
-            item.included &&
-            item.status === "common" &&
-            (item.from_amount_krw === null || item.to_amount_krw === null),
-        ) && (
-          <p className="text-xs text-[var(--text-muted)]">
-            각 달에 금액을 확인한 항목만 합산했어요. 한쪽 금액이 없는 보유 항목의 증감은 —로
-            표시해요.
+        {!valid && (
+          <p role="alert" className="mt-3 text-[var(--danger)]">
+            앞 달을 뒤 달보다 이르게 골라 주세요.
           </p>
         )}
-      {validRange && data && (
-        <div className="sb-card divide-y divide-[var(--border)]/70">
-          {items.length === 0 ? (
-            <div className="p-8 text-center text-sm text-[var(--text-muted)]">
-              비교할 항목이 없어요.
-            </div>
-          ) : (
-            items.map((item) => {
-              const d = parseKrwBigInt(item.net_assets_delta_krw);
-              return (
-                <div
-                  key={item.asset_id}
-                  className="flex items-center justify-between gap-3 px-4 py-3 text-sm"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate font-semibold text-[var(--text)]">{item.name}</span>
-                      <Badge tone="neutral">
-                        {personLabel(people, item.owner_member_id, item.ownership_kind)}
-                      </Badge>
-                    </div>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)] tabular-nums">
-                      {formatKrw(item.from_amount_krw)} → {formatKrw(item.to_amount_krw)}
-                    </p>
-                  </div>
-                  <span
-                    className={`shrink-0 font-bold tabular-nums ${
-                      d > 0n
-                        ? "text-[var(--positive)]"
-                        : d < 0n
-                          ? "text-[var(--danger)]"
-                          : "text-[var(--text-muted)]"
-                    }`}
-                  >
-                    {item.net_assets_delta_krw === null
-                      ? "—"
-                      : formatKrwSigned(item.net_assets_delta_krw)}
-                  </span>
-                </div>
-              );
-            })
+      </Section>
+
+      {valid && !data && (query.isError ? null : <ListSkeleton />)}
+      {valid && query.isError && (
+        <ErrorBanner message={errorMessageKo(query.error)} onRetry={() => void query.refetch()} />
+      )}
+      {data && (
+        <div className={`space-y-3.5 ${query.isPlaceholderData ? "opacity-50" : ""}`}>
+          <NetChange
+            from={formatMonthShortKo(data.from_month, current)}
+            to={formatMonthShortKo(data.to_month, current)}
+            fromKrw={data.from_net_assets_krw}
+            toKrw={data.to_net_assets_krw}
+            delta={data.net_delta_krw}
+            percent={data.change_percent}
+          />
+          {items.length === 0 && <EmptyState title="두 달에 있던 항목이 없어요" />}
+          {changed.length > 0 && (
+            <Section title="바뀐 항목">
+              <Rows label="바뀐 항목">
+                {changed.map((item) => (
+                  <ChangeRow
+                    key={item.asset_id}
+                    item={item}
+                    owner={personLabel(people, item.owner_member_id, item.ownership_kind)}
+                  />
+                ))}
+              </Rows>
+            </Section>
           )}
+          {unknown.length > 0 && (
+            <Section title="한쪽 금액이 없는 항목">
+              <Rows label="한쪽 금액이 없는 항목">
+                {unknown.map((item) => (
+                  <ChangeRow
+                    key={item.asset_id}
+                    item={item}
+                    owner={personLabel(people, item.owner_member_id, item.ownership_kind)}
+                  />
+                ))}
+              </Rows>
+            </Section>
+          )}
+          {separate.length > 0 && (
+            <Section title="합계에서 뺀 항목">
+              <Rows label="합계에서 뺀 항목">
+                {separate.map((item) => (
+                  <ChangeRow
+                    key={item.asset_id}
+                    item={{ ...item, net_assets_delta_krw: item.delta_krw }}
+                    owner={personLabel(people, item.owner_member_id, item.ownership_kind)}
+                  />
+                ))}
+              </Rows>
+            </Section>
+          )}
+          {same.length > 0 &&
+            (showSame ? (
+              <Section title="그대로인 항목">
+                <Rows label="그대로인 항목">
+                  {same.map((item) => (
+                    <Row
+                      key={item.asset_id}
+                      title={item.name}
+                      sub={personLabel(people, item.owner_member_id, item.ownership_kind)}
+                      amount={<Amount krw={item.to_amount_krw} className="font-normal" />}
+                    />
+                  ))}
+                </Rows>
+              </Section>
+            ) : (
+              <button
+                type="button"
+                className="sb-btn-ghost w-full"
+                onClick={() => setShowSame(true)}
+              >
+                그대로인 항목 {same.length}개 보기
+              </button>
+            ))}
         </div>
       )}
-
-      <div className="flex justify-end">
-        <button type="button" onClick={() => void query.refetch()} className="sb-btn-ghost text-xs">
-          <RefreshCw className="h-3.5 w-3.5" />
-          최신 값 다시 불러오기
-        </button>
-      </div>
     </div>
+  );
+}
+
+function NetChange({
+  from,
+  to,
+  fromKrw,
+  toKrw,
+  delta,
+  percent,
+}: {
+  from: string;
+  to: string;
+  fromKrw: string | null;
+  toKrw: string | null;
+  delta: string | null;
+  percent: string | null;
+}) {
+  return (
+    <Section title="순자산 변화" className="pb-4">
+      {delta === null ? (
+        <p className="mt-1 text-[var(--text-muted)]">
+          {fromKrw === null ? from : to}에 적은 금액이 없어서 비교할 수 없어요.
+        </p>
+      ) : (
+        <p className="mt-1 flex flex-wrap items-baseline gap-x-2.5">
+          <strong
+            className={`text-2xl font-bold tracking-tight tabular-nums ${
+              parseKrwBigInt(delta) < 0n ? "text-[var(--danger)]" : ""
+            }`}
+          >
+            {formatKrwSigned(delta)}
+          </strong>
+          {percent && (
+            <span className="font-medium text-[var(--text-secondary)] tabular-nums">
+              {formatPercentSigned(percent)}
+            </span>
+          )}
+        </p>
+      )}
+      <dl className="mt-3 space-y-1.5">
+        {[
+          { label: from, krw: fromKrw },
+          { label: to, krw: toKrw },
+        ].map((line) => (
+          <div key={line.label} className="flex justify-between gap-3">
+            <dt className="text-[var(--text-secondary)]">{line.label} 순자산</dt>
+            <dd className="tabular-nums">
+              {line.krw === null ? "기록 없음" : formatKrw(line.krw)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
+  );
+}
+
+function ChangeRow({ item, owner }: { item: Item; owner: string }) {
+  const side = (krw: string | null, held: boolean) =>
+    krw === null ? (held ? "금액 없음" : "없음") : formatKrwPlain(krw);
+  const delta = item.net_assets_delta_krw;
+  return (
+    <Row
+      title={item.name}
+      sub={
+        <>
+          <span className="tabular-nums">
+            {side(item.from_amount_krw, item.status !== "added")}
+            <span aria-hidden> → </span>
+            <span className="sr-only">에서 </span>
+            {side(item.to_amount_krw, item.status !== "removed")}
+          </span>
+          <span>{owner}</span>
+        </>
+      }
+      amount={
+        delta === null ? (
+          <span className="text-xs text-[var(--text-muted)]">비교 못 함</span>
+        ) : (
+          <Amount
+            krw={delta}
+            signed
+            className={parseKrwBigInt(delta) < 0n ? "text-[var(--danger)]" : ""}
+          />
+        )
+      }
+    />
   );
 }

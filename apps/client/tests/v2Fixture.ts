@@ -50,8 +50,13 @@ export const POLICY_ID = "00000000-0000-4000-8000-000000000601";
 export const CASE_ID = "00000000-0000-4000-8000-000000000701";
 const LINK_ID = "00000000-0000-4000-8000-000000000801";
 const REPLACEMENT_ID = "00000000-0000-4000-8000-000000000899";
+export const CLAIM_ID = "00000000-0000-4000-8000-000000000901";
 
-export async function mockV2Api(page: Page) {
+/** The mock household lives on one day, so no test depends on the date it runs. */
+const NOW = "2026-12-15T09:00:00+09:00";
+
+export async function mockV2Api(page: Page, { olderServer = false } = {}) {
+  await page.clock.setFixedTime(NOW);
   let calendarChecked = false;
   let batchSavedCount = 0;
   let quickVisitCreated = false;
@@ -84,24 +89,78 @@ export async function mockV2Api(page: Page) {
     }
 
     if (path === "/api/v1/household-overview") {
+      const added = {
+        upcoming_payments: {
+          from_date: "2026-12-15",
+          through: "2026-12-22",
+          count: 2,
+          known_krw: "320000",
+          unknown_count: 1,
+          items: [
+            {
+              rule_id: PLAN_ID,
+              month: "2026-12",
+              title: "아파트 관리비",
+              due_date: "2026-12-20",
+              expected_amount_krw: "320000",
+              economic_type: "expense",
+              account_id: ACCOUNT_ID,
+              card_id: null,
+              payment_method_name: "우리집 생활비 통장",
+            },
+            {
+              rule_id: "00000000-0000-4000-8000-000000000502",
+              month: "2026-12",
+              title: "도시가스",
+              due_date: "2026-12-22",
+              expected_amount_krw: null,
+              economic_type: "expense",
+              account_id: null,
+              card_id: null,
+              payment_method_name: null,
+            },
+          ],
+        },
+        attention: [
+          {
+            kind: "replacement",
+            id: LINK_ID,
+            title: "나노필터 교체",
+            detail: "주방 정수기, 재고 2개",
+            due_on: "2026-12-11",
+            days_left: -4,
+            route: `/homecare?tab=due&focus=${LINK_ID}`,
+          },
+          {
+            kind: "claim_documents",
+            id: CLAIM_ID,
+            title: "발목 염좌 통원 치료 청구 서류",
+            detail: "초진 차트",
+            due_on: null,
+            days_left: null,
+            route: `/insurance/cases/${CASE_ID}?focus=${CLAIM_ID}`,
+          },
+        ],
+      };
       return json({
+        ...(olderServer ? {} : added),
         month: url.searchParams.get("month") || "2026-12",
         holdings: {
           assets_krw: "280000000",
           liabilities_krw: "100000000",
           net_assets_krw: "180000000",
-          item_count: 2,
+          item_count: 3,
           known_count: 2,
           current_count: 1,
           stale_count: 1,
-          missing_count: 0,
+          missing_count: 1,
           oldest_basis_month: "2026-11",
           groups: [
             {
               group: "accounts",
               assets_krw: "280000000",
               liabilities_krw: "0",
-              count: 1,
+              count: 2,
               known_count: 1,
             },
             {
@@ -120,12 +179,35 @@ export async function mockV2Api(page: Page) {
               kind: "asset",
               category: "financial",
               group: "accounts",
+              ...(olderServer ? {} : { display_group: "cash" }),
               ownership_kind: "joint",
               owner_member_id: null,
               included: true,
+              input_amount_krw: "280000000",
+              household_share: "1",
+              amount_basis: "owned",
               owned_amount_krw: "280000000",
               basis_month: "2026-12",
               as_of_date: "2026-12-01",
+              stale: false,
+            },
+            {
+              asset_id: ASSET_MG,
+              account_id: ACCOUNT_MG_ID,
+              name: mgAccountName,
+              kind: "asset",
+              category: "financial",
+              group: "accounts",
+              ...(olderServer ? {} : { display_group: "savings" }),
+              ownership_kind: "joint",
+              owner_member_id: null,
+              included: true,
+              input_amount_krw: null,
+              household_share: "1",
+              amount_basis: "owned",
+              owned_amount_krw: null,
+              basis_month: null,
+              as_of_date: null,
               stale: false,
             },
             {
@@ -135,9 +217,13 @@ export async function mockV2Api(page: Page) {
               kind: "liability",
               category: "loan",
               group: "loan",
+              ...(olderServer ? {} : { display_group: "loan" }),
               ownership_kind: "individual",
               owner_member_id: PERSON_ME.id,
               included: true,
+              input_amount_krw: "100000000",
+              household_share: "1",
+              amount_basis: "owned",
               owned_amount_krw: "100000000",
               basis_month: "2026-11",
               as_of_date: "2026-11-30",
@@ -185,11 +271,19 @@ export async function mockV2Api(page: Page) {
         recent_activity: [
           {
             id: "act-1",
-            action: "asset_month.batch_update",
+            action: "update",
             entity_type: "asset_month",
             entity_id: "m1",
             actor_user_id: PERSON_SPOUSE.id,
-            occurred_at: new Date(Date.now() - 180_000).toISOString(),
+            occurred_at: "2026-12-14T23:57:00Z",
+            ...(olderServer
+              ? {}
+              : {
+                  actor_member_id: PERSON_SPOUSE.id,
+                  target_name: "2026년 11월 자산",
+                  target_path: "/assets?tab=monthly&month=2026-11",
+                  related_count: 0,
+                }),
           },
         ],
       });
@@ -563,7 +657,7 @@ export async function mockV2Api(page: Page) {
             to_basis_month: "2026-12",
             delta_krw: "10000000",
             net_assets_delta_krw: "10000000",
-            status: "changed",
+            status: "common",
           },
         ],
       });

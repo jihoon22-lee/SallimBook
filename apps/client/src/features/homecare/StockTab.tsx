@@ -8,7 +8,7 @@ import { useWriteMutation } from "../../shared/useWriteMutation";
 import { invalidateHomecare } from "../../shared/invalidations";
 import { todaySeoul } from "../../shared/format";
 import { PageSkeleton, ErrorBanner, EmptyState, Badge } from "../../shared/Skeleton";
-import { Plus, Package, Pencil, Trash2 } from "lucide-react";
+import { Plus, Pencil, Trash2 } from "lucide-react";
 import { BottomSheet } from "../../shared/BottomSheet";
 
 export function StockTab({ focusId }: { focusId: string | null }) {
@@ -99,11 +99,7 @@ export function StockTab({ focusId }: { focusId: string | null }) {
   return (
     <div className="space-y-4">
       <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={() => setCreateOpen(true)}
-          className="sb-btn-primary !min-h-10 text-xs"
-        >
+        <button type="button" onClick={() => setCreateOpen(true)} className="sb-btn-primary">
           <Plus className="h-4 w-4" />
           소모품 추가
         </button>
@@ -111,7 +107,6 @@ export function StockTab({ focusId }: { focusId: string | null }) {
 
       {items.length === 0 ? (
         <EmptyState
-          icon={<Package className="h-6 w-6" />}
           title="등록된 소모품이 없어요"
           description="정수기 필터, 공기청정기 필터, 세제 등 자주 쓰는 소모품 재고를 관리해 보세요."
         />
@@ -144,7 +139,7 @@ export function StockTab({ focusId }: { focusId: string | null }) {
                   type="button"
                   disabled={restockMutation.disabled || item.stock_quantity <= 0}
                   onClick={() => restockMutation.mutate({ item, delta: -1 })}
-                  className="sb-btn-secondary !min-h-8 !px-2.5 text-xs"
+                  className="sb-btn-secondary sb-btn-sm"
                 >
                   -1
                 </button>
@@ -152,7 +147,7 @@ export function StockTab({ focusId }: { focusId: string | null }) {
                   type="button"
                   disabled={restockMutation.disabled}
                   onClick={() => restockMutation.mutate({ item, delta: 1 })}
-                  className="sb-btn-primary !min-h-8 !px-3 text-xs"
+                  className="sb-btn-primary sb-btn-sm"
                 >
                   +1 입고
                 </button>
@@ -188,10 +183,7 @@ export function StockTab({ focusId }: { focusId: string | null }) {
           className="space-y-4"
         >
           <div className="space-y-1">
-            <label
-              htmlFor="con-name"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="con-name" className="sb-label">
               소모품 이름 *
             </label>
             <input
@@ -205,10 +197,7 @@ export function StockTab({ focusId }: { focusId: string | null }) {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label
-                htmlFor="con-unit"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="con-unit" className="sb-label">
                 단위
               </label>
               <input
@@ -221,10 +210,7 @@ export function StockTab({ focusId }: { focusId: string | null }) {
               />
             </div>
             <div className="space-y-1">
-              <label
-                htmlFor="con-thr"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="con-thr" className="sb-label">
                 부족 알림 기준
               </label>
               <input
@@ -329,7 +315,7 @@ function EditConsumableSheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label htmlFor="econ-name" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="econ-name" className="sb-label">
             소모품 이름 *
           </label>
           <input
@@ -342,10 +328,7 @@ function EditConsumableSheet({
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label
-              htmlFor="econ-unit"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="econ-unit" className="sb-label">
               단위
             </label>
             <input
@@ -357,10 +340,7 @@ function EditConsumableSheet({
             />
           </div>
           <div className="space-y-1">
-            <label
-              htmlFor="econ-thr"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="econ-thr" className="sb-label">
               부족 알림 기준
             </label>
             <input
@@ -379,7 +359,7 @@ function EditConsumableSheet({
               type="button"
               disabled={deleteMutation.disabled}
               onClick={() => deleteMutation.mutate()}
-              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              className="sb-btn-danger sb-btn-sm"
             >
               정말 삭제
             </button>
@@ -387,7 +367,7 @@ function EditConsumableSheet({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> 삭제
             </button>

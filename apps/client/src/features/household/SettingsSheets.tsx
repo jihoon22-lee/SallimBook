@@ -65,7 +65,7 @@ export function ChangePasswordSheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label htmlFor="pw-cur" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="pw-cur" className="sb-label">
             현재 비밀번호 *
           </label>
           <input
@@ -79,7 +79,7 @@ export function ChangePasswordSheet({
           />
         </div>
         <div className="space-y-1">
-          <label htmlFor="pw-new" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="pw-new" className="sb-label">
             새 비밀번호 (15자 이상) *
           </label>
           <input
@@ -94,7 +94,7 @@ export function ChangePasswordSheet({
           />
         </div>
         <div className="space-y-1">
-          <label htmlFor="pw-cf" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="pw-cf" className="sb-label">
             새 비밀번호 확인 *
           </label>
           <input
@@ -167,7 +167,7 @@ export function RevokeOtherDevicesSheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label htmlFor="rod-pw" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="rod-pw" className="sb-label">
             계정 비밀번호 확인 *
           </label>
           <input
@@ -248,7 +248,7 @@ export function EditPersonSheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label htmlFor="efp-name" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="efp-name" className="sb-label">
             이름 (표시명) *
           </label>
           <input
@@ -260,7 +260,7 @@ export function EditPersonSheet({
           />
         </div>
         <div className="space-y-1">
-          <label htmlFor="efp-rel" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="efp-rel" className="sb-label">
             관계
           </label>
           <select
@@ -280,7 +280,7 @@ export function EditPersonSheet({
               type="button"
               disabled={mutation.disabled}
               onClick={() => mutation.mutate(false)}
-              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              className="sb-btn-danger sb-btn-sm"
             >
               비활성화 확인
             </button>
@@ -288,7 +288,7 @@ export function EditPersonSheet({
             <button
               type="button"
               onClick={() => setConfirmRemove(true)}
-              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> 비활성화
             </button>

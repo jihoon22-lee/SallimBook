@@ -8,7 +8,7 @@ import { useWriteMutation } from "../../shared/useWriteMutation";
 import { todaySeoul, formatDateKo } from "../../shared/format";
 import { invalidateHomecare } from "../../shared/invalidations";
 import { PageSkeleton, ErrorBanner, EmptyState, Badge } from "../../shared/Skeleton";
-import { Plus, Wrench, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { Plus, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { BottomSheet } from "../../shared/BottomSheet";
 
 export function DueReplacementsTab() {
@@ -107,11 +107,7 @@ export function DueReplacementsTab() {
   return (
     <div className="space-y-4">
       <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={() => setLinkOpen(true)}
-          className="sb-btn-primary !min-h-10 text-xs"
-        >
+        <button type="button" onClick={() => setLinkOpen(true)} className="sb-btn-primary">
           <Plus className="h-4 w-4" />
           교체 주기 연결
         </button>
@@ -119,7 +115,6 @@ export function DueReplacementsTab() {
 
       {items.length === 0 ? (
         <EmptyState
-          icon={<Wrench className="h-6 w-6" />}
           title="연결된 가전 교체 주기가 없어요"
           description="가전과 소모품을 연결해 두면 교체 시기에 맞춰 원탭으로 관리할 수 있어요."
         />
@@ -165,7 +160,7 @@ export function DueReplacementsTab() {
                   item.stock_quantity < (item.quantity_per_replacement ?? 1)
                 }
                 onClick={() => replaceMutation.mutate(item)}
-                className="sb-btn-primary !min-h-10 w-full text-xs"
+                className="sb-btn-primary w-full"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 {item.stock_quantity < (item.quantity_per_replacement ?? 1)
@@ -273,7 +268,7 @@ function LinkApplianceConsumableSheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label htmlFor="lk-app" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="lk-app" className="sb-label">
             가전 선택
           </label>
           <select
@@ -291,7 +286,7 @@ function LinkApplianceConsumableSheet({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="lk-con" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="lk-con" className="sb-label">
             소모품 선택
           </label>
           <select
@@ -310,7 +305,7 @@ function LinkApplianceConsumableSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="lk-cnt" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="lk-cnt" className="sb-label">
               교체 주기 숫자
             </label>
             <input
@@ -325,7 +320,7 @@ function LinkApplianceConsumableSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="lk-unit" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="lk-unit" className="sb-label">
               단위
             </label>
             <select
@@ -442,7 +437,7 @@ function EditLinkSheet({
       >
         <div className="grid grid-cols-3 gap-2.5">
           <div className="space-y-1">
-            <label htmlFor="elk-cnt" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="elk-cnt" className="sb-label">
               주기 숫자
             </label>
             <input
@@ -457,10 +452,7 @@ function EditLinkSheet({
             />
           </div>
           <div className="space-y-1">
-            <label
-              htmlFor="elk-unit"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="elk-unit" className="sb-label">
               단위
             </label>
             <select
@@ -475,7 +467,7 @@ function EditLinkSheet({
             </select>
           </div>
           <div className="space-y-1">
-            <label htmlFor="elk-qty" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="elk-qty" className="sb-label">
               1회 수량
             </label>
             <input
@@ -495,7 +487,7 @@ function EditLinkSheet({
               type="button"
               disabled={deleteMutation.disabled}
               onClick={() => deleteMutation.mutate()}
-              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              className="sb-btn-danger sb-btn-sm"
             >
               정말 삭제
             </button>
@@ -503,7 +495,7 @@ function EditLinkSheet({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> 삭제
             </button>

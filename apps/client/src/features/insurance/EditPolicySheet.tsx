@@ -125,7 +125,7 @@ export function EditPolicySheet({
         className="space-y-4"
       >
         <div className="space-y-1">
-          <label htmlFor="eip-num" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eip-num" className="sb-label">
             증권번호{" "}
             {policy.has_number ? "(새 번호 입력 시 교체 · 암호화)" : "(추가 · 서버 암호화 저장)"}
           </label>
@@ -159,7 +159,7 @@ export function EditPolicySheet({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="eip-co" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eip-co" className="sb-label">
             보험사 *
           </label>
           <input
@@ -173,7 +173,7 @@ export function EditPolicySheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="eip-who" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="eip-who" className="sb-label">
               피보험자
             </label>
             <OwnerSelect
@@ -185,10 +185,7 @@ export function EditPolicySheet({
             />
           </div>
           <div className="space-y-1">
-            <label
-              htmlFor="eip-holder"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eip-holder" className="sb-label">
               계약자
             </label>
             <OwnerSelect
@@ -202,7 +199,7 @@ export function EditPolicySheet({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="eip-name" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eip-name" className="sb-label">
             상품명 *
           </label>
           <input
@@ -216,10 +213,7 @@ export function EditPolicySheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label
-              htmlFor="eip-start"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eip-start" className="sb-label">
               보장 시작일
             </label>
             <input
@@ -231,7 +225,7 @@ export function EditPolicySheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="eip-end" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="eip-end" className="sb-label">
               보장 종료일 (선택)
             </label>
             <input
@@ -274,7 +268,7 @@ export function EditPolicySheet({
           </p>
         </fieldset>
         <div className="space-y-1">
-          <label htmlFor="eip-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eip-note" className="sb-label">
             메모 (선택)
           </label>
           <input
@@ -291,7 +285,7 @@ export function EditPolicySheet({
               type="button"
               disabled={deleteMutation.disabled}
               onClick={() => deleteMutation.mutate()}
-              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              className="sb-btn-danger sb-btn-sm"
             >
               정말 삭제
             </button>
@@ -299,7 +293,7 @@ export function EditPolicySheet({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> 삭제
             </button>

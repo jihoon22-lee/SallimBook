@@ -1,28 +1,50 @@
+import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { components } from "@sallimbook/api-client";
+import { apiCall, apiClient, errorMessageKo, newIdempotencyKey } from "../../platform/api";
 import {
-  type OwnerFilterValue,
-  useHouseholdPeople,
+  currentMonthSeoul,
+  formatKrw,
+  formatKrwPlain,
+  formatMonthShortKo,
+  sanitizeKrwInput,
+  shiftMonth,
+} from "../../shared/format";
+import { heldInMonth, ownedKrw } from "../../shared/household";
+import { invalidateFinancial } from "../../shared/invalidations";
+import { useMonth } from "../../shared/MonthContext";
+import { overviewOptions } from "../../shared/overviewQuery";
+import {
   ownerMatches,
   personLabel,
+  useHouseholdPeople,
+  type OwnerFilterValue,
 } from "../../shared/OwnerFilterBar";
-import { useQueryClient, useQuery } from "@tanstack/react-query";
+import { allAssetsOptions, assetMonthOptions } from "../../shared/queries";
+import { EmptyState, ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
 import { useToast } from "../../shared/ToastProvider";
-import {
-  shiftMonth,
-  sanitizeKrwInput,
-  formatMonthKo,
-  formatKrw,
-  formatKrwInputDisplay,
-} from "../../shared/format";
-import { useState, useEffect, useMemo } from "react";
-import { allPages } from "../../shared/pages";
-import { apiCall, apiClient, newIdempotencyKey, errorMessageKo } from "../../platform/api";
-import { heldInMonth, ownedKrw } from "../../shared/household";
+import { MoneyInput, Section, SectionColumns } from "../../shared/ui";
 import { useWriteMutation } from "../../shared/useWriteMutation";
-import { type components } from "@sallimbook/api-client";
-import { invalidateFinancial } from "../../shared/invalidations";
-import { PageSkeleton, ErrorBanner, Badge, EmptyState } from "../../shared/Skeleton";
-import { Unlock, Wallet, Check, Lock } from "lucide-react";
+import { byGroup, formatShare, holdingGroup, type HoldingGroup } from "./holdings";
 
+type BatchItem = components["schemas"]["MonthBatchValueItem"];
+
+interface AmountRow {
+  assetId: string;
+  name: string;
+  owner: string;
+  liability: boolean;
+  included: boolean;
+  basis: "whole" | "owned";
+  share: string;
+  group: HoldingGroup;
+  /** Entered for this month. */
+  saved: string | null;
+  /** The latest amount entered before this month. */
+  last: { krw: string; month: string } | null;
+}
+
+/** One month's amounts for everything held, starting from what was written last. */
 export function MonthlyBatchSection({
   month,
   ownerFilter,
@@ -32,218 +54,153 @@ export function MonthlyBatchSection({
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { resetMonth } = useMonth();
   const { data: people } = useHouseholdPeople();
-  const prevMonth = shiftMonth(month, -1);
+  const current = currentMonthSeoul();
+  const monthName = formatMonthShortKo(month, current);
 
-  const [draftValues, setDraftValues] = useState<Record<string, string>>({});
-  const [verifiedCarried, setVerifiedCarried] = useState<Record<string, boolean>>({});
-
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [kept, setKept] = useState<Record<string, boolean>>({});
+  // The revision the edits started from. Undefined while nothing is being edited.
   const [editBase, setEditBase] = useState<
     { revision_id: string; version: number } | null | undefined
   >(undefined);
-  // Reset local edits when switching month
-  useEffect(() => {
-    setEditBase(undefined);
-    setDraftValues({});
-    setVerifiedCarried({});
-  }, [month]);
 
-  const monthQuery = useQuery({
-    queryKey: ["asset-month", month],
-    queryFn: async () => {
-      try {
-        return await allPages((cursor) =>
-          apiCall(() =>
-            apiClient.GET("/api/v1/asset-months/{month}", {
-              params: { path: { month }, query: { cursor, limit: 200 } },
-            }),
-          ),
-        );
-      } catch (err) {
-        const apiErr = err as { code?: string; status?: number };
-        if (apiErr.status === 404 || apiErr.code === "MONTH_NOT_FOUND") {
-          return null;
-        }
-        throw err;
-      }
-    },
-  });
+  const monthQuery = useQuery(assetMonthOptions(month));
+  const assetsQuery = useQuery(allAssetsOptions);
+  const before = useQuery(overviewOptions(shiftMonth(month, -1)));
+  const now = useQuery(overviewOptions(month));
 
-  const prevMonthQuery = useQuery({
-    queryKey: ["asset-month", prevMonth],
-    queryFn: async () => {
-      try {
-        return await allPages((cursor) =>
-          apiCall(() =>
-            apiClient.GET("/api/v1/asset-months/{month}", {
-              params: { path: { month: prevMonth }, query: { cursor, limit: 200 } },
-            }),
-          ),
-        );
-      } catch (error) {
-        if ((error as { status?: number }).status === 404) return null;
-        throw error;
-      }
-    },
-  });
-
-  const assetsQuery = useQuery({
-    queryKey: ["assets", "worksheet"],
-    queryFn: () =>
-      allPages((cursor) =>
-        apiCall(() =>
-          apiClient.GET("/api/v1/assets", {
-            params: { query: { cursor, status: "all", limit: 200 } },
-          }),
-        ),
-      ),
-  });
-
-  const prevByAssetId = useMemo(() => {
-    const map = new Map<string, string>();
-    const bases = new Map(assetsQuery.data?.items.map((a) => [a.id, a.amount_basis]));
-    for (const v of prevMonthQuery.data?.values ?? []) {
-      if (
-        v.amount_basis !== bases.get(v.asset_id) ||
-        v.verification_state === "carried_unconfirmed"
-      )
-        continue;
-      if (v.input_amount_krw !== null && v.input_amount_krw !== undefined) {
-        map.set(v.asset_id, v.input_amount_krw);
-      }
-    }
-    return map;
-  }, [prevMonthQuery.data, assetsQuery.data]);
-
+  const record = monthQuery.data;
+  const values = useMemo(
+    () => new Map((record?.values ?? []).map((value) => [value.asset_id, value])),
+    [record],
+  );
   const rows = useMemo(() => {
-    const monthVals = new Map((monthQuery.data?.values ?? []).map((v) => [v.asset_id, v]));
-    const activeAssets = assetsQuery.data?.items ?? [];
-    const list = activeAssets
-      .filter((a) => heldInMonth(a, month))
-      .filter((a) => ownerMatches(ownerFilter, a.owner_member_id, a.ownership_kind))
-      .map((a) => {
-        const mv = monthVals.get(a.id);
+    const previous = new Map((before.data?.holdings.items ?? []).map((i) => [i.asset_id, i]));
+    const present = new Map((now.data?.holdings.items ?? []).map((i) => [i.asset_id, i]));
+    return (assetsQuery.data?.items ?? [])
+      .filter((asset) => heldInMonth(asset, month))
+      .map((asset): AmountRow => {
+        const value = values.get(asset.id);
+        const last = previous.get(asset.id);
         return {
-          assetId: a.id,
-          name: a.name,
-          kind: a.kind,
-          category: a.category,
-          ownerId: a.owner_member_id,
-          ownershipKind: a.ownership_kind,
-          inclusionStatus: a.inclusion_status,
-          basis: a.amount_basis,
-          share: a.household_share,
-          savedAmount: mv?.amount_basis === a.amount_basis ? mv.input_amount_krw : null,
-          prevAmount: prevByAssetId.get(a.id) ?? null,
-          verificationState: mv?.verification_state ?? "missing",
+          assetId: asset.id,
+          name: asset.name,
+          owner: personLabel(people, asset.owner_member_id, asset.ownership_kind),
+          liability: asset.kind === "liability",
+          included: asset.inclusion_status === "included",
+          basis: asset.amount_basis,
+          share: asset.household_share,
+          group: holdingGroup(present.get(asset.id) ?? last ?? asset),
+          saved:
+            value?.verification_state === "verified" && value.amount_basis === asset.amount_basis
+              ? value.input_amount_krw
+              : null,
+          // An amount entered on another basis cannot stand in for this one.
+          last:
+            last?.input_amount_krw && last.basis_month && last.amount_basis === asset.amount_basis
+              ? { krw: last.input_amount_krw, month: last.basis_month }
+              : null,
         };
       });
-    return list;
-  }, [month, monthQuery.data, assetsQuery.data, ownerFilter, prevByAssetId]);
+  }, [assetsQuery.data, before.data, now.data, month, people, values]);
 
-  const isConfirmed = monthQuery.data?.state === "confirmed";
-  const dirtyCount = Object.keys(draftValues).length;
-  const savedValues = useMemo(
-    () => new Map((monthQuery.data?.values ?? []).map((v) => [v.asset_id, v])),
-    [monthQuery.data],
-  );
-
-  const beginEditing = () =>
-    setEditBase((prev) => (prev === undefined ? (monthQuery.data ?? null) : prev));
+  const isConfirmed = record?.state === "confirmed";
+  const changes = Object.keys(draft).length;
   const stale =
     editBase !== undefined &&
-    (editBase?.revision_id !== monthQuery.data?.revision_id ||
-      editBase?.version !== monthQuery.data?.version);
-  const currentBase = editBase === undefined ? monthQuery.data : editBase;
+    (editBase?.revision_id !== record?.revision_id || editBase?.version !== record?.version);
+  const base = editBase === undefined ? record : editBase;
+
+  const discard = () => {
+    setEditBase(undefined);
+    setDraft({});
+    setKept({});
+  };
+  const edit = (next: Record<string, string>, keeps: boolean) => {
+    setEditBase((prev) => (prev === undefined ? (record ?? null) : prev));
+    setDraft((prev) => ({ ...prev, ...next }));
+    setKept((prev) => ({
+      ...prev,
+      ...Object.fromEntries(Object.keys(next).map((id) => [id, keeps])),
+    }));
+  };
+  const dropDraft = (assetId: string) => {
+    const { [assetId]: _dropped, ...rest } = draft;
+    setDraft(rest);
+    if (Object.keys(rest).length === 0) discard();
+  };
+
   const batchMutation = useWriteMutation({
     mutationFn: async (confirmAfter: boolean) => {
-      const items: components["schemas"]["MonthBatchValueItem"][] = [];
-      for (const [assetId, raw] of Object.entries(draftValues)) {
-        const clean = sanitizeKrwInput(raw);
-        const saved = savedValues.get(assetId);
-        if (
-          verifiedCarried[assetId] &&
-          saved?.verification_state === "carried_unconfirmed" &&
-          saved.input_amount_krw === clean
-        ) {
-          items.push({ asset_id: assetId, verify_carried: true });
-        } else {
-          // An explicitly cleared field must stay empty even if the server can carry the prior month.
-          items.push({ asset_id: assetId, input_amount_krw: clean || null, verify_carried: false });
-        }
-      }
-      if (items.length === 0 && !confirmAfter) throw new Error("변경할 금액을 입력해 주세요.");
-      if (items.length === 0 && confirmAfter) {
-        let revId = currentBase?.revision_id;
-        let revVersion = currentBase?.version;
-        if (!revId || revVersion === undefined) {
-          const created = await apiCall(() =>
-            apiClient.POST("/api/v1/asset-months/{month}/draft", {
-              params: {
-                path: { month },
-                header: { "Idempotency-Key": newIdempotencyKey() },
-              },
-              body: { copy_previous: false },
-            }),
-          );
-          revId = created.revision_id;
-          revVersion = created.version;
-        }
-        await apiCall(() =>
-          apiClient.POST("/api/v1/asset-months/{month}/confirm", {
+      const items = Object.entries(draft).map(([assetId, raw]): BatchItem => {
+        const amount = sanitizeKrwInput(raw);
+        const value = values.get(assetId);
+        return kept[assetId] &&
+          value?.verification_state === "carried_unconfirmed" &&
+          value.input_amount_krw === amount
+          ? { asset_id: assetId, verify_carried: true }
+          : // A cleared field must stay empty even if the server could carry the last amount.
+            { asset_id: assetId, input_amount_krw: amount || null, verify_carried: false };
+      });
+      if (items.length > 0) {
+        return apiCall(() =>
+          apiClient.PUT("/api/v1/asset-months/{month}/batch-values", {
             params: {
               path: { month },
               header: {
-                "If-Match": `"${revVersion}"`,
+                ...(base ? { "If-Match": `"${base.version}"` } : {}),
                 "Idempotency-Key": newIdempotencyKey(),
               },
             },
-            body: {
-              revision_id: revId,
-              acknowledge_non_month_end_dates: true,
-              acknowledge_scope_change: true,
-            },
+            body: { revision_id: base?.revision_id, items, confirm: confirmAfter },
           }),
         );
-        return { state: "confirmed" as const, totals: null };
       }
-      return apiCall(() =>
-        apiClient.PUT("/api/v1/asset-months/{month}/batch-values", {
+      const revision =
+        base ??
+        (await apiCall(() =>
+          apiClient.POST("/api/v1/asset-months/{month}/draft", {
+            params: { path: { month }, header: { "Idempotency-Key": newIdempotencyKey() } },
+            body: { copy_previous: false },
+          }),
+        ));
+      await apiCall(() =>
+        apiClient.POST("/api/v1/asset-months/{month}/confirm", {
           params: {
             path: { month },
             header: {
-              ...(currentBase ? { "If-Match": `"${currentBase.version}"` } : {}),
+              "If-Match": `"${revision.version}"`,
               "Idempotency-Key": newIdempotencyKey(),
             },
           },
           body: {
-            revision_id: currentBase?.revision_id,
-            items,
-            confirm: confirmAfter,
+            revision_id: revision.revision_id,
+            acknowledge_non_month_end_dates: true,
+            acknowledge_scope_change: true,
           },
         }),
       );
+      return { state: "confirmed" as const, totals: null };
     },
     onSuccess: async (saved, confirmAfter) => {
-      // Do not reopen the editor against the pre-save revision. It can be null
-      // while the first draft is being created and cause a false spouse conflict.
-      const queryKey = ["asset-month", month];
-      if ("values" in saved && !saved.next_cursor) {
-        qc.setQueryData(queryKey, saved);
-      }
+      // Show the saved revision before editing resumes. The one loaded earlier would look like
+      // a change by the other person.
+      const queryKey = assetMonthOptions(month).queryKey;
+      if ("values" in saved && !saved.next_cursor) qc.setQueryData(queryKey, saved);
       void invalidateFinancial(qc);
       await qc.invalidateQueries({ queryKey });
-      setEditBase(undefined);
-      setDraftValues({});
-      setVerifiedCarried({});
+      discard();
+      const open = (saved.totals?.missing_count ?? 0) + (saved.totals?.carried_count ?? 0);
       toast(
-        confirmAfter
-          ? saved.state === "confirmed"
-            ? `${formatMonthKo(month)}을 마감 저장했어요.`
-            : `작성본을 저장했어요. 미입력 ${saved.totals?.missing_count ?? 0}건, 미확인 ${saved.totals?.carried_count ?? 0}건을 확인하면 마감할 수 있어요.`
-          : isConfirmed
-            ? "마감을 다시 열고 정정한 작성본을 저장했어요."
-            : "변경사항을 일괄 저장했어요.",
+        !confirmAfter
+          ? isConfirmed
+            ? `마감을 열고 ${monthName} 금액을 저장했어요.`
+            : `${monthName} 금액을 저장했어요.`
+          : saved.state === "confirmed"
+            ? `${monthName}을 마감했어요.`
+            : `금액을 저장했어요. 아직 적지 않은 ${open}개를 채우면 마감할 수 있어요.`,
       );
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
@@ -251,285 +208,299 @@ export function MonthlyBatchSection({
 
   const reopenMutation = useWriteMutation({
     mutationFn: async () => {
-      const m = monthQuery.data;
-      if (!m) return;
-      return apiCall(() =>
+      if (!record) return;
+      await apiCall(() =>
         apiClient.POST("/api/v1/asset-months/{month}/reopen", {
           params: {
             path: { month },
-            header: { "If-Match": `"${m.version}"`, "Idempotency-Key": newIdempotencyKey() },
+            header: {
+              "If-Match": `"${record.version}"`,
+              "Idempotency-Key": newIdempotencyKey(),
+            },
           },
-          body: { revision_id: m.revision_id, reason: "월말 잔액 수정" },
+          body: { revision_id: record.revision_id, reason: "월말 금액 수정" },
         }),
       );
     },
     onSuccess: () => {
       void invalidateFinancial(qc, [["asset-month", month]]);
-      toast("마감을 열었어요. 이제 금액을 수정할 수 있어요.");
+      toast(`${monthName} 마감을 열었어요.`);
     },
     onError: (err) => toast({ message: errorMessageKo(err), tone: "error" }),
   });
 
-  if (monthQuery.isLoading || assetsQuery.isLoading) return <PageSkeleton />;
-
-  if (monthQuery.isError || assetsQuery.isError)
+  if (month > current)
+    return (
+      <EmptyState
+        title={`${monthName}은 아직 시작하지 않았어요`}
+        action={
+          <button type="button" className="sb-btn-secondary" onClick={resetMonth}>
+            이번 달 보기
+          </button>
+        }
+      />
+    );
+  const failed = [monthQuery, assetsQuery, before].find((query) => query.isError && !query.data);
+  if (failed)
     return (
       <ErrorBanner
-        message={errorMessageKo(monthQuery.error ?? assetsQuery.error)}
+        message={errorMessageKo(failed.error)}
         onRetry={() => {
           void monthQuery.refetch();
           void assetsQuery.refetch();
+          void before.refetch();
         }}
       />
     );
-  let missing = 0,
-    unverified = 0;
-  // Live preview of net worth
-  let previewAssets = 0n;
-  let previewLiabilities = 0n;
-  for (const r of rows) {
-    if (r.inclusionStatus === "excluded") continue;
-    const effective = draftValues[r.assetId] ?? r.savedAmount;
-    if (effective !== undefined && effective !== null && effective !== "") {
-      if (draftValues[r.assetId] === undefined && r.verificationState === "carried_unconfirmed")
-        unverified++;
-      const amt = ownedKrw(effective, r.basis, r.share ?? "1");
-      if (r.kind === "liability") previewLiabilities += amt;
-      else previewAssets += amt;
-    } else missing++;
+  if (monthQuery.isPending || !assetsQuery.data || before.isPending) return <ListSkeleton />;
+
+  const assets = assetsQuery.data.items;
+  const shown = rows.filter((row) => {
+    const asset = assets.find((item) => item.id === row.assetId);
+    return asset && ownerMatches(ownerFilter, asset.owner_member_id, asset.ownership_kind);
+  });
+  if (shown.length === 0)
+    return (
+      <EmptyState
+        title={`${monthName}에 적을 항목이 없어요`}
+        description="보유 목록에서 계좌나 자산을 추가하면 여기에서 금액을 적을 수 있어요."
+      />
+    );
+
+  let net = 0n;
+  let fromLast = 0;
+  let unknown = 0;
+  for (const row of shown) {
+    if (!row.included) continue;
+    const typed = draft[row.assetId];
+    const amount = typed ?? row.saved ?? row.last?.krw ?? "";
+    if (amount === "") {
+      unknown++;
+      continue;
+    }
+    if (typed === undefined && row.saved === null) fromLast++;
+    const owned = ownedKrw(amount, row.basis, row.share);
+    net += row.liability ? -owned : owned;
   }
+  const keepable = shown.filter(
+    (row) => row.last && row.saved === null && draft[row.assetId] === undefined,
+  );
+  const busy = batchMutation.isPending || reopenMutation.isPending;
+  const status = isConfirmed
+    ? "마감한 달이에요. 고쳐서 저장하면 마감이 열려요."
+    : [
+        fromLast > 0 && `${fromLast}개는 지난번에 적은 금액으로 계산했어요.`,
+        unknown > 0 && `금액이 없는 ${unknown}개는 빼고 계산했어요.`,
+      ]
+        .filter(Boolean)
+        .join(" ") || "모두 적었어요.";
 
   return (
-    <div className="space-y-4">
-      <div className="sb-card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-bold text-[var(--text)]">
-              {formatMonthKo(month)} 잔액 일괄 입력
-            </h2>
-            <Badge tone={isConfirmed ? "positive" : "accent"}>
-              {isConfirmed ? "마감됨" : "작성 중"}
-            </Badge>
-          </div>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">
-            바뀐 항목만 숫자를 고치거나 &ldquo;전월 유지&rdquo;를 누르고 한 번에 저장하세요.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div className="text-right">
-            <p className="text-[11px] text-[var(--text-muted)]">실시간 예상 순자산</p>
-            <p className="text-lg font-extrabold text-[var(--text)] tabular-nums">
-              {formatKrw((previewAssets - previewLiabilities).toString())}
-            </p>
-          </div>
-          {isConfirmed && (
+    <div className="space-y-3.5" data-amount-sheet>
+      <Section title="예상 순자산" className="pb-4">
+        <p className="mt-1 text-2xl font-bold tracking-tight tabular-nums">{formatKrw(net)}</p>
+        <p className="mt-1 text-xs text-[var(--text-muted)]" role="status">
+          {status}
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {keepable.length > 0 && (
             <button
               type="button"
-              disabled={
-                reopenMutation.disabled || batchMutation.isPending || stale || dirtyCount > 0
+              className="sb-btn-secondary"
+              disabled={busy || stale}
+              onClick={() =>
+                edit(Object.fromEntries(keepable.map((row) => [row.assetId, row.last!.krw])), true)
               }
-              onClick={() => reopenMutation.mutate()}
-              className="sb-btn-secondary !min-h-9 text-xs"
             >
-              <Unlock className="h-3.5 w-3.5" />
+              모두 전월 유지
+            </button>
+          )}
+          {isConfirmed ? (
+            <button
+              type="button"
+              className="sb-btn-ghost"
+              disabled={reopenMutation.disabled || busy || stale || changes > 0}
+              onClick={() => reopenMutation.mutate()}
+            >
               마감 열기
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="sb-btn-ghost"
+              disabled={stale || batchMutation.disabled}
+              onClick={() => batchMutation.mutate(true)}
+            >
+              이 달 마감
             </button>
           )}
         </div>
-      </div>
+      </Section>
 
-      {prevMonthQuery.isError && (
-        <ErrorBanner
-          message="전월 기록을 불러오지 못했어요."
-          onRetry={() => void prevMonthQuery.refetch()}
-        />
-      )}
-      {(missing > 0 || unverified > 0) && (
-        <p className="text-sm text-[var(--warning)]" role="status">
-          임시 합계 · 미입력 {missing}건 · 전월값 미확인 {unverified}건
-        </p>
-      )}
       {stale && (
-        <section className="sb-card space-y-2 p-4 text-sm" role="alert">
-          <strong>다른 기기에서 이 달의 기록을 변경했어요.</strong>
-          {Object.entries(draftValues).map(([id, value]) => {
-            const latest = savedValues.get(id);
-            const name = latest?.name ?? assetsQuery.data?.items.find((a) => a.id === id)?.name;
-            return (
-              <div key={id} className="flex flex-wrap items-center justify-between gap-2">
-                <p>
-                  {name} · 최신 {formatKrw(latest?.input_amount_krw)} / 내 입력 {formatKrw(value)}
-                </p>
-                <button
-                  type="button"
-                  className="sb-btn-ghost text-xs"
-                  aria-label={name + " 최신값 사용"}
-                  onClick={() => {
-                    const remaining = { ...draftValues };
-                    delete remaining[id];
-                    setDraftValues(remaining);
-                    setVerifiedCarried((prev) => {
-                      const next = { ...prev };
-                      delete next[id];
-                      return next;
-                    });
-                    if (!Object.keys(remaining).length) setEditBase(undefined);
-                  }}
-                >
-                  이 항목만 최신값 사용
-                </button>
-              </div>
-            );
-          })}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className="sb-btn-secondary"
-              onClick={() => {
-                setEditBase(undefined);
-                setDraftValues({});
-                setVerifiedCarried({});
-              }}
-            >
-              최신값 사용
+        <section className="sb-section pb-4" role="alert">
+          <h2 className="sb-section-title">그사이 {monthName} 금액이 바뀌었어요</h2>
+          <ul className="sb-rows mt-1">
+            {Object.entries(draft).map(([assetId, typed]) => {
+              const name = rows.find((row) => row.assetId === assetId)?.name ?? "";
+              return (
+                <li key={assetId} className="sb-row">
+                  <div className="min-w-0 flex-1">
+                    <p className="sb-row-title">{name}</p>
+                    <p className="sb-row-sub">
+                      <span>최신 {formatKrw(values.get(assetId)?.input_amount_krw)}</span>
+                      <span>내 입력 {formatKrw(typed)}</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="sb-btn-ghost"
+                    aria-label={`${name} 최신값 사용`}
+                    onClick={() => dropDraft(assetId)}
+                  >
+                    최신값 사용
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" className="sb-btn-secondary" onClick={discard}>
+              모두 최신값 사용
             </button>
             <button
               type="button"
               className="sb-btn-secondary"
-              onClick={() => setEditBase(monthQuery.data ?? null)}
+              onClick={() => setEditBase(record ?? null)}
             >
               내 입력 유지 후 검토
             </button>
           </div>
         </section>
       )}
-      {rows.length === 0 ? (
-        <EmptyState
-          icon={<Wallet className="h-6 w-6" />}
-          title="업데이트할 자산·계좌가 없어요"
-          description="보유 목록 탭에서 계좌나 자산을 먼저 추가해 주세요."
-        />
-      ) : (
-        <div className="sb-card divide-y divide-[var(--border)]/70">
-          {rows.map((row) => {
-            const currentVal = draftValues[row.assetId] ?? row.savedAmount ?? "";
 
-            return (
-              <div
-                key={row.assetId}
-                className="flex flex-col gap-2.5 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="truncate text-sm font-bold text-[var(--text)]">
-                      {row.name}
-                    </span>
-                    <Badge tone={row.kind === "liability" ? "danger" : "neutral"}>
-                      {personLabel(people, row.ownerId, row.ownershipKind)}
-                    </Badge>
-                    {row.basis === "whole" && (
-                      <Badge tone="neutral">전체 평가액 × {row.share}</Badge>
-                    )}
-                    {row.verificationState === "carried_unconfirmed" &&
-                      draftValues[row.assetId] === undefined && (
-                        <Badge tone="warning">전월값 미확인</Badge>
-                      )}
-                    {row.inclusionStatus === "excluded" && <Badge tone="warning">별도</Badge>}
-                  </div>
-                  <p className="mt-0.5 text-xs text-[var(--text-muted)] tabular-nums">
-                    전월 ({prevMonth}):{" "}
-                    {row.prevAmount !== null ? formatKrw(row.prevAmount) : "기록 없음"}
-                  </p>
-                </div>
+      <SectionColumns>
+        {[
+          ...byGroup(
+            shown.filter((row) => row.included),
+            (row) => row.group,
+          ),
+          { id: "separate", label: "합계에서 뺀 항목", rows: shown.filter((r) => !r.included) },
+        ]
+          .filter((group) => group.rows.length > 0)
+          .map((group) => (
+            <Section key={group.id} title={group.label}>
+              <ul className="sb-rows" aria-label={group.label}>
+                {group.rows.map((row) => (
+                  <AmountLine
+                    key={row.assetId}
+                    row={row}
+                    current={current}
+                    typed={draft[row.assetId]}
+                    kept={kept[row.assetId] ?? false}
+                    disabled={busy}
+                    onChange={(raw) =>
+                      // Clearing a field that had no entry yet leaves nothing to save.
+                      raw === "" && row.saved === null
+                        ? dropDraft(row.assetId)
+                        : edit({ [row.assetId]: raw }, false)
+                    }
+                    onKeep={(krw) => edit({ [row.assetId]: krw }, true)}
+                  />
+                ))}
+              </ul>
+            </Section>
+          ))}
+      </SectionColumns>
 
-                <div className="flex items-center gap-2 sm:w-80">
-                  <div className="relative flex-1">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      disabled={batchMutation.isPending || reopenMutation.isPending}
-                      aria-label={`${row.name} 금액 (원)`}
-                      value={formatKrwInputDisplay(currentVal ?? "")}
-                      onChange={(e) => {
-                        const clean = sanitizeKrwInput(e.target.value);
-                        beginEditing();
-                        setDraftValues((prev) => ({ ...prev, [row.assetId]: clean }));
-                        setVerifiedCarried((prev) => {
-                          if (!prev[row.assetId]) return prev;
-                          const next = { ...prev };
-                          delete next[row.assetId];
-                          return next;
-                        });
-                      }}
-                      placeholder="금액 입력"
-                      className="sb-input pr-8 text-right font-semibold tabular-nums"
-                    />
-                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--text-muted)]">
-                      원
-                    </span>
-                  </div>
-
-                  {row.prevAmount !== null && (
-                    <button
-                      type="button"
-                      disabled={batchMutation.isPending || reopenMutation.isPending}
-                      onClick={() => {
-                        beginEditing();
-                        setDraftValues((prev) => ({ ...prev, [row.assetId]: row.prevAmount! }));
-                        setVerifiedCarried((prev) => ({ ...prev, [row.assetId]: true }));
-                      }}
-                      className={`shrink-0 rounded-xl border px-2.5 py-2 text-xs font-semibold transition-colors ${
-                        verifiedCarried[row.assetId]
-                          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
-                          : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
-                      }`}
-                    >
-                      전월 유지
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Sticky Save Action Bar */}
-      <div className="sticky bottom-20 z-20 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/95 p-3.5 shadow-lg backdrop-blur-md lg:bottom-4">
-        <span className="text-xs font-medium text-[var(--text-secondary)]">
-          {dirtyCount > 0
-            ? `${dirtyCount}건 변경됨`
-            : "수정할 금액을 입력하면 바로 저장할 수 있어요."}
-        </span>
-        <div className="flex items-center gap-2">
+      {changes > 0 && (
+        <div className="sb-savebar">
+          <button type="button" className="sb-btn-ghost" disabled={busy} onClick={discard}>
+            되돌리기
+          </button>
           <button
             type="button"
-            disabled={
-              stale || reopenMutation.isPending || batchMutation.disabled || dirtyCount === 0
-            }
+            className="sb-btn-primary sb-btn-lg flex-1"
+            disabled={stale || batchMutation.disabled || reopenMutation.isPending}
             onClick={() => batchMutation.mutate(false)}
-            className="sb-btn-primary !min-h-10 text-xs"
           >
-            <Check className="h-4 w-4" />
             {batchMutation.isPending
               ? "저장 중..."
               : isConfirmed
-                ? "마감 열고 정정 저장"
-                : "변경사항 일괄 저장"}
+                ? `마감 열고 ${changes}건 저장`
+                : `${changes}건 저장`}
           </button>
-          {!isConfirmed && (
-            <button
-              type="button"
-              disabled={stale || batchMutation.disabled}
-              onClick={() => batchMutation.mutate(true)}
-              className="sb-btn-secondary !min-h-10 text-xs"
-            >
-              <Lock className="h-3.5 w-3.5" />이 달 마감
-            </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AmountLine({
+  row,
+  current,
+  typed,
+  kept,
+  disabled,
+  onChange,
+  onKeep,
+}: {
+  row: AmountRow;
+  current: string;
+  typed: string | undefined;
+  kept: boolean;
+  disabled: boolean;
+  onChange: (raw: string) => void;
+  onKeep: (krw: string) => void;
+}) {
+  const { last } = row;
+  return (
+    <li className="sb-row max-[359px]:flex-wrap">
+      <div className="min-w-0 flex-1 max-[359px]:basis-full">
+        <p className="sb-row-title">{row.name}</p>
+        <div className="sb-row-sub">
+          {last ? (
+            <>
+              <span className="tabular-nums">
+                {formatMonthShortKo(last.month, current)} {formatKrwPlain(last.krw)}
+              </span>
+              {!kept && typed === undefined && row.saved === null && (
+                <button
+                  type="button"
+                  className="sb-inline-btn"
+                  disabled={disabled}
+                  aria-label={`${row.name} ${formatMonthShortKo(last.month, current)} 금액 유지`}
+                  onClick={() => onKeep(last.krw)}
+                >
+                  유지
+                </button>
+              )}
+            </>
+          ) : (
+            <span>{row.owner}</span>
+          )}
+          {row.basis === "whole" && row.share !== "1" && (
+            <span>전체 평가액, 우리 지분 {formatShare(row.share)}</span>
           )}
         </div>
       </div>
-    </div>
+      <MoneyInput
+        className="w-44 shrink-0 max-[359px]:w-full"
+        label={`${row.name} 금액 (원)`}
+        value={typed ?? row.saved ?? ""}
+        disabled={disabled}
+        onChange={onChange}
+        onEnter={focusNextAmount}
+      />
+    </li>
   );
+}
+
+function focusNextAmount(input: HTMLInputElement) {
+  const inputs = Array.from(
+    input.closest("[data-amount-sheet]")?.querySelectorAll<HTMLInputElement>("li input") ?? [],
+  );
+  const next = inputs[inputs.indexOf(input) + 1];
+  if (next) next.focus();
+  else input.blur();
 }
