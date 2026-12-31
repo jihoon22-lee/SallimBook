@@ -83,7 +83,7 @@ export function CreateClaimSheet({
           className="space-y-4"
         >
           <div className="space-y-1">
-            <label htmlFor="cl-pol" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="cl-pol" className="sb-label">
               청구할 보험 계약 *
             </label>
             <select
@@ -101,9 +101,7 @@ export function CreateClaimSheet({
           </div>
 
           <div className="space-y-1.5">
-            <p className="text-xs font-semibold text-[var(--text-secondary)]">
-              포함할 영수증 선택 (청구액 자동 합산)
-            </p>
+            <p className="sb-label">포함할 영수증 선택 (청구액 자동 합산)</p>
             <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--border)] p-2">
               {expenses.length === 0 ? (
                 <p className="py-2 text-center text-xs text-[var(--text-muted)]">
@@ -143,7 +141,7 @@ export function CreateClaimSheet({
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="cl-date" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="cl-date" className="sb-label">
               청구일
             </label>
             <input
@@ -237,7 +235,7 @@ export function EditClaimSheet({
       >
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="ec-st" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ec-st" className="sb-label">
               청구 상태
             </label>
             <select
@@ -256,7 +254,7 @@ export function EditClaimSheet({
             </select>
           </div>
           <div className="space-y-1">
-            <label htmlFor="ec-dt" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ec-dt" className="sb-label">
               청구일
             </label>
             <input
@@ -271,7 +269,7 @@ export function EditClaimSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="ec-req" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ec-req" className="sb-label">
               청구 금액 (원)
             </label>
             <input
@@ -283,7 +281,7 @@ export function EditClaimSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="ec-dec" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ec-dec" className="sb-label">
               결정 금액 (원)
             </label>
             <input
@@ -297,7 +295,7 @@ export function EditClaimSheet({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="ec-ref" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="ec-ref" className="sb-label">
             접수 번호 (선택)
           </label>
           <input
@@ -309,7 +307,7 @@ export function EditClaimSheet({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="ec-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="ec-note" className="sb-label">
             심사·결정 메모 (선택)
           </label>
           <input

@@ -173,10 +173,12 @@ async function balances() {
   await goto("/assets?tab=monthly");
   const amount = page.getByLabel("합성 주택 금액 (원)");
   await amount.fill(house.inputs.valuation_krw);
-  await expect(page.getByText("실시간 예상 순자산").locator("..")).toContainText("300,000,000원");
+  await expect(page.locator("section", { hasText: "예상 순자산" }).first()).toContainText(
+    "300,000,000원",
+  );
   const first = await (await save("이 달 마감", "/batch-values")).json();
   expect(first.state).toBe("draft");
-  await visible(/작성본을 저장했어요.*미입력 1건/);
+  await visible(/아직 적지 않은 1개를 채우면 마감할 수 있어요/);
   stage = "draft conflict";
   await amount.fill(house.inputs.valuation_krw);
   await page.getByLabel("합성 대출 금액 (원)").fill("0");
@@ -191,7 +193,8 @@ async function balances() {
   });
   expect(reply.status).toBe(200);
   await save("이 달 마감", "/batch-values", 409);
-  await visible(/최신 400,000,000원.*내 입력 600,000,000원/);
+  await visible("최신 400,000,000원");
+  await visible("내 입력 600,000,000원");
   await button("합성 대출 최신값 사용").click();
   await expect(amount).toHaveValue("600,000,000");
   await expect(page.getByLabel("합성 대출 금액 (원)")).toHaveValue("");
@@ -203,12 +206,13 @@ async function balances() {
   expect(second.totals.net_assets_krw).toBe(house.expected.household_total_krw);
   stage = "new asset does not reopen a confirmed month";
   await goto("/assets");
-  await button("부동산·대출·기타 자산 추가").click();
+  await button("계좌나 자산 추가").click();
+  await button("부동산, 보증금, 대출").click();
   await page.locator("#ast-name").fill("마감 후 합성 자산");
   await page.locator("#ast-bal").fill("777");
   const start = trace.length;
   await save("저장", "/assets", 201);
-  await visible(/마감된 달의 잔액은 월말 업데이트에서 정정/);
+  await visible(/마감한 달이라 금액은 저장하지 않았어요/);
   expect(trace.slice(start).some((r) => r.path.endsWith("/batch-values"))).toBe(false);
 }
 
@@ -222,7 +226,7 @@ async function cashflow() {
   const pay = button(/합성 관리비/);
   await pay.waitFor();
   await page.context().setOffline(true);
-  await visible(/오프라인 읽기 전용/);
+  await visible(/연결이 끊겨 보기만 할 수 있어요/);
   await expect(pay).toBeDisabled();
   await page.context().setOffline(false);
   await expect(pay).toBeEnabled();
@@ -262,9 +266,8 @@ async function cashflow() {
 async function connections() {
   stage = "account with linked asset";
   await goto("/assets");
-  await button(/계좌번호 미등록/)
-    .first()
-    .click();
+  await button("합성 금융 자산").click();
+  await button("번호 추가").click();
   await page.locator("#eacc-inst").fill("수정된 은행");
   await page.locator("#eacc-name").fill("수정된 통장");
   await save("저장", "/accounts/" + ids.account);
@@ -354,9 +357,11 @@ async function insurance() {
   await button("수령 보험금 정정·취소").click();
   await page.locator("#epo-alloc-1").waitFor();
   await page.locator("#epo-note").fill("합성 정정");
+  // The next action needs the version that comes back with the refreshed case.
+  const refreshed = page.waitForResponse((r) => r.url().includes("/workspace"));
   await save("정정 저장", "/correct", 201);
   await visible("보험금 수령 기록을 정정했어요.");
-  await page.waitForLoadState("networkidle");
+  await refreshed;
   stage = "allocation return";
   await button("반환").click();
   await page.getByLabel("보험사 반환 금액 (원)").fill("20000");
@@ -374,10 +379,10 @@ async function insurance() {
   stage = "household review and insurance follow-up";
   const start = trace.length;
   await goto("/more/review");
-  await visible("가계 데이터 점검");
+  await visible("데이터 점검");
   stage = "household review missing amount panel";
-  await visible(/금액 업데이트/);
-  await page.getByRole("link", { name: "보험 미정산·반환 확인" }).click();
+  await visible("오래된 금액");
+  await page.getByRole("link", { name: "덜 받은 보험금" }).click();
   await expect(button(/미정산·반환 확인/)).toHaveAttribute("aria-pressed", "true");
   stage = "insurance allocation return in case list";
   await visible("반환 20,000원");
@@ -444,16 +449,20 @@ async function family() {
   await visible("가족 구성원 정보를 수정했어요.");
   stage = "parent asset is excluded by default";
   await goto("/assets");
-  await button("부동산·대출·기타 자산 추가").click();
+  // An empty list offers the same action again below the header.
+  await button("계좌나 자산 추가").first().click();
+  await button("부동산, 보증금, 대출").click();
   await page.locator("#ast-name").fill("합성 부모님 자산");
   await page.locator("#ast-owner").selectOption(person.id);
   await expect(page.getByRole("checkbox", { name: /순자산 합계에서 제외/ })).toBeChecked();
   await page.locator("#ast-bal").fill("1000000");
   await save("저장", "/assets", 201);
-  await visible(/잔액을 저장했어요/);
+  await visible(/금액도 저장했어요/);
+  await expect(page.locator("section", { hasText: "합계에서 뺀 항목" })).toContainText(
+    "합성 부모님 자산",
+  );
   await goto("/");
-  await page.getByText(/순자산 계산 근거/).click();
-  await visible("제외 1,000,000원");
+  await visible("0원");
 }
 
 async function inventory() {

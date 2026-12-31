@@ -1,8 +1,9 @@
 import { allPages } from "./pages";
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ChevronDown } from "lucide-react";
 import type { components } from "@sallimbook/api-client";
 import { apiCall, apiClient } from "../platform/api";
-import { formatKrw } from "./format";
 
 export type HouseholdPerson = components["schemas"]["PersonResponse"];
 
@@ -68,73 +69,58 @@ export function ownerMatches(
   return personOrMemberId === filter;
 }
 
-export function OwnerFilterBar({
+/** Whose records a list shows. One quiet line instead of a row of chips. */
+export function OwnerFilter({
   people,
   value,
   onChange,
   currentMemberId,
-  subtotalKrw,
-  subtotalLabel,
   includeJoint = true,
+  allLabel = "가족 전체",
+  aside,
 }: {
   people: HouseholdPerson[] | undefined;
   value: OwnerFilterValue;
   onChange: (next: OwnerFilterValue) => void;
   currentMemberId?: string;
-  subtotalKrw?: string | null;
-  subtotalLabel?: string;
   includeJoint?: boolean;
+  allLabel?: string;
+  /** What the list shows now, such as "17개, 11월 금액 기준", or the month control. */
+  aside?: ReactNode;
 }) {
-  const activePeople = (people ?? []).filter((p) => p.active);
-  const sorted = [...activePeople].sort((a, b) => {
-    const aMe = a.member_id === currentMemberId || a.id === currentMemberId ? 0 : 1;
-    const bMe = b.member_id === currentMemberId || b.id === currentMemberId ? 0 : 1;
-    if (aMe !== bMe) return aMe - bMe;
-    const order: Record<string, number> = { member: 1, child: 2, parent: 3, other: 4 };
-    return (order[a.relation] ?? 9) - (order[b.relation] ?? 9);
-  });
-
-  const chips: Array<{ id: OwnerFilterValue; label: string }> = [{ id: "all", label: "전체" }];
-  if (includeJoint) chips.push({ id: "joint", label: "공동" });
-  for (const p of sorted) {
-    const isMe = p.member_id === currentMemberId || p.id === currentMemberId;
-    chips.push({ id: p.id, label: isMe ? `${p.display_name}(나)` : p.display_name });
-  }
-
+  const order: Record<string, number> = { member: 1, child: 2, parent: 3, other: 4 };
+  const isMe = (p: HouseholdPerson) => p.member_id === currentMemberId || p.id === currentMemberId;
+  const sorted = (people ?? [])
+    .filter((p) => p.active || p.id === value)
+    .sort(
+      (a, b) =>
+        Number(isMe(b)) - Number(isMe(a)) || (order[a.relation] ?? 9) - (order[b.relation] ?? 9),
+    );
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div
-        role="group"
-        aria-label="소유자별 필터"
-        className="no-scrollbar flex items-center gap-1.5 overflow-x-auto py-0.5"
-      >
-        {chips.map((chip) => {
-          const active = value === chip.id;
-          return (
-            <button
-              key={chip.id}
-              type="button"
-              aria-pressed={active}
-              onClick={() => onChange(chip.id)}
-              className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition-all ${
-                active
-                  ? "bg-[var(--accent)] text-white shadow-xs"
-                  : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
-              }`}
-            >
-              {chip.label}
-            </button>
-          );
-        })}
+    <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3">
+      <div className="relative">
+        <select
+          aria-label="누구 것을 볼지"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className={`[field-sizing:content] min-h-11 cursor-pointer appearance-none rounded-lg bg-transparent pr-6 font-semibold ${
+            value === "all" ? "text-[var(--text)]" : "text-[var(--accent-text)]"
+          }`}
+        >
+          <option value="all">{allLabel}</option>
+          {includeJoint && <option value="joint">공동</option>}
+          {sorted.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.display_name}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          aria-hidden
+          className="pointer-events-none absolute top-1/2 right-0 h-4.5 w-4.5 -translate-y-1/2 text-[var(--text-secondary)]"
+        />
       </div>
-      {subtotalKrw !== undefined && subtotalKrw !== null && (
-        <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-          <span>{subtotalLabel ?? "선택 합계"}</span>
-          <strong className="text-sm font-bold text-[var(--text)] tabular-nums">
-            {formatKrw(subtotalKrw)}
-          </strong>
-        </div>
-      )}
+      {aside && <div className="text-xs text-[var(--text-muted)] tabular-nums">{aside}</div>}
     </div>
   );
 }

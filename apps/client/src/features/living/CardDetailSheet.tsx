@@ -297,7 +297,7 @@ export function CardDetailSheet({
                   type="button"
                   disabled={loadingReveal}
                   onClick={() => void handleReveal()}
-                  className="sb-btn-primary flex-1 text-xs"
+                  className="sb-btn-primary flex-1"
                 >
                   {revealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   {loadingReveal
@@ -318,14 +318,14 @@ export function CardDetailSheet({
                   }
                   setMode("edit-secret");
                 }}
-                className="sb-btn-secondary flex-1 text-xs"
+                className="sb-btn-secondary flex-1"
               >
                 {card.has_stored_details ? "번호 수정" : "카드번호·CVC 등록"}
               </button>
               <button
                 type="button"
                 onClick={() => setMode("edit-meta")}
-                className="sb-btn-secondary !px-3 text-xs"
+                className="sb-btn-secondary"
               >
                 <Pencil className="h-3.5 w-3.5" /> 정보 수정
               </button>
@@ -339,7 +339,7 @@ export function CardDetailSheet({
                     const ok = await nativeAuth.copySensitiveText(revealed.pan, "카드번호");
                     toast(ok ? "카드번호를 복사했어요." : "복사하지 못했어요.");
                   }}
-                  className="sb-btn-secondary text-xs"
+                  className="sb-btn-secondary"
                 >
                   <Copy className="h-3.5 w-3.5" /> 카드번호 복사
                 </button>
@@ -351,7 +351,7 @@ export function CardDetailSheet({
                     const ok = await nativeAuth.copySensitiveText(revealed.cvc, "CVC");
                     toast(ok ? "CVC를 복사했어요." : "복사하지 못했어요.");
                   }}
-                  className="sb-btn-secondary text-xs"
+                  className="sb-btn-secondary"
                 >
                   <Copy className="h-3.5 w-3.5" /> CVC 복사
                 </button>
@@ -369,10 +369,7 @@ export function CardDetailSheet({
             className="space-y-3.5"
           >
             <div className="space-y-1">
-              <label
-                htmlFor="cd-pan"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="cd-pan" className="sb-label">
                 카드번호 (4자리 자동 구분 · 13~19자리 숫자) *
               </label>
               <input
@@ -388,10 +385,7 @@ export function CardDetailSheet({
 
             <div className="grid grid-cols-3 gap-2.5">
               <div className="space-y-1">
-                <label
-                  htmlFor="cd-mm"
-                  className="text-xs font-semibold text-[var(--text-secondary)]"
-                >
+                <label htmlFor="cd-mm" className="sb-label">
                   만료 월 (MM) *
                 </label>
                 <input
@@ -406,10 +400,7 @@ export function CardDetailSheet({
                 />
               </div>
               <div className="space-y-1">
-                <label
-                  htmlFor="cd-yy"
-                  className="text-xs font-semibold text-[var(--text-secondary)]"
-                >
+                <label htmlFor="cd-yy" className="sb-label">
                   만료 연도 (YYYY) *
                 </label>
                 <input
@@ -424,10 +415,7 @@ export function CardDetailSheet({
                 />
               </div>
               <div className="space-y-1">
-                <label
-                  htmlFor="cd-cvc"
-                  className="text-xs font-semibold text-[var(--text-secondary)]"
-                >
+                <label htmlFor="cd-cvc" className="sb-label">
                   CVC (선택)
                 </label>
                 <input
@@ -442,7 +430,7 @@ export function CardDetailSheet({
               </div>
             </div>
 
-            <p className="text-[11px] text-[var(--text-muted)]">
+            <p className="text-xs text-[var(--text-muted)]">
               입력한 카드번호와 CVC는 서버에서 AES-256-GCM으로 암호화해 안전하게 보관해요.
             </p>
 
@@ -481,10 +469,7 @@ export function CardDetailSheet({
           >
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label
-                  htmlFor="ec-issuer"
-                  className="text-xs font-semibold text-[var(--text-secondary)]"
-                >
+                <label htmlFor="ec-issuer" className="sb-label">
                   카드사 *
                 </label>
                 <input
@@ -496,10 +481,7 @@ export function CardDetailSheet({
                 />
               </div>
               <div className="space-y-1">
-                <label
-                  htmlFor="ec-type"
-                  className="text-xs font-semibold text-[var(--text-secondary)]"
-                >
+                <label htmlFor="ec-type" className="sb-label">
                   종류
                 </label>
                 <select
@@ -516,10 +498,7 @@ export function CardDetailSheet({
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label
-                  htmlFor="ec-name"
-                  className="text-xs font-semibold text-[var(--text-secondary)]"
-                >
+                <label htmlFor="ec-name" className="sb-label">
                   카드 이름 *
                 </label>
                 <input
@@ -531,10 +510,7 @@ export function CardDetailSheet({
                 />
               </div>
               <div className="space-y-1">
-                <label
-                  htmlFor="ec-alias"
-                  className="text-xs font-semibold text-[var(--text-secondary)]"
-                >
+                <label htmlFor="ec-alias" className="sb-label">
                   별칭 (선택)
                 </label>
                 <input
@@ -547,10 +523,7 @@ export function CardDetailSheet({
             </div>
 
             <div className="space-y-1">
-              <label
-                htmlFor="ec-owner"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="ec-owner" className="sb-label">
                 명의자
               </label>
               <OwnerSelect
@@ -564,10 +537,7 @@ export function CardDetailSheet({
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label
-                  htmlFor="ec-day"
-                  className="text-xs font-semibold text-[var(--text-secondary)]"
-                >
+                <label htmlFor="ec-day" className="sb-label">
                   결제일
                 </label>
                 <input
@@ -581,10 +551,7 @@ export function CardDetailSheet({
                 />
               </div>
               <div className="space-y-1">
-                <label
-                  htmlFor="ec-fee"
-                  className="text-xs font-semibold text-[var(--text-secondary)]"
-                >
+                <label htmlFor="ec-fee" className="sb-label">
                   연회비 (원)
                 </label>
                 <input
@@ -612,7 +579,7 @@ export function CardDetailSheet({
                     type="button"
                     disabled={deleteMutation.disabled}
                     onClick={() => deleteMutation.mutate()}
-                    className="sb-btn-danger !min-h-9 !px-3 text-xs"
+                    className="sb-btn-danger sb-btn-sm"
                   >
                     정말 삭제
                   </button>
@@ -620,7 +587,7 @@ export function CardDetailSheet({
                   <button
                     type="button"
                     onClick={() => setConfirmAction("delete")}
-                    className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+                    className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
                   >
                     <Trash2 className="h-3.5 w-3.5" /> 삭제
                   </button>
@@ -628,7 +595,7 @@ export function CardDetailSheet({
                 {confirmAction === "archive" ? (
                   <button
                     type="button"
-                    className="sb-btn-ghost text-xs"
+                    className="sb-btn-ghost"
                     onClick={() => setConfirmAction(null)}
                   >
                     종료 취소
@@ -637,7 +604,7 @@ export function CardDetailSheet({
                   <button
                     type="button"
                     onClick={() => setConfirmAction("archive")}
-                    className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--text-muted)]"
+                    className="sb-btn-ghost sb-btn-sm text-[var(--text-muted)]"
                   >
                     <Archive className="h-3.5 w-3.5" /> 사용 종료
                   </button>

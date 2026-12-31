@@ -1,18 +1,29 @@
-import { overviewOptions } from "../../shared/overviewQuery";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router";
 import type { components } from "@sallimbook/api-client";
 import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
+import {
+  addDaysIso,
+  currentMonthSeoul,
+  formatDayKo,
+  formatMonthShortKo,
+  shiftMonth,
+  todaySeoul,
+} from "../../shared/format";
 import { activeTerms } from "../../shared/household";
-import { addDaysIso, currentMonthSeoul, todaySeoul } from "../../shared/format";
+import { overviewOptions } from "../../shared/overviewQuery";
+import type { Holding } from "../../shared/overviewQuery";
 import { allPages } from "../../shared/pages";
-import { ErrorBanner, PageSkeleton } from "../../shared/Skeleton";
+import { accountsOptions, cardsOptions, expensePlansOptions } from "../../shared/queries";
+import { ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
+import { PageHeader, Row, Rows, Section } from "../../shared/ui";
 
 type Schema = components["schemas"];
 type Item = { key: string; name: string; detail: string; to: string };
 
-function holdingsChecks(items: Schema["OverviewHolding"][]) {
-  const byName = new Map<string, Schema["OverviewHolding"][]>();
+/** Amounts from before last month or never written, and items registered twice under one name. */
+function holdingsChecks(items: Holding[], current: string) {
+  const lastMonth = shiftMonth(current, -1);
+  const byName = new Map<string, Holding[]>();
   const updates: Item[] = [];
   for (const item of items) {
     const name = [
@@ -24,15 +35,16 @@ function holdingsChecks(items: Schema["OverviewHolding"][]) {
     const rows = byName.get(name) ?? [];
     rows.push(item);
     byName.set(name, rows);
-    if (item.included && (item.stale || item.owned_amount_krw === null)) {
+    if (!item.included) continue;
+    const missing = item.owned_amount_krw === null || !item.basis_month;
+    if (missing || item.basis_month! < lastMonth) {
       updates.push({
         name: item.name,
         key: item.asset_id,
-        detail:
-          item.owned_amount_krw === null
-            ? "현재까지 입력한 금액 없음"
-            : "마지막 입력 " + item.basis_month,
-        to: "/assets?tab=monthly",
+        detail: missing
+          ? "적은 금액이 없어요."
+          : `${formatMonthShortKo(item.basis_month!, current)}에 적은 금액이에요.`,
+        to: `/assets?focus=${item.asset_id}`,
       });
     }
   }
@@ -43,8 +55,8 @@ function holdingsChecks(items: Schema["OverviewHolding"][]) {
     similar.push({
       key: item.asset_id,
       name: item.name,
-      detail: `같은 분류와 명의로 이름이 같은 항목 ${rows.length}건`,
-      to: "/assets?focus=" + (item.account_id ?? item.asset_id),
+      detail: `종류와 명의까지 같은 항목이 ${rows.length}개 있어요.`,
+      to: `/assets?focus=${item.asset_id}`,
     });
   }
   return { similar, updates };
@@ -63,8 +75,8 @@ function paymentChecks(
     .map((c) => ({
       key: c.id,
       name: c.alias || c.product_name,
-      detail: "결제계좌가 종료된 카드",
-      to: "/living?tab=cards&focus=" + c.id,
+      detail: "결제계좌를 더 이상 쓰지 않아요.",
+      to: `/living?tab=cards&focus=${c.id}`,
     }));
   for (const plan of plans) {
     const now = activeTerms(plan.versions, today);
@@ -76,84 +88,37 @@ function paymentChecks(
       notices.push({
         key: period.id,
         name: period.title,
-        detail:
-          (period === now ? "현재" : period.effective_from + "부터") +
-          " · 사용 중인 " +
-          (badAccount ? "계좌" : "카드") +
-          " 목록에서 결제수단을 확인할 수 없어요.",
-        to: "/living?tab=plans&focus=" + plan.id,
+        detail: `${period === now ? "" : `${formatDayKo(period.effective_from, today)}부터 `}사용을 끝낸 ${badAccount ? "계좌" : "카드"}로 나가게 되어 있어요.`,
+        to: `/living?tab=plans&focus=${plan.id}`,
       });
     }
   }
   return notices;
 }
 
-function ReviewList({ label, items }: { label: string; items: Item[] }) {
-  return (
-    <section className="sb-card space-y-3 p-4">
-      <h2 className="font-bold">
-        {label} ({items.length}건)
-      </h2>
-      {!items.length ? (
-        <p className="text-sm text-[var(--text-muted)]">확인할 항목이 없어요.</p>
-      ) : (
-        <ul className="divide-y divide-[var(--border)]">
-          {items.map((item) => (
-            <li key={item.key}>
-              <Link className="flex items-center justify-between gap-3 py-3 text-sm" to={item.to}>
-                <span className="min-w-0 break-all">
-                  {item.name}
-                  <small className="block text-[var(--text-muted)]">{item.detail}</small>
-                </span>
-                <span className="shrink-0 text-xs font-semibold text-[var(--accent-text)]">
-                  확인하기
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
+function orderChecks(rows: Schema["PurchasePlanItem"][]): Item[] {
+  return rows
+    .filter(
+      (row) =>
+        row.open_order_count > 1 &&
+        row.planned_quantity + row.ordered_quantity > row.shortage_quantity,
+    )
+    .map((row) => ({
+      key: row.consumable.id,
+      name: row.consumable.name,
+      detail: `진행 중인 주문 ${row.open_order_count}건, 모두 ${row.planned_quantity + row.ordered_quantity}${row.consumable.unit}. 90일 안에 모자란 수량은 ${row.shortage_quantity}${row.consumable.unit}예요.`,
+      to: `/homecare?tab=orders&focus=${row.consumable.id}`,
+    }));
 }
 
 export function DataReviewPage() {
   const today = todaySeoul();
   const month = currentMonthSeoul();
   const through = addDaysIso(today, 90);
-  // Only mount these existing household queries when a member opens the review.
   const overview = useQuery(overviewOptions(month));
-  const accounts = useQuery({
-    queryKey: ["accounts"],
-    queryFn: () =>
-      allPages((cursor) =>
-        apiCall(() =>
-          apiClient.GET("/api/v1/accounts", {
-            params: { query: { cursor, status: "active", limit: 200 } },
-          }),
-        ),
-      ),
-  });
-  const cards = useQuery({
-    queryKey: ["cards"],
-    queryFn: () =>
-      allPages((cursor) =>
-        apiCall(() =>
-          apiClient.GET("/api/v1/cards", {
-            params: { query: { cursor, status: "active", limit: 100 } },
-          }),
-        ),
-      ),
-  });
-  const plans = useQuery({
-    queryKey: ["expense-plans"],
-    queryFn: () =>
-      allPages((cursor) =>
-        apiCall(() =>
-          apiClient.GET("/api/v1/expense-plans", { params: { query: { cursor, limit: 200 } } }),
-        ),
-      ),
-  });
+  const accounts = useQuery(accountsOptions);
+  const cards = useQuery(cardsOptions);
+  const plans = useQuery(expensePlansOptions);
   const stock = useQuery({
     queryKey: ["homecare", "purchase-plan", through],
     queryFn: () =>
@@ -165,56 +130,70 @@ export function DataReviewPage() {
         ),
       ),
   });
-  const queries = [overview, accounts, cards, plans, stock];
-  const retry = () =>
-    queries.forEach((query) => {
-      void query.refetch();
-    });
-  const failed = queries.find((query) => query.isError);
-  if (failed) return <ErrorBanner message={errorMessageKo(failed.error)} onRetry={retry} />;
-  if (queries.some((q) => q.isPaused && !q.data))
-    return <p>저장된 자료가 부족해요. 연결 후 다시 확인해 주세요.</p>;
-  if (!overview.data || !accounts.data || !plans.data || !cards.data || !stock.data)
-    return <PageSkeleton />;
-  const { similar, updates } = holdingsChecks(overview.data.holdings.items);
-  const payments = paymentChecks(cards.data.items, accounts.data.items, plans.data.items, today);
-  const orders = stock.data.items
-    .filter(
-      (row) =>
-        row.open_order_count > 1 &&
-        row.planned_quantity + row.ordered_quantity > row.shortage_quantity,
-    )
-    .map((row) => ({
-      key: row.consumable.id,
-      name: row.consumable.name,
-      to: "/homecare?tab=orders",
-      detail: `진행 중인 주문 ${row.open_order_count}건 · 예정·주문 수량 ${row.planned_quantity + row.ordered_quantity}${row.consumable.unit} · 90일 내 부족 수량 ${row.shortage_quantity}${row.consumable.unit}`,
-    }));
+  const failed = [overview, accounts, cards, plans, stock].filter((query) => query.isError);
+  const ready = overview.data && accounts.data && cards.data && plans.data && stock.data;
+  const holdings = holdingsChecks(overview.data?.holdings.items ?? [], month);
+  const checks = ready
+    ? [
+        { label: "오래된 금액", items: holdings.updates },
+        { label: "이름이 같은 자산·대출", items: holdings.similar },
+        {
+          label: "결제수단",
+          items: paymentChecks(cards.data.items, accounts.data.items, plans.data.items, today),
+        },
+        { label: "수량이 겹칠 수 있는 주문", items: orderChecks(stock.data.items) },
+      ]
+    : [];
+  const clear = checks.filter((check) => check.items.length === 0);
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-extrabold">가계 데이터 점검</h1>
-        <button
-          type="button"
-          className="sb-btn-secondary text-xs"
-          disabled={queries.some((q) => q.isFetching || q.isPaused)}
-          onClick={retry}
-        >
-          다시 확인
-        </button>
+    <>
+      <PageHeader title="데이터 점검" back="/more" />
+      <div className="space-y-3.5 pt-1">
+        {failed.length > 0 && (
+          <ErrorBanner
+            message={errorMessageKo(failed[0]!.error)}
+            onRetry={() => failed.forEach((query) => void query.refetch())}
+          />
+        )}
+        {!ready && failed.length === 0 && <ListSkeleton />}
+        {checks
+          .filter((check) => check.items.length > 0)
+          .map((check) => (
+            <Section
+              key={check.label}
+              title={check.label}
+              aside={
+                <span className="text-xs text-[var(--text-muted)]">{check.items.length}건</span>
+              }
+            >
+              <Rows>
+                {check.items.map((item) => (
+                  <Row key={item.key} title={item.name} sub={item.detail} to={item.to} chevron />
+                ))}
+              </Rows>
+            </Section>
+          ))}
+        {ready && (
+          <Section title={clear.length === checks.length ? "확인할 기록이 없어요" : "그 밖의 확인"}>
+            <Rows>
+              {clear.map((check) => (
+                <Row
+                  key={check.label}
+                  title={check.label}
+                  end={<span className="text-xs text-[var(--text-muted)]">이상 없음</span>}
+                />
+              ))}
+              <Row
+                title="덜 받은 보험금"
+                sub="청구했지만 다 받지 못했거나 돌려준 사건"
+                to="/insurance?tab=cases&review=1"
+                chevron
+              />
+            </Rows>
+          </Section>
+        )}
       </div>
-      <p className="text-sm text-[var(--text-muted)]">
-        {today} 기준으로 중복 가능성과 확인할 기록을 모았어요. 각 항목에서 직접 수정할 수 있어요.
-      </p>
-      <div className="grid items-start gap-3 md:grid-cols-2">
-        <ReviewList label="금액 업데이트" items={updates} />
-        <ReviewList label="이름이 같은 자산·부채" items={similar} />
-        <ReviewList label="결제수단 확인" items={payments} />
-        <ReviewList label="수량이 겹칠 수 있는 주문" items={orders} />
-      </div>
-      <Link className="sb-btn-secondary" to="/insurance?tab=cases&review=1">
-        보험 미정산·반환 확인
-      </Link>
-    </div>
+    </>
   );
 }

@@ -19,3 +19,31 @@ test("Seoul slot uses local 09:00 through 09:05 without skipping the minute befo
     [start + 86400000, start + 300000],
   );
 });
+
+test("a reminder opens the item when it is the only one and never names it", () => {
+  const item = (kind: "replacement" | "claim_documents" | "warranty", route: string) => ({
+    kind,
+    route,
+    id: route,
+    title: "합성 정수기 필터",
+    detail: "합성 메모",
+    due_on: null,
+    days_left: null,
+  });
+  const summary = {
+    homecare: { overdue_count: 1, due_soon_count: 0, warranty_expiring_count: 1 },
+    insurance: { documents_required_count: 2 },
+    attention: [
+      item("replacement", "/homecare?tab=due&focus=a"),
+      item("claim_documents", "/insurance/cases/b?focus=c"),
+      item("claim_documents", "/insurance/cases/d?focus=e"),
+      item("warranty", "/homecare?tab=appliances&focus=f"),
+    ],
+  } as unknown as Parameters<typeof reminderItems>[0];
+  const items = reminderItems(summary);
+  assert.deepEqual(
+    items.map((r) => r.route),
+    ["/homecare?tab=due&focus=a", "/insurance"],
+  );
+  assert.doesNotMatch(JSON.stringify(items), /합성/);
+});

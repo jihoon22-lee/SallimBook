@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import Field, StringConstraints, model_validator
 
+from sallimbook.assets.schemas import DateOnly
 from sallimbook.cashflow.schemas import InputModel, Note, Reason
 from sallimbook.core.types import KrwString, YearMonth
 
@@ -27,6 +28,20 @@ class ExpectedInput(InputModel):
 
 class ExpectedChange(ExpectedInput):
     reason: Reason
+
+
+class ExpectedReceive(InputModel):
+    """One month's actual receipt of an expected income."""
+
+    period_month: YearMonth
+    occurred_on: DateOnly | None = None
+    amount_krw: KrwString | None = Field(
+        default=None, repr=False, description="Omit to use the expected amount."
+    )
+    account_id: UUID | None = Field(
+        default=None,
+        description="Omit to follow the account of the previous matching record; null for none.",
+    )
 
 
 class BonusInput(InputModel):

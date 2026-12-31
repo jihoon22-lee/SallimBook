@@ -6,7 +6,7 @@ view. Nothing here writes, carries forward or adjusts a month record.
 """
 
 from bisect import bisect_left
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
@@ -19,12 +19,13 @@ from sallimbook.assets.calculations import AssetValue, asset_totals
 from sallimbook.assets.models import Asset
 from sallimbook.assets.month_models import AssetMonthRecord, AssetMonthRevision, AssetMonthValue
 from sallimbook.assets.schemas import OwnershipKind
+from sallimbook.audit.activity import business_events, latest_saves, resolve_targets
+from sallimbook.audit.service import projection
 from sallimbook.cards.models import Card
 from sallimbook.cashflow import expense_plan_service, recurring_service
 from sallimbook.cashflow import service as cash_service
 from sallimbook.cashflow.planning_models import IncomePlanningRevision
 from sallimbook.cashflow.recurring_models import RecurringRuleVersion
-from sallimbook.core.audit import AuditEvent
 from sallimbook.core.authorization import Principal
 from sallimbook.core.database import begin_readonly_snapshot
 from sallimbook.core.errors import DomainError
@@ -41,6 +42,8 @@ from sallimbook.identity.people_service import require_person
 from sallimbook.insurance.event_models import InsuranceClaim
 from sallimbook.insurance.models import InsuranceCase, InsurancePolicy
 from sallimbook.overview.schemas import (
+    AttentionItem,
+    DisplayGroup,
     HoldingGroup,
     HoldingGroupTotal,
     HoldingsOverview,
@@ -72,8 +75,13 @@ GROUP_ORDER: tuple[HoldingGroup, ...] = (
 )
 CLAIMS_IN_PROGRESS = ("draft", "submitted", "documents_required", "reviewing")
 PREVIEW_LIMIT = 4
+RECENT_LIMIT = 5
+ATTENTION_LIMIT = 20
+SOON_DAYS = 7
+WARRANTY_DAYS = 30
 # Accounts whose value moves with the market, so money put in is worth comparing.
 INVESTMENT_TYPES = frozenset({"brokerage", "pension_savings", "irp", "dc_pension", "isa"})
+SAVINGS_TYPES = frozenset({"savings", "term_deposit"})
 MAX_TREND_MONTHS = 36
 
 
@@ -167,27 +175,39 @@ def _group(asset: Asset, has_account: bool) -> HoldingGroup:
     return asset.category
 
 
+def _display_group(asset: Asset, account: FinancialAccount | None) -> DisplayGroup:
+    if asset.kind == "liability":
+        return "loan"
+    if account is None:
+        return "cash" if asset.category == "financial" else asset.category
+    if account.account_type in INVESTMENT_TYPES:
+        return "investment"
+    return "savings" if account.account_type in SAVINGS_TYPES else "cash"
+
+
 def _build_holdings(
     assets: list[Asset],
-    accounts_by_asset: dict,
+    accounts_by_asset: dict[UUID, FinancialAccount],
     latest: dict,
     month: str,
 ) -> HoldingsOverview:
     items: list[OverviewHolding] = []
     for asset in assets:
+        account = accounts_by_asset.get(asset.id)
         basis, value = latest.get(asset.id, (None, None))
         included = asset.inclusion_status == "included"
         amount = None if value is None else int(value.owned_amount_krw)
         items.append(
             OverviewHolding(
                 asset_id=asset.id,
-                account_id=accounts_by_asset.get(asset.id),
+                account_id=None if account is None else account.id,
                 name=asset.name,
                 kind=asset.kind,
                 category=asset.category,
                 ownership_kind=asset.ownership_kind,
                 owner_member_id=asset.owner_member_id,
-                group=_group(asset, asset.id in accounts_by_asset),
+                group=_group(asset, account is not None),
+                display_group=_display_group(asset, account),
                 included=included,
                 input_amount_krw=None if value is None else krw_string(value.input_amount_krw),
                 household_share=format((value or asset).household_share, "f"),
@@ -273,7 +293,7 @@ def _holdings(
         if ids
         else []
     )
-    accounts_by_asset = {account.asset_id: account.id for account in account_rows}
+    accounts_by_asset = {account.asset_id: account for account in account_rows}
     latest = _latest_saved(session, principal, ids, month)
     return _build_holdings(assets, accounts_by_asset, latest, month), account_rows
 
@@ -696,52 +716,42 @@ def trends_with_holdings(
     ), final_holdings
 
 
-def _homecare(session: Session, principal: Principal) -> HomecareOverview:
-    today = recurring_service.today()
-    soon_cutoff = today + timedelta(days=7)
-    warranty_cutoff = today + timedelta(days=30)
-    warranty_expiring = (
-        session.scalar(
-            select(func.count())
-            .select_from(Appliance)
-            .where(
-                Appliance.household_id == principal.household_id,
-                Appliance.ended_on.is_(None),
-                Appliance.warranty_until.is_not(None),
-                Appliance.warranty_until >= today,
-                Appliance.warranty_until <= warranty_cutoff,
-            )
+def _homecare(
+    session: Session, principal: Principal, today: date
+) -> tuple[HomecareOverview, list[AttentionItem], list[AttentionItem]]:
+    """The counts with the replacements and warranties they count, from one calculation."""
+    household = principal.household_id
+    links = session.execute(
+        select(
+            ApplianceConsumable,
+            Appliance.name.label("appliance"),
+            Consumable.name.label("consumable"),
+            Consumable.stock_quantity,
+            Consumable.unit,
         )
-        or 0
-    )
-    links = list(
-        session.scalars(
-            select(ApplianceConsumable)
-            .join(
-                Appliance,
-                (Appliance.id == ApplianceConsumable.appliance_id)
-                & (Appliance.household_id == ApplianceConsumable.household_id),
-            )
-            .join(
-                Consumable,
-                (Consumable.id == ApplianceConsumable.consumable_id)
-                & (Consumable.household_id == ApplianceConsumable.household_id),
-            )
-            .where(
-                ApplianceConsumable.household_id == principal.household_id,
-                ApplianceConsumable.active.is_(True),
-                Appliance.ended_on.is_(None),
-                Consumable.ended_on.is_(None),
-            )
+        .join(
+            Appliance,
+            (Appliance.id == ApplianceConsumable.appliance_id)
+            & (Appliance.household_id == ApplianceConsumable.household_id),
         )
-    )
-    due_soon = overdue = 0
+        .join(
+            Consumable,
+            (Consumable.id == ApplianceConsumable.consumable_id)
+            & (Consumable.household_id == ApplianceConsumable.household_id),
+        )
+        .where(
+            ApplianceConsumable.household_id == household,
+            ApplianceConsumable.active.is_(True),
+            Appliance.ended_on.is_(None),
+            Consumable.ended_on.is_(None),
+        )
+    ).all()
+    last_by_link = {}
     if links:
-        link_ids = [link.id for link in links]
         reversed_ids = (
             select(StockMovement.reversal_of)
             .where(
-                StockMovement.household_id == principal.household_id,
+                StockMovement.household_id == household,
                 StockMovement.reversal_of.is_not(None),
             )
             .scalar_subquery()
@@ -753,91 +763,167 @@ def _homecare(session: Session, principal: Principal) -> HomecareOverview:
                     func.max(ConsumableReplacement.replaced_on),
                 )
                 .where(
-                    ConsumableReplacement.household_id == principal.household_id,
-                    ConsumableReplacement.appliance_consumable_id.in_(link_ids),
+                    ConsumableReplacement.household_id == household,
+                    ConsumableReplacement.appliance_consumable_id.in_(
+                        [row.ApplianceConsumable.id for row in links]
+                    ),
                     ConsumableReplacement.stock_movement_id.not_in(reversed_ids),
                 )
                 .group_by(ConsumableReplacement.appliance_consumable_id)
             ).all()
         )
-        for link in links:
-            if link.interval_unit == "manual":
-                due = link.next_check_override
-            else:
-                due = next_check_on(
-                    last_by_link.get(link.id),
-                    interval_unit=link.interval_unit,
-                    interval_count=link.interval_count,
-                    override=link.next_check_override,
-                )
-            if due is None:
-                continue
-            if due <= today:
-                overdue += 1
-            elif due <= soon_cutoff:
-                due_soon += 1
-    return HomecareOverview(
-        due_soon_count=due_soon,
+    replacements = []
+    for row in links:
+        link = row.ApplianceConsumable
+        if link.interval_unit == "manual":
+            due = link.next_check_override
+        else:
+            due = next_check_on(
+                last_by_link.get(link.id),
+                interval_unit=link.interval_unit,
+                interval_count=link.interval_count,
+                override=link.next_check_override,
+            )
+        if due is None or due > today + timedelta(days=SOON_DAYS):
+            continue
+        replacements.append(
+            AttentionItem(
+                kind="replacement",
+                id=link.id,
+                title=f"{row.consumable} 교체",
+                detail=f"{row.appliance}, 재고 {row.stock_quantity}{row.unit}",
+                due_on=due,
+                days_left=(due - today).days,
+                route=f"/homecare?tab=due&focus={link.id}",
+            )
+        )
+    replacements.sort(key=lambda item: (item.due_on, item.title, str(item.id)))
+    warranties = [
+        AttentionItem(
+            kind="warranty",
+            id=row.id,
+            title=f"{row.name} 보증",
+            detail=None,
+            due_on=row.warranty_until,
+            days_left=(row.warranty_until - today).days,
+            route=f"/homecare?tab=appliances&focus={row.id}",
+        )
+        for row in session.execute(
+            select(Appliance.id, Appliance.name, Appliance.warranty_until)
+            .where(
+                Appliance.household_id == household,
+                Appliance.ended_on.is_(None),
+                Appliance.warranty_until.between(today, today + timedelta(days=WARRANTY_DAYS)),
+            )
+            .order_by(Appliance.warranty_until, Appliance.name, Appliance.id)
+        )
+    ]
+    overdue = sum(item.due_on <= today for item in replacements)
+    counts = HomecareOverview(
+        due_soon_count=len(replacements) - overdue,
         overdue_count=overdue,
-        warranty_expiring_count=warranty_expiring,
+        warranty_expiring_count=len(warranties),
     )
+    return counts, replacements, warranties
+
+
+def _claims_missing_documents(session: Session, principal: Principal) -> list[AttentionItem]:
+    """Claims the insurer asked more documents for, the longest waiting first."""
+    return [
+        AttentionItem(
+            kind="claim_documents",
+            id=row.id,
+            title=f"{row.title} 청구 서류",
+            detail=row.decision_note or None,
+            due_on=None,
+            days_left=None,
+            route=f"/insurance/cases/{row.case_id}?focus={row.id}",
+        )
+        for row in session.execute(
+            select(
+                InsuranceClaim.id,
+                InsuranceClaim.case_id,
+                InsuranceClaim.decision_note,
+                InsuranceCase.title,
+            )
+            .join(
+                InsuranceCase,
+                (InsuranceCase.household_id == InsuranceClaim.household_id)
+                & (InsuranceCase.id == InsuranceClaim.case_id),
+            )
+            .where(
+                InsuranceClaim.household_id == principal.household_id,
+                InsuranceClaim.claim_state == "documents_required",
+            )
+            .order_by(
+                InsuranceClaim.submitted_on.asc().nulls_last(),
+                InsuranceClaim.created_at,
+                InsuranceClaim.id,
+            )
+            .limit(ATTENTION_LIMIT)
+        )
+    ]
+
+
+def _attention(
+    today: date,
+    replacements: list[AttentionItem],
+    claims: list[AttentionItem],
+    warranties: list[AttentionItem],
+) -> list[AttentionItem]:
+    """Overdue replacements, claims waiting on papers, the week's replacements, warranties."""
+    overdue = [item for item in replacements if item.due_on <= today]
+    return [*overdue, *claims, *replacements[len(overdue) :], *warranties][:ATTENTION_LIMIT]
 
 
 def _recent_activity(session: Session, principal: Principal) -> list[RecentActivityItem]:
-    from sqlalchemy import exists
-
-    from sallimbook.audit.activity import BUSINESS_TYPES
-    from sallimbook.cashflow.models import CashRecord
-    from sallimbook.cashflow.service import INCOME_KINDS
-    from sallimbook.identity.auth_models import HouseholdMember
-
-    manual_income = exists(
-        select(CashRecord.id).where(
-            CashRecord.household_id == principal.household_id,
-            CashRecord.id == AuditEvent.entity_id,
-            CashRecord.kind.in_((*INCOME_KINDS, "income_return")),
-        )
+    household = principal.household_id
+    rows, related = latest_saves(
+        session, household, projection(household).where(*business_events(household)), RECENT_LIMIT
     )
-    rows = session.execute(
-        select(AuditEvent, HouseholdMember.id)
-        .join(
-            HouseholdMember,
-            (HouseholdMember.household_id == AuditEvent.household_id)
-            & (HouseholdMember.user_id == AuditEvent.actor_id),
+    targets = resolve_targets(
+        session, household, {(row["entity_type"], row["entity_id"]) for row in rows}
+    )
+    items = []
+    for row in rows:
+        name, path = targets.get((row["entity_type"], row["entity_id"]), (None, None))
+        items.append(
+            RecentActivityItem(
+                id=row["id"],
+                entity_type=row["entity_type"],
+                entity_id=row["entity_id"],
+                action=row["action"],
+                actor_user_id=row["actor_member_id"],
+                actor_member_id=row["actor_member_id"],
+                occurred_at=row["occurred_at"],
+                target_name=name,
+                target_path=path,
+                related_count=related[row["id"]],
+            )
         )
-        .where(
-            AuditEvent.household_id == principal.household_id,
-            AuditEvent.entity_type.in_(BUSINESS_TYPES),
-            AuditEvent.action.notin_(("login", "reveal")),
-            or_(AuditEvent.entity_type != "cash_record", manual_income),
-        )
-        .order_by(AuditEvent.occurred_at.desc(), AuditEvent.id.desc())
-        .limit(5)
-    ).all()
-    return [
-        RecentActivityItem(
-            id=row.id,
-            entity_type=row.entity_type,
-            entity_id=row.entity_id,
-            action=row.action,
-            actor_user_id=member_id,
-            occurred_at=row.occurred_at,
-        )
-        for row, member_id in rows
-    ]
+    return items
 
 
 def get_overview(session: Session, principal: Principal, month: str) -> HouseholdOverviewResponse:
     begin_readonly_snapshot(session)
+    today = recurring_service.today()
     holdings, account_rows = _holdings(session, principal, month)
+    insurance = _insurance(session, principal)
+    homecare, replacements, warranties = _homecare(session, principal, today)
+    claims = (
+        _claims_missing_documents(session, principal) if insurance.documents_required_count else []
+    )
     return HouseholdOverviewResponse(
         month=month,
         holdings=holdings,
         investments=_investments(account_rows, holdings),
         cards=_registered(session, principal, Card, (Card.alias, Card.product_name)),
         appliances=_registered(session, principal, Appliance, (Appliance.name,)),
-        insurance=_insurance(session, principal),
+        insurance=insurance,
         plan=_plan(session, principal, month),
-        homecare=_homecare(session, principal),
+        homecare=homecare,
         recent_activity=_recent_activity(session, principal),
+        # What is next and what needs a hand follow today, whichever month is on screen.
+        upcoming_payments=expense_plan_service.upcoming_payments(session, principal, today),
+        attention=_attention(today, replacements, claims, warranties),
     )

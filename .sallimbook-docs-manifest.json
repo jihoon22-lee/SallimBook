@@ -58,20 +58,20 @@
       "git_sha1": "0dbec93b32ec25dfaea04e8227f4516fd3fcd651"
     },
     "docs/domain-and-calculation-rules.md": {
-      "sha256": "d63ad4df046ee8d0540a6130ece293cb3e0682d76d8ef7cd13d1751a4110eb5b",
-      "git_sha1": "08250038aa939d996e26feacceb0a66886a525d6"
+      "sha256": "255f22a350cbc07444415564684df9790f8a9b66b9aed552c9a21f5e3981573d",
+      "git_sha1": "df269b81720badbfd6537ee89abfc9da8d23dab6"
     },
     "docs/data-model.md": {
       "sha256": "f7f9483c4ca9e800e36dcf95b02a62f56b3b2bf5b57d0459d5248d6a323b3f35",
       "git_sha1": "1607e496bdc3aeecfffd62a560cbe6436449ed43"
     },
     "docs/api-contract.md": {
-      "sha256": "4e096c447ca9fbcdcb9ecb89c73fa8b41b05b1a72280a4d11a2e69c890d8220c",
-      "git_sha1": "3f8cd35988a619fb96800f810731430dd715c401"
+      "sha256": "f556eacb2fcdd061062319dd503a6d8a388e573ab453a4c3047cbdbd334d67b8",
+      "git_sha1": "111d737ac0261be7f795e4ca35b7fca3000c0dfe"
     },
     "docs/screen-specifications.md": {
-      "sha256": "33139f439237d94d727ed7aec674f6e11da17c122c0a2a04d9787df7a0bad088",
-      "git_sha1": "ea4ce07eec63206f49c7dd80e21b3fa316c43a39"
+      "sha256": "e5b0786acbe1ea51068a48c6ddbfa2d7eee836065730202f39fc506b94c21423",
+      "git_sha1": "a824284f957051df69e3db1ed11f0f856d4f8f32"
     },
     "docs/security-authentication.md": {
       "sha256": "3958dcab48f20fe7328755dc64234f2f23c300f6bdd30e1e4d35765da2d5fa0e",
@@ -102,8 +102,8 @@
       "git_sha1": "ef012269cc1891ba65bc869badbf5efed032294b"
     },
     "docs/design-system.md": {
-      "sha256": "0181360f0dcca48c42478197cfd090bea322b67c07d5895b5f357e477232ac46",
-      "git_sha1": "b7556b90fc5dc3fb4b35a149be25bc79fffa8a84"
+      "sha256": "667cc201bb06233f006cf8b4813480ebd7ae3f378083e10e028ec74712a23f39",
+      "git_sha1": "300165d12f7a5e4d572b856969167f307b964ddf"
     },
     "docs/future-integrations.md": {
       "sha256": "9efb2233e7edebb057fe8c4ba6e557c86ba34d8085eb43998ac471f9adbf9689",
@@ -114,8 +114,8 @@
       "git_sha1": "8d85b0041b74f1df30d634b0e550a5003979f692"
     },
     "docs/requirements-traceability.md": {
-      "sha256": "78983555b3c780cb344d563cbdaf7541d1b9f24f42f0d58014a14ca41da8c6f6",
-      "git_sha1": "ca146931d52fd1fb26612fe2bf942eb43b92ddf8"
+      "sha256": "470c021859f2c6675c9231903e00477c992571149b1bd389d7847d632ffff556",
+      "git_sha1": "f9c6b9af62860d95ada15497a49d4c89e2dd3d3e"
     },
     "docs/native-bridge-contract.md": {
       "sha256": "bd0443f033844549ddcbe99ce7e4c33d8d7f6b60472999e5319f710aaa4fda86",
@@ -202,8 +202,8 @@
       "git_sha1": "3b15c391bed029ff853281f57cf6393340c9974a"
     },
     "packages/test-fixtures/README.md": {
-      "sha256": "2924cebf650305e8436536ab2a056d883890681a4892050b3ed61458b03b3da3",
-      "git_sha1": "e9361d26f956e78495d6369abca7a5d32d3dedea"
+      "sha256": "73949b4d2ccf5c94db5c502dfea772f3d2b473b8dcd3f959e6cef48c50cd12c8",
+      "git_sha1": "8d43b9d5ff60f6d9993f387a58897dd414fc748c"
     },
     "scripts/test_android_runtime_config.py": {
       "sha256": "dd8de566a7a18cf61bfe6cfad86e7c3cd02a556d189840120ae7e278f543606a",

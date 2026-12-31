@@ -1,50 +1,46 @@
-import { useSearchParams } from "react-router";
 import { useState } from "react";
+import { useSearchParams } from "react-router";
+import { useLinkTarget } from "../../shared/links";
 import {
-  type OwnerFilterValue,
+  OwnerFilter,
   useHouseholdPeople,
-  OwnerFilterBar,
+  type OwnerFilterValue,
 } from "../../shared/OwnerFilterBar";
+import { PageHeader, Tabs } from "../../shared/ui";
 import { useAuth } from "../auth/AuthProvider";
-import { SegmentedTabs } from "../../shared/Skeleton";
 import { CasesTab } from "./CasesTab";
-import { PoliciesTab } from "./PoliciesTab";
 import { PayoutsTab } from "./PayoutsTab";
+import { PoliciesTab } from "./PoliciesTab";
+
+const TABS = [
+  { id: "cases", label: "사건·청구" },
+  { id: "policies", label: "보험 계약" },
+  { id: "payouts", label: "받은 보험금" },
+] as const;
+type InsTab = (typeof TABS)[number]["id"];
 
 export function InsurancePage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const rawTab = searchParams.get("tab") as InsTab | null;
-  const tab: InsTab =
-    rawTab && ["cases", "policies", "payouts"].includes(rawTab) ? rawTab : "cases";
+  const target = useLinkTarget();
+  const requested = searchParams.get("tab");
+  const tab: InsTab = TABS.find((item) => item.id === requested)?.id ?? "cases";
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilterValue>("all");
   const { member } = useAuth();
   const { data: people } = useHouseholdPeople();
 
-  const handleTab = (next: InsTab) => {
-    setSearchParams(next === "cases" ? {} : { tab: next }, { replace: true });
-  };
-
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-extrabold tracking-tight text-[var(--text)]">보험·의료비</h1>
-        <p className="text-xs text-[var(--text-muted)]">
-          사건 안에서 진료·약국·영수증·청구·보험금 수령까지 한 번에 정리해요.
-        </p>
-      </div>
-
-      <SegmentedTabs
+    <>
+      <PageHeader title="보험" />
+      <Tabs
+        label="보험 보기"
         value={tab}
-        onChange={handleTab}
-        items={[
-          { id: "cases", label: "사건·청구" },
-          { id: "policies", label: "내 보험 계약" },
-          { id: "payouts", label: "수령 내역" },
-        ]}
+        onChange={(next) =>
+          setSearchParams(next === "cases" ? {} : { tab: next }, { replace: true })
+        }
+        items={[...TABS]}
       />
-
       {tab !== "payouts" && (
-        <OwnerFilterBar
+        <OwnerFilter
           people={people}
           value={ownerFilter}
           onChange={setOwnerFilter}
@@ -54,12 +50,8 @@ export function InsurancePage() {
       )}
 
       {tab === "cases" && <CasesTab ownerFilter={ownerFilter} />}
-      {tab === "policies" && (
-        <PoliciesTab ownerFilter={ownerFilter} focusId={searchParams.get("focus")} />
-      )}
+      {tab === "policies" && <PoliciesTab ownerFilter={ownerFilter} focusId={target?.id ?? null} />}
       {tab === "payouts" && <PayoutsTab />}
-    </div>
+    </>
   );
 }
-
-type InsTab = "cases" | "policies" | "payouts";

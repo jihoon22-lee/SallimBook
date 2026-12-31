@@ -29,9 +29,12 @@
 - `GET /api/v1/devices`, `DELETE /api/v1/devices/{device_id}`, `POST /api/v1/devices/revoke-others`, `/api/v1/auth/passkeys/*`
 
 ### 대시보드 · 검색 · 연간 리포트
-- `GET /api/v1/household-overview?month=YYYY-MM` — 홈 통합 현황(보유 자산·소유자 정보·투자·지출 여유·보험·가전/소모품 알림·최근 활동)
+- `GET /api/v1/household-overview?month=YYYY-MM` — 홈 통합 현황(보유 자산·소유자 정보·투자·지출 여유·보험·가전/소모품 알림·곧 나갈 돈·챙길 일·최근 활동)
 - `GET /api/v1/household-trends?to=YYYY-MM&months=12` — 12개월 순자산 및 계획 흐름 추이. 자산 추이에는 `ownership_kind` 또는 `owner_member_id` 필터를 적용한다. 지출 계획은 가계 전체 기준을 유지한다.
 - 홈의 월 여유는 현재 예상 수입에서 선택월 지출을 뺀 값이다. `plan.as_of`는 이번 달이면 서울 기준 오늘, 다른 달이면 해당 월말이다. 소비·대출·자산 이동과 미정·환산 불가·제외 금액을 구분한다.
+- 홈의 `upcoming_payments`와 `attention`은 조회한 월과 무관하게 서울 기준 오늘을 따른다. `upcoming_payments`는 오늘부터 7일 뒤까지(`from_date`~`through`) 체크하지 않은 납부 예정이다. `count`·`known_krw`·`unknown_count`는 전체 기준이고 `items`는 날짜가 빠른 5건이다. `attention`은 챙길 일 최대 20건이다. `kind`는 `replacement`(소모품 교체)·`claim_documents`(청구 서류 보완)·`warranty`(보증 만료), `days_left`는 `due_on`까지 남은 날(지났으면 음수), `route`는 처리할 화면이다. 대상과 순서는 [계산 규칙](domain-and-calculation-rules.md)에 정리했다.
+- 홈의 `holdings.items[].display_group`은 화면에서 묶는 기준이다(`cash`·`savings`·`investment`·`real_estate`·`deposit`·`other`·`loan`). 계좌는 계좌 종류, 계좌 없는 자산은 자산 분류로 정한다. `groups` 합계는 기존 `group`을 그대로 쓴다.
+- `route`와 `target_path`는 앱 화면 경로다. `focus`는 그 화면에서 찾아갈 기록, `month`는 열 달을 뜻한다: `/assets?focus=`, `/assets?tab=monthly&month=`, `/living?tab={cards,plans,calendar,income}&focus=`(납부 체크와 수입 기록은 `month` 포함), `/insurance?tab={policies,payouts}&focus=`, `/insurance/cases/{case_id}?focus=`, `/homecare?tab={appliances,stock,due,orders}&focus=`, `/settings`.
 - 인증이 끝난 일반 GET 조회는 하나의 PostgreSQL 읽기 전용 반복 읽기 트랜잭션에서 처리한다. 세션 갱신과 별도 쓰기가 필요한 경로는 명시적으로 분리한다.
 - `GET /api/v1/search?q=...` — 자산·계좌·카드·지출 계획·보험 계약/사건·가전·소모품 통합 검색. 가계별로 범위를 제한한 뒤 종류마다 최대 8건을 반환한다. `total`은 반환 항목 수다.
 - `GET /api/v1/reports/annual?year=YYYY` — 연간 순자산 변화, 수입·상여, 카드 연회비, 의료비·보험 회수율, 월별/소유자별 집계
@@ -52,9 +55,12 @@
 - **`GET /api/v1/expense-plans/calendar?month=YYYY-MM`** — 월별 자동 납부 캘린더
 - **`POST / DELETE /api/v1/expense-plans/{plan_id}/paid-check`** — 원탭 납부 체크/해제
 - `GET / POST /api/v1/income`, `GET / POST /api/v1/income-planning/expected`, `GET / POST /api/v1/income-planning/bonuses`
+- **`POST /api/v1/income-planning/expected/{record_id}/receive`** — 예상 수입을 그 달의 실제 수입으로 기록
 - `GET / POST /api/v1/cards`, `PUT / DELETE /api/v1/cards/{card_id}/stored-details`, `POST /api/v1/cards/{card_id}/stored-details/reveal`
 
 - `GET /api/v1/income/summary?month=YYYY-MM`은 목록 크기와 무관하게 실제 수입을 합산한다. `GET /api/v1/expense-plan-summary?as_of=YYYY-MM-DD`는 기준일에 유효한 계획을 월 환산한다.
+- 수입 요약의 `expected_receipts`는 그 달에 이미 받은 예상 수입(`expected_income_id`)과 수입 기록(`cash_record_id`)의 짝이다. 짝 규칙은 [계산 규칙](domain-and-calculation-rules.md)에 있다.
+- `receive`는 `Idempotency-Key`와 `period_month`를 요구하고, 응답은 수입 등록과 같다. `occurred_on`을 생략하면 월 단위 기록이 된다. `amount_krw`를 생략하면 예상 금액을 쓰며, 예상 금액도 모르면 422 `EXPECTED_AMOUNT_REQUIRED`다. `account_id`를 생략하면 이름이나 종류가 같은 최근 수입의 계좌를 아직 사용 중일 때만 이어 쓰고, `null`이면 계좌 없이 기록한다. 그 달에 받은 기록이 이미 있으면 409 `EXPECTED_ALREADY_RECEIVED`, 사용을 멈춘 예상 수입은 409 `EXPECTED_INCOME_INACTIVE`, 아직 오지 않은 달이나 날짜는 422 `INVALID_OCCURRED_DATE`다.
 - 납부 체크의 POST와 DELETE는 모두 `Idempotency-Key`를 요구한다. 최초 체크는 일정에 존재하는 월만 허용한다. 수정 시 본문의 `check_id`, 해제 시 쿼리의 `month`와 `check_id`, 두 경우 모두 `If-Match`에 달력의 `check_version`을 사용한다. 같은 달에 지우고 다시 만든 체크에는 예전 취소 요청이 적용되지 않는다.
 - `GET /api/v1/{accounts,cards}/{resource_id}/payment-links` 응답의 `plan_count`와 `active_card_count`로 연결 상태를 확인한다. `POST /api/v1/expense-plan-payment-switch/preview`에서 변경 영향과 제한을 확인한 뒤 `POST /api/v1/expense-plan-payment-switch/{plan_id}`에 동일 조건, `preview_digest`, 버전과 멱등키를 보낸다.
 
@@ -78,5 +84,6 @@
 - `GET / POST /api/v1/documents`, `PUT /api/v1/documents/{id}/content` (PDF 50 MiB / 이미지 15 MiB), `GET /api/v1/documents/{id}/download`, `POST /api/v1/documents/{id}/delete`
 - 첨부 요청의 바이트 수와 SHA-256은 업로드 원본 기준이다. 이미지 저장 완료 뒤 조회하는 `size_bytes`와 `checksum_sha256`은 메타데이터를 제거하고 재인코딩한 파일 기준이다. PDF는 원본 값이 유지된다. 용량 예약과 저장 완료 규칙은 [DB 모델](data-model.md)에 정리했다.
 - `POST /api/v1/exports` (JSON/CSV/ZIP), `GET /api/v1/activity-events`, `GET /api/v1/audit-events`
+- `activity-events`는 한 번의 저장을 한 줄로 돌려준다. `target_name`은 지금 이름, `target_path`는 그 기록을 보여 주는 화면(없으면 `null`), `related_count`는 같은 저장에서 같은 종류·같은 동작으로 바뀐 다른 기록 수다. 첨부는 저장이 끝난 파일과 그 삭제만 나오며 연결된 항목의 화면을 연다. 커서는 저장 단위로 이어진다. 홈의 `recent_activity`는 이 목록의 맨 위 5줄이고, `audit-events`는 모든 이벤트를 하나씩 돌려준다.
 
 > v1의 `/api/v1/vault/*` 엔드포인트는 v2에서 제거되었습니다.

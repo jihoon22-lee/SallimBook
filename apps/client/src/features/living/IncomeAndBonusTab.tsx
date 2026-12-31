@@ -142,7 +142,7 @@ export function IncomeAndBonusTab({
             <button
               type="button"
               onClick={() => setIncomeModal("expected")}
-              className="sb-btn-ghost !min-h-7 !px-2 text-xs text-[var(--accent-text)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--accent-text)]"
             >
               <Plus className="h-3.5 w-3.5" /> 추가
             </button>
@@ -165,7 +165,7 @@ export function IncomeAndBonusTab({
             <button
               type="button"
               onClick={() => setIncomeModal("actual")}
-              className="sb-btn-primary !min-h-8 !px-3 text-xs"
+              className="sb-btn-primary sb-btn-sm"
             >
               <Plus className="h-3.5 w-3.5" /> 수입 기록
             </button>
@@ -284,7 +284,7 @@ export function IncomeAndBonusTab({
           <button
             type="button"
             onClick={() => setBonusModal({ mode: "create" })}
-            className="sb-btn-ghost !min-h-7 !px-2 text-xs text-[var(--accent-text)]"
+            className="sb-btn-ghost sb-btn-sm text-[var(--accent-text)]"
           >
             <Plus className="h-3.5 w-3.5" /> 상여 추가
           </button>

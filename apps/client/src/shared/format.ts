@@ -33,6 +33,45 @@ export function formatKrwSigned(value: string | number | bigint | null | undefin
   return `${sign}${grouped}원`;
 }
 
+/** Grouped digits only, for amount columns that show the unit once or not at all. */
+export function formatKrwPlain(
+  value: string | number | bigint | null | undefined,
+  signed = false,
+): string {
+  const text = signed ? formatKrwSigned(value) : formatKrw(value);
+  return text.endsWith("원") ? text.slice(0, -1).replace("-", "−") : text;
+}
+
+/** Large totals in 억/만, truncated to 만: 6억 4,529만. Below 1만 it stays in won. */
+export function formatKrwMan(
+  value: string | number | bigint | null | undefined,
+  signed = false,
+): string {
+  if (value === null || value === undefined || value === "") return "—";
+  const n = parseKrwBigInt(value);
+  const abs = n < 0n ? -n : n;
+  const sign = n < 0n ? "−" : signed && n > 0n ? "+" : "";
+  const group = (v: bigint) => v.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  if (abs < 10_000n) return `${sign}${group(abs)}`;
+  const eok = abs / 100_000_000n;
+  const man = (abs % 100_000_000n) / 10_000n;
+  return (
+    sign + [eok > 0n && `${group(eok)}억`, man > 0n && `${group(man)}만`].filter(Boolean).join(" ")
+  );
+}
+
+/** Exact amount read in 억 and 만: 216만 6,467원. */
+export function formatKrwUnits(value: string | number | bigint | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "미입력";
+  const n = parseKrwBigInt(value);
+  const abs = n < 0n ? -n : n;
+  const rest = abs % 10_000n;
+  if (abs < 10_000n || rest === 0n) {
+    return `${formatKrwMan(n)}${abs < 10_000n ? "" : " "}원`;
+  }
+  return `${formatKrwMan(n)} ${rest.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")}원`;
+}
+
 export function formatKrwCompact(value: string | number | bigint | null | undefined): string {
   if (value === null || value === undefined || value === "") return "0원";
   const n = parseKrwBigInt(value);
@@ -139,6 +178,43 @@ export function formatMonthKo(month: string): string {
   return `${y}년 ${Number(m)}월`;
 }
 
+/** "12월" in the current year, "2025년 12월" otherwise. */
+export function formatMonthShortKo(month: string, current = currentMonthSeoul()): string {
+  return month.slice(0, 4) === current.slice(0, 4)
+    ? `${Number(month.slice(5, 7))}월`
+    : formatMonthKo(month);
+}
+
+const WEEKDAY_KO = ["일", "월", "화", "수", "목", "금", "토"] as const;
+
+/** Calendar parts of a plain date; no time zone is involved. */
+export function dayParts(isoDate: string): { day: number; weekday: string } {
+  const [y, m, d] = isoDate.slice(0, 10).split("-").map(Number);
+  const weekday = WEEKDAY_KO[new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)).getUTCDay()];
+  return { day: d ?? 1, weekday: weekday ?? "" };
+}
+
+/** "1월 21일", with the year only when it differs from today's. */
+export function formatDayKo(isoDate: string, today = todaySeoul()): string {
+  const [y, m, d] = isoDate.slice(0, 10).split("-");
+  if (!y || !m || !d) return isoDate;
+  const short = `${Number(m)}월 ${Number(d)}일`;
+  return y === today.slice(0, 4) || Math.abs(daysBetween(today, isoDate)) < 180
+    ? short
+    : `${y}년 ${short}`;
+}
+
+export function daysBetween(fromIso: string, toIso: string): number {
+  const day = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / 86_400_000;
+  return Math.round(day(toIso) - day(fromIso));
+}
+
+/** Distance from today in the words used on status labels. */
+export function formatDaysLeftKo(daysLeft: number): string {
+  if (daysLeft < 0) return `${-daysLeft}일 지남`;
+  return daysLeft === 0 ? "오늘" : `${daysLeft}일 남음`;
+}
+
 export function formatDateKo(dateStr: string | null | undefined): string {
   if (!dateStr) return "—";
   if (dateStr.includes("T")) {
@@ -174,70 +250,19 @@ export function formatRelativeKo(iso: string | null | undefined): string {
   return formatDateKo(iso);
 }
 
+const CLOCK_KO = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/** "오전 9:12" */
+export function formatClockKo(iso: string): string {
+  return CLOCK_KO.format(new Date(iso));
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-export const ENTITY_LABEL_KO: Record<string, string> = {
-  asset: "자산",
-  financial_account: "계좌",
-  asset_month: "월별 자산",
-  card: "카드",
-  recurring_rule: "지출 계획",
-  expense_plan_check: "납부 체크",
-  obligation: "예정 지출",
-  fixed_settlement: "납부 정산",
-  cash_record: "수입·지출",
-  expected_income: "예상 수입",
-  bonus_award: "상여금",
-  income_conversion: "수입 반영",
-  insurance_policy: "보험 계약",
-  insurance_coverage: "보험 담보",
-  policy_premium_link: "보험료 연결",
-  insurance_case: "보험 사건",
-  medical_node: "진료 기록",
-  medical_expense: "의료비",
-  medical_refund: "의료비 환급",
-  insurance_claim: "보험 청구",
-  insurance_payout: "보험금 수령",
-  insurance_return: "보험금 반환",
-  payout_allocation: "지급 배분",
-  appliance: "가전",
-  consumable: "소모품",
-  appliance_consumable: "소모품 연결",
-  stock_movement: "재고 변동",
-  consumable_replacement: "소모품 교체",
-  consumable_order: "소모품 주문",
-  household_person: "가족 구성원",
-  document: "첨부 문서",
-  document_link: "문서 연결",
-};
-
-export const ACTION_LABEL_KO: Record<string, string> = {
-  create: "등록",
-  update: "수정",
-  delete: "삭제",
-  archive: "보관",
-  confirm: "마감",
-  reopen: "재개방",
-  sync_scope: "범위 동기화",
-  correct: "정정",
-  void: "취소",
-  revoke: "해제",
-  receive: "입고",
-  cancel: "취소",
-  submit: "주문",
-  replace: "교체",
-};
-
-export function formatActivityLabel(
-  entityType: string,
-  action: string,
-  targetName?: string | null,
-): string {
-  const entityKo = targetName || ENTITY_LABEL_KO[entityType] || entityType;
-  const actionKo = ACTION_LABEL_KO[action] || action;
-  return `${entityKo} ${actionKo}`;
 }

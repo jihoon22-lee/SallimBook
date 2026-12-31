@@ -16,7 +16,7 @@ import { apiCall, apiClient, newIdempotencyKey, errorMessageKo } from "../../pla
 import { useWriteMutation } from "../../shared/useWriteMutation";
 import { invalidateInsurance } from "../../shared/invalidations";
 import { PageSkeleton, ErrorBanner, EmptyState, Badge } from "../../shared/Skeleton";
-import { Plus, Stethoscope, Pencil, ArrowRight } from "lucide-react";
+import { Plus, Pencil, ArrowRight } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { EditCaseSheet } from "./EditCaseSheet";
 import { BottomSheet } from "../../shared/BottomSheet";
@@ -106,7 +106,7 @@ export function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
-          className={reviewOnly ? "sb-btn-primary text-xs" : "sb-btn-secondary text-xs"}
+          className={reviewOnly ? "sb-btn-primary" : "sb-btn-secondary"}
           aria-pressed={reviewOnly}
           onClick={() =>
             setParams(
@@ -122,11 +122,7 @@ export function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
         >
           미정산·반환 확인 ({followUp.length})
         </button>
-        <button
-          type="button"
-          onClick={() => setCreateOpen(true)}
-          className="sb-btn-primary !min-h-10 text-xs"
-        >
+        <button type="button" onClick={() => setCreateOpen(true)} className="sb-btn-primary">
           <Plus className="h-4 w-4" />새 사건 등록
         </button>
       </div>
@@ -141,7 +137,6 @@ export function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
         <p className="sb-card p-4 text-sm">현재 확인할 미정산·반환 항목이 없어요.</p>
       ) : cases.length === 0 ? (
         <EmptyState
-          icon={<Stethoscope className="h-6 w-6" />}
           title="등록된 보험 사건이 없어요"
           description="병원 진료나 상해·질병 건을 사건으로 만들어 두면 진료·약국 영수증부터 청구·수령까지 한눈에 정산돼요."
         />
@@ -240,10 +235,7 @@ export function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
           className="space-y-4"
         >
           <div className="space-y-1">
-            <label
-              htmlFor="ic-title"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="ic-title" className="sb-label">
               사건 이름 *
             </label>
             <input
@@ -258,10 +250,7 @@ export function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label
-                htmlFor="ic-who"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="ic-who" className="sb-label">
                 진료 대상자
               </label>
               <OwnerSelect
@@ -273,10 +262,7 @@ export function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
               />
             </div>
             <div className="space-y-1">
-              <label
-                htmlFor="ic-date"
-                className="text-xs font-semibold text-[var(--text-secondary)]"
-              >
+              <label htmlFor="ic-date" className="sb-label">
                 시작일 *
               </label>
               <input
@@ -291,7 +277,7 @@ export function CasesTab({ ownerFilter }: { ownerFilter: OwnerFilterValue }) {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="ic-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="ic-note" className="sb-label">
               진단·메모 (선택)
             </label>
             <input

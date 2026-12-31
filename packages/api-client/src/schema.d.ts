@@ -1841,6 +1841,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/income-planning/expected/{record_id}/receive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Receive Expected */
+        post: operations["receiveExpectedIncome"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/income/convert": {
         parameters: {
             query?: never;
@@ -3240,7 +3257,10 @@ export interface components {
         AccountStatus: "active" | "closed";
         /** @enum {string} */
         AccountType: "checking" | "savings" | "term_deposit" | "brokerage" | "pension_savings" | "irp" | "dc_pension" | "isa" | "cma" | "other";
-        /** ActivityEventResponse */
+        /**
+         * ActivityEventResponse
+         * @description One save, led by its most telling event.
+         */
         ActivityEventResponse: {
             /** Action */
             action: string;
@@ -3272,6 +3292,11 @@ export interface components {
              * Format: date-time
              */
             occurred_at: string;
+            /**
+             * Related Count
+             * @description Other records of the same kind changed the same way in this save; 0 for a single one.
+             */
+            related_count: number;
             /** Request Id */
             request_id: string | null;
             /** Target Name */
@@ -3994,6 +4019,35 @@ export interface components {
             series_kind: "household_net_assets" | "asset_owned_amount";
             /** To Month */
             to_month: string;
+        };
+        /**
+         * AttentionItem
+         * @description Something to look after as of today, with the screen that settles it.
+         */
+        AttentionItem: {
+            /**
+             * Days Left
+             * @description Days until due_on; negative once it has passed.
+             */
+            days_left: number | null;
+            /** Detail */
+            detail: string | null;
+            /** Due On */
+            due_on: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "replacement" | "claim_documents" | "warranty";
+            /** Route */
+            route: string;
+            /** Title */
+            title: string;
         };
         /** AuditEventResponse */
         AuditEventResponse: {
@@ -5611,6 +5665,8 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** @enum {string} */
+        DisplayGroup: "cash" | "investment" | "savings" | "real_estate" | "deposit" | "other" | "loan";
         /** DocumentCreate */
         DocumentCreate: {
             /** Checksum Sha256 */
@@ -5910,6 +5966,46 @@ export interface components {
             record_count: number;
             /** Unknown Count */
             unknown_count: number;
+        };
+        /**
+         * ExpectedReceipt
+         * @description The actual income of the month that settles one active expected income.
+         */
+        ExpectedReceipt: {
+            /** Amount Krw */
+            amount_krw: string;
+            /**
+             * Cash Record Id
+             * Format: uuid
+             */
+            cash_record_id: string;
+            /**
+             * Expected Income Id
+             * Format: uuid
+             */
+            expected_income_id: string;
+            /** Occurred On */
+            occurred_on: string | null;
+        };
+        /**
+         * ExpectedReceive
+         * @description One month's actual receipt of an expected income.
+         */
+        ExpectedReceive: {
+            /**
+             * Account Id
+             * @description Omit to follow the account of the previous matching record; null for none.
+             */
+            account_id?: string | null;
+            /**
+             * Amount Krw
+             * @description Omit to use the expected amount.
+             */
+            amount_krw?: string | null;
+            /** Occurred On */
+            occurred_on?: string | null;
+            /** Period Month */
+            period_month: string;
         };
         /** ExpectedResponse */
         ExpectedResponse: {
@@ -6524,6 +6620,8 @@ export interface components {
         /** HouseholdOverviewResponse */
         HouseholdOverviewResponse: {
             appliances: components["schemas"]["RegisteredItems"];
+            /** Attention */
+            attention: components["schemas"]["AttentionItem"][];
             cards: components["schemas"]["RegisteredItems"];
             holdings: components["schemas"]["HoldingsOverview"];
             homecare?: components["schemas"]["HomecareOverview"];
@@ -6534,6 +6632,7 @@ export interface components {
             plan: components["schemas"]["MonthlyPlanOverview"];
             /** Recent Activity */
             recent_activity?: components["schemas"]["RecentActivityItem"][];
+            upcoming_payments: components["schemas"]["UpcomingPayments"];
         };
         /** HouseholdTrendsResponse */
         HouseholdTrendsResponse: {
@@ -6707,6 +6806,8 @@ export interface components {
         /** IncomeSummaryResponse */
         IncomeSummaryResponse: {
             expected: components["schemas"]["ExpectedIncomeSummary"];
+            /** Expected Receipts */
+            expected_receipts: components["schemas"]["ExpectedReceipt"][];
             /** Members */
             members: components["schemas"]["MemberIncomeSummary"][];
             /** Period Month */
@@ -7896,6 +7997,8 @@ export interface components {
             /** Basis Month */
             basis_month: string | null;
             category: components["schemas"]["AssetCategory"];
+            /** @description What the item is for: an account by its type, anything else by category. */
+            display_group: components["schemas"]["DisplayGroup"];
             group: components["schemas"]["HoldingGroup"];
             /** Household Share */
             household_share: string;
@@ -9185,13 +9288,19 @@ export interface components {
              */
             password: string;
         };
-        /** RecentActivityItem */
+        /**
+         * RecentActivityItem
+         * @description One save by a member, by the same rules as the activity list.
+         */
         RecentActivityItem: {
             /** Action */
             action: string;
+            /** Actor Member Id */
+            actor_member_id: string | null;
             /**
              * Actor User Id
              * Format: uuid
+             * @description Kept for older apps; the same as actor_member_id.
              */
             actor_user_id: string;
             /**
@@ -9211,6 +9320,12 @@ export interface components {
              * Format: date-time
              */
             occurred_at: string;
+            /** Related Count */
+            related_count: number;
+            /** Target Name */
+            target_name: string | null;
+            /** Target Path */
+            target_path: string | null;
         };
         /** @enum {string} */
         RecordStatus: "active" | "ended";
@@ -9972,6 +10087,59 @@ export interface components {
         TreatmentState: "ongoing" | "ended";
         /** @enum {string} */
         TrendValueState: "missing_month" | "missing_item" | "outside_filter" | "missing_value" | "unconfirmed" | "verified";
+        /** UpcomingPayment */
+        UpcomingPayment: {
+            /** Account Id */
+            account_id: string | null;
+            /** Card Id */
+            card_id: string | null;
+            /**
+             * Due Date
+             * Format: date
+             */
+            due_date: string;
+            /** Economic Type */
+            economic_type: string;
+            /** Expected Amount Krw */
+            expected_amount_krw: string | null;
+            /** Month */
+            month: string;
+            /** Payment Method Name */
+            payment_method_name: string | null;
+            /**
+             * Rule Id
+             * Format: uuid
+             */
+            rule_id: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * UpcomingPayments
+         * @description Budgeted calendar payments from today through the next week that nobody checked yet.
+         *
+         *     The counts and the known sum cover every such payment; items lists only the first few.
+         */
+        UpcomingPayments: {
+            /** Count */
+            count: number;
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /** Items */
+            items: components["schemas"]["UpcomingPayment"][];
+            /** Known Krw */
+            known_krw: string;
+            /**
+             * Through
+             * Format: date
+             */
+            through: string;
+            /** Unknown Count */
+            unknown_count: number;
+        };
         /** @enum {string} */
         VerificationState: "missing" | "carried_unconfirmed" | "verified";
         /** WebLoginResponse */
@@ -24870,6 +25038,119 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExpectedResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    receiveExpectedIncome: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpectedReceive"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    /** @description Quoted immutable cash record version. */
+                    ETag?: string;
+                    /** @description Created income resource path. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashResponse"];
                 };
             };
             /** @description Bad Request */

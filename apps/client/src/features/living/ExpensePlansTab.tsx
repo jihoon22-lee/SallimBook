@@ -12,7 +12,7 @@ import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
 import { todaySeoul, addKrw, formatKrw } from "../../shared/format";
 import { PageSkeleton, ErrorBanner, EmptyState, Badge } from "../../shared/Skeleton";
 import { activeTerms } from "../../shared/household";
-import { Search, Plus, CalendarCheck2, Pencil } from "lucide-react";
+import { Search, Plus, Pencil } from "lucide-react";
 import { ECONOMIC_KO, FREQUENCY_KO } from "./moneyLabels";
 import { CreateExpensePlanSheet, EditExpensePlanSheet } from "./ExpensePlanSheets";
 import { invalidateFinancial } from "../../shared/invalidations";
@@ -115,7 +115,7 @@ export function ExpensePlansTab({
         <button
           type="button"
           onClick={() => setCreateOpen(true)}
-          className="sb-btn-primary !min-h-11 shrink-0 text-xs"
+          className="sb-btn-primary shrink-0"
         >
           <Plus className="h-4 w-4" />
           지출 계획 추가
@@ -137,7 +137,6 @@ export function ExpensePlansTab({
       </p>
       {normalized.length === 0 ? (
         <EmptyState
-          icon={<CalendarCheck2 className="h-6 w-6" />}
           title="등록된 지출 계획이 없어요"
           description="관리비, 통신비, 보험료, 구독료, 저축 계획을 등록하면 매달 자동으로 납부 캘린더가 만들어져요."
         />

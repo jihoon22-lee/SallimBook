@@ -434,3 +434,11 @@ def test_supplementary_money_states_and_rounding_examples():
         if case["basis"] == "whole":
             owned *= Decimal(case["share"])
         assert str(owned.quantize(Decimal("1"), rounding=ROUND_HALF_UP)) == case["owned_krw"]
+    for case in edges["investment_return"]:
+        gain = int(case["value_krw"]) - int(case["put_in_krw"])
+        if case["put_in_krw"] == "0":
+            assert case["percent"] is None
+            continue
+        rate = Decimal(gain) * 100 / Decimal(case["put_in_krw"])
+        rounded = rate.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        assert Decimal(case["percent"]) == rounded and case["percent"] != "-0.0"

@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Header, Query, Response
 
 from sallimbook.cashflow import planning_service as service
 from sallimbook.cashflow.planning_models import BonusAward, ExpectedIncome
@@ -14,8 +14,11 @@ from sallimbook.cashflow.planning_schemas import (
     ExpectedChange,
     ExpectedInput,
     ExpectedList,
+    ExpectedReceive,
     ExpectedResponse,
 )
+from sallimbook.cashflow.router import CREATED_HEADERS
+from sallimbook.cashflow.schemas import CashResponse
 from sallimbook.identity.dependencies import PrincipalDependency, SessionDependency
 
 router = APIRouter(prefix="/api/v1/income-planning", tags=["income"])
@@ -63,6 +66,27 @@ def change_expected(
     return service.change_expected(
         session, principal, record_id, payload, if_match, idempotency_key
     )
+
+
+@router.post(
+    "/expected/{record_id}/receive",
+    response_model=CashResponse,
+    operation_id="receiveExpectedIncome",
+    status_code=201,
+    responses={201: {"headers": CREATED_HEADERS}},
+)
+def receive_expected(
+    record_id: UUID,
+    payload: ExpectedReceive,
+    principal: PrincipalDependency,
+    session: SessionDependency,
+    response: Response,
+    idempotency_key: Key,
+):
+    result = service.receive_expected(session, principal, record_id, payload, idempotency_key)
+    response.headers["ETag"] = f'"{result.version}"'
+    response.headers["Location"] = f"/api/v1/income/{result.id}"
+    return result
 
 
 @router.get("/bonuses", response_model=BonusList, operation_id="listBonusAwards")

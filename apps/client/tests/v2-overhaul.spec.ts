@@ -3,58 +3,113 @@ import { expect, test } from "@playwright/test";
 import { MEMBER_ME, PERSON_ME, POLICY_ID, CASE_ID, mockV2Api } from "./v2Fixture";
 
 test.describe("SallimBook v2 Overhaul E2E", () => {
-  test("Home dashboard, owner filter, theme toggle & zero horizontal overflow", async ({
+  test("Home shows what we have, what is left, what is due and what to look after", async ({
     page,
   }) => {
     await mockV2Api(page);
     await page.goto("/");
 
-    await expect(page.getByText("180,000,000원").first()).toBeVisible();
-    await expect(page.getByText("오늘 챙길 일")).toBeVisible();
-    await expect(page.getByText("소모품 교체 기한 경과 1건")).toBeVisible();
-    await expect(page.getByText("우리 집 최근 활동")).toBeVisible();
+    await expect(page.getByText("1억 8,000만 원")).toBeVisible();
+    await expect(page.getByText("일부는 11월에 적은 금액이에요.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "이번 달 남는 돈" })).toBeVisible();
+    await expect(page.getByText("190만 원")).toBeVisible();
+    await expect(page.getByText("7일 안 2건 320,000원")).toBeVisible();
+    await expect(page.getByRole("link", { name: "나노필터 교체" })).toBeVisible();
+    await expect(page.getByText("11월 자산 금액 입력")).toBeVisible();
+    await expect(page.getByText("수진", { exact: true })).toBeVisible();
+    // Nothing on the first screen asks for month-end input.
+    await expect(page.getByRole("button", { name: /마감|저장|업데이트/ })).toHaveCount(0);
 
-    // Filter by 공동
-    await page.getByRole("button", { name: "공동", exact: true }).click();
-    await expect(page.getByText("280,000,000원").first()).toBeVisible();
-
-    // Toggle theme (system -> light -> dark)
-    const themeBtn = page.getByRole("button", { name: /화면 테마 전환/ });
-    await themeBtn.click();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    await themeBtn.click();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-
-    // Verify no horizontal overflow on viewport (critical for mobile!)
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-    );
-    expect(overflow).toBe(false);
+    // Another month changes only its own card.
+    await page.getByRole("button", { name: "다음 달" }).click();
+    await expect(page.getByRole("heading", { name: "2027년 1월 남는 돈" })).toBeVisible();
+    await expect(page.getByText("1억 8,000만 원")).toBeVisible();
   });
 
-  test("Assets: frictionless account reveal, batch balance update & live comparison", async ({
+  test("No screen is wider than the phone", async ({ page }) => {
+    await mockV2Api(page);
+    for (const path of ["/", "/assets", "/assets?tab=monthly", "/assets?tab=compare", "/more"]) {
+      await page.goto(path);
+      await expect(page.locator(".sb-skeleton")).toHaveCount(0);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      expect(overflow, path).toBe(false);
+    }
+  });
+
+  test("Each line on the home screen opens the item it is about", async ({ page }) => {
+    await mockV2Api(page);
+    await page.goto("/");
+    await page.getByRole("link", { name: "발목 염좌 통원 치료 청구 서류" }).click();
+    await expect(page).toHaveURL(new RegExp(`/insurance/cases/${CASE_ID}`));
+    await page.goBack();
+    await page.getByRole("link", { name: "11월 자산 금액 입력" }).click();
+    await expect(page.getByRole("tab", { name: "월말 금액" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.getByText("11월", { exact: true })).toBeVisible();
+  });
+
+  test("Home and assets still open from an answer without the newer fields", async ({ page }) => {
+    await mockV2Api(page, { olderServer: true });
+    await page.goto("/");
+    await expect(page.getByText("1억 8,000만 원")).toBeVisible();
+    await expect(page.getByText("월말 금액 수정")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "곧 나갈 돈" })).toHaveCount(0);
+    await page.goto("/assets");
+    await expect(page.getByRole("heading", { name: "입출금" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "대출" })).toBeVisible();
+  });
+
+  test("The theme chosen in settings wins over the device", async ({ page }) => {
+    await mockV2Api(page);
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "라이트" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.getByRole("button", { name: "다크" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  });
+
+  test("Assets: account number, one amount, the month at once and the comparison", async ({
     page,
   }) => {
     const state = await mockV2Api(page);
     await page.goto("/assets");
 
-    // 1-tap account reveal (no 5-min re-login!)
-    await expect(page.getByText("우리집 생활비 통장")).toBeVisible();
-    await page.getByRole("button", { name: "계좌번호 보기" }).click();
-    await expect(page.getByText("110-123-456789")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "예·적금" })).toBeVisible();
+    await page.getByRole("button", { name: "우리집 생활비 통장", exact: true }).click();
+    const detail = page.getByRole("dialog", { name: "우리집 생활비 통장" });
+    await detail.getByRole("button", { name: "계좌번호 보기" }).click();
+    await expect(detail.getByText("110-123-456789")).toBeVisible();
+    // The detail also shows what is paid from this account.
+    await expect(detail.getByText("생활비 주력카드")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
 
-    // Switch to inline batch balance update
-    await page.getByRole("tab", { name: "월말 업데이트" }).click();
-    const input = page.getByLabel("우리집 생활비 통장 금액 (원)");
-    await input.fill("285000000");
-    await page.getByRole("button", { name: "변경사항 일괄 저장" }).click();
-    await expect(page.getByText("변경사항을 일괄 저장했어요.")).toBeVisible();
+    // Our own share only: the filter keeps the same groups.
+    await page.getByLabel("누구 것을 볼지").selectOption({ label: "지훈" });
+    await expect(page.getByText("주택담보대출")).toBeVisible();
+    await expect(page.getByText("우리집 생활비 통장")).toHaveCount(0);
+    await page.getByLabel("누구 것을 볼지").selectOption({ label: "가족 전체" });
+
+    await page.getByRole("button", { name: /새마을금고 비상금 금액 적기/ }).click();
+    await page.getByRole("dialog").getByRole("textbox").fill("5000000");
+    await page.getByRole("button", { name: "저장", exact: true }).click();
+    await expect(page.getByText("새마을금고 비상금 12월 금액을 저장했어요.")).toBeVisible();
     expect(state.getBatchSavedCount()).toBe(1);
 
-    // Switch to unconfirmed live comparison
+    await page.getByRole("tab", { name: "월말 금액" }).click();
+    await page.getByLabel("우리집 생활비 통장 금액 (원)").fill("285000000");
+    await page.getByRole("button", { name: "1건 저장" }).click();
+    await expect(page.getByText("12월 금액을 저장했어요.", { exact: true })).toBeVisible();
+    expect(state.getBatchSavedCount()).toBe(2);
+
     await page.getByRole("tab", { name: "월간 비교" }).click();
-    await expect(page.getByText("실시간 월간 순자산 비교")).toBeVisible();
-    await expect(page.getByText("+11,000,000원 (6.51%)")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "순자산 변화" })).toBeVisible();
+    await expect(page.getByText("+11,000,000원")).toBeVisible();
+    await expect(page.getByText("6.51%")).toBeVisible();
   });
 
   test("Money Flow: auto payment calendar 1-tap toggle & passwordless card reveal", async ({
@@ -117,9 +172,9 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
 
     // Annual Report
     await page.goto("/reports/annual");
-    await expect(page.getByText("2026년 우리 집 결산")).toBeVisible();
+    await expect(page.getByText("2026년", { exact: true })).toBeVisible();
     await expect(page.getByText("+35,000,000원")).toBeVisible();
-    await expect(page.getByText("회수율 75.0%")).toBeVisible();
+    await expect(page.getByText("75.0%")).toBeVisible();
   });
 
   test("Offline read-only banner displays cleanly when network drops", async ({
@@ -128,10 +183,10 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
   }) => {
     await mockV2Api(page);
     await page.goto("/");
-    await expect(page.getByText("180,000,000원").first()).toBeVisible();
+    await expect(page.getByText("1억 8,000만 원")).toBeVisible();
 
     await context.setOffline(true);
-    await expect(page.getByText(/오프라인 읽기 전용 모드예요/)).toBeVisible();
+    await expect(page.getByText(/연결이 끊겨 보기만 할 수 있어요/)).toBeVisible();
     await context.setOffline(false);
   });
 
@@ -141,12 +196,12 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     const state = await mockV2Api(page);
     await page.goto("/assets");
 
-    // Existing account without number shows "+ 번호 추가"
-    await expect(page.getByText("새마을금고 비상금")).toBeVisible();
-    await page.getByRole("button", { name: /계좌번호 미등록/ }).click();
+    // The detail of an account without a number offers to add one.
+    await page.getByRole("button", { name: "새마을금고 비상금", exact: true }).click();
+    await page.getByRole("button", { name: "번호 추가" }).click();
 
     await page.getByRole("textbox", { name: /계좌번호/ }).fill("9002-1234-56789");
-    await page.getByLabel("계좌 이름 *").fill("새마을금고 저축통장");
+    await page.getByLabel("이름", { exact: true }).fill("새마을금고 저축통장");
     await page.getByRole("button", { name: "저장", exact: true }).click();
 
     await expect(page.getByText("계좌 정보를 저장했어요.")).toBeVisible();
@@ -288,7 +343,8 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     // 1. AnnualReportPage: bonus is included in actual income, never double-counted
     await page.goto("/reports/annual");
     await expect(page.getByText("96,000,000원")).toBeVisible();
-    await expect(page.getByText("상여 수령 12,000,000원 포함")).toBeVisible();
+    await expect(page.getByText("그중 상여")).toBeVisible();
+    await expect(page.getByText("12,000,000원", { exact: true })).toBeVisible();
     await expect(page.getByText("108,000,000원")).toHaveCount(0);
 
     // 2. CaseWorkspacePage: CLAIM_STATE_KO labels + RecordPayoutSheet clear & retype + EditCaseSheet preserves diagnosis_note
@@ -310,7 +366,7 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     expect(recordedPayoutAmount).toBe("32000");
 
     // EditCaseSheet: open, change only title, ensure diagnosis_note is preserved in PATCH payload
-    await page.getByRole("button", { name: "사건 수정" }).click();
+    await page.getByRole("button", { name: "발목 염좌 통원 치료 수정" }).click();
     await expect(page.getByLabel("진단·메모 (선택)")).toHaveValue("정형외과 물리치료");
     await page.getByLabel("사건 이름 *").fill("발목 염좌 물리치료");
     await page.getByRole("button", { name: "저장", exact: true }).click();
@@ -339,17 +395,18 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     });
 
     await page.goto("/assets");
-    await page.getByRole("button", { name: "부동산·대출·기타 자산 추가" }).click();
-    await page.getByLabel("이름 *").fill("테스트");
+    await page.getByRole("button", { name: "계좌나 자산 추가" }).click();
+    await page.getByRole("button", { name: "부동산, 보증금, 대출" }).click();
+    await page.getByLabel("이름", { exact: true }).fill("테스트");
     await page.getByRole("button", { name: "저장", exact: true }).click();
     await expect(page.getByText("입력 내용을 확인해 주세요. (이름)")).toBeVisible();
     await expect(page.getByText("[object Object]")).toHaveCount(0);
 
     // 4. "이 달 마감" works with 0 edits
-    await page.getByRole("button", { name: "취소" }).click();
-    await page.getByRole("tab", { name: "월말 업데이트" }).click();
+    await page.getByRole("button", { name: "창 닫기" }).click();
+    await page.getByRole("tab", { name: "월말 금액" }).click();
     await page.getByRole("button", { name: "이 달 마감" }).click();
-    await expect(page.getByText(/마감 저장했어요/)).toBeVisible();
+    await expect(page.getByText("12월을 마감했어요.")).toBeVisible();
     expect(confirmedMonth).toBe(true);
   });
 });
@@ -425,7 +482,7 @@ test("Android onboarding probes follow login, cancellation and the authenticated
   expect(await page.evaluate(home)).toBe(false);
   await page.waitForFunction(`(${setup})(false)`);
   expect(await page.evaluate(`(${setup})(true)`)).toBe(true);
-  await expect(page.getByText("180,000,000원").first()).toBeVisible();
+  await expect(page.getByText("1억 8,000만 원")).toBeVisible();
   expect(await page.evaluate(home)).toBe(true);
   expect(await page.evaluate(asset("home_state"))).toBe("1111000111");
   expect(await page.evaluate(asset("care_error"))).toBe("NONE");

@@ -2,9 +2,12 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
+from sallimbook.accounts.models import FinancialAccount
+from sallimbook.assets.models import Asset
 from sallimbook.cashflow import service as cash
+from sallimbook.cashflow.calculations import expected_kind, match_receipts
 from sallimbook.cashflow.planning_models import BonusAward, ExpectedIncome, IncomePlanningRevision
 from sallimbook.cashflow.planning_schemas import BonusResponse, ExpectedResponse
 from sallimbook.cashflow.schemas import CashInput
@@ -211,6 +214,124 @@ def change_expected(session, principal, record_id, payload, if_match, key):
         kind="expected",
         record_id=record_id,
         if_match=if_match,
+    )
+
+
+def _previous_account(session, principal, expected, kind, payload):
+    """The account of the latest matching record, while it can still take this one."""
+    record = cash.CashRecord
+    named = record.note.is_not_distinct_from(expected.label)
+    previous = session.execute(
+        select(record.account_id, FinancialAccount.opened_on, Asset.ended_on)
+        .outerjoin(
+            FinancialAccount,
+            (FinancialAccount.household_id == record.household_id)
+            & (FinancialAccount.id == record.account_id),
+        )
+        .outerjoin(
+            Asset,
+            (Asset.household_id == FinancialAccount.household_id)
+            & (Asset.id == FinancialAccount.asset_id),
+        )
+        .where(
+            record.household_id == principal.household_id,
+            record.member_id == expected.member_id,
+            record.state == "active",
+            record.kind.in_(cash.INCOME_KINDS),
+            or_(named, record.kind == kind),
+        )
+        .order_by(
+            named.desc(),
+            record.period_month.desc(),
+            record.occurred_on.desc().nulls_last(),
+            record.created_at.desc(),
+            record.id.desc(),
+        )
+        .limit(1)
+    ).first()
+    if (
+        previous is None
+        or previous.ended_on is not None
+        or cash._before_start(
+            payload.occurred_on, month_start(payload.period_month), previous.opened_on
+        )
+    ):
+        return None
+    return previous.account_id
+
+
+def receive_expected(session, principal, record_id, payload, key):
+    """Record the month's actual receipt of an expected income, once for the household."""
+    cash.lock_cash_household(session, principal)
+
+    def execute():
+        expected = scoped_entity(session, ExpectedIncome, record_id, principal)
+        if not expected.active:
+            raise DomainError(
+                "EXPECTED_INCOME_INACTIVE",
+                "사용을 멈춘 예상 수입이에요. 수입 기록에서 직접 입력해 주세요.",
+                409,
+            )
+        month = month_start(payload.period_month)
+        if month > cash.utcnow().astimezone(SEOUL).date().replace(day=1):
+            raise DomainError(
+                "INVALID_OCCURRED_DATE", "아직 오지 않은 달의 수입은 기록할 수 없어요.", 422
+            )
+        # The household lock is held, so a spouse's receipt is either visible here or waits.
+        records = session.scalars(
+            select(cash.CashRecord).where(
+                cash.CashRecord.household_id == principal.household_id,
+                cash.CashRecord.member_id == expected.member_id,
+                cash.CashRecord.period_month == month,
+                cash.CashRecord.kind.in_(cash.INCOME_KINDS),
+                cash.CashRecord.state == "active",
+            )
+        )
+        if expected.id in match_receipts(cash.active_expected(session, principal), records):
+            raise DomainError(
+                "EXPECTED_ALREADY_RECEIVED", "이 달에 받은 것으로 이미 기록돼 있어요.", 409
+            )
+        amount = payload.amount_krw
+        if amount is None and expected.amount_krw is not None:
+            amount = krw_string(expected.amount_krw)
+        if amount is None or amount == "0":
+            raise DomainError("EXPECTED_AMOUNT_REQUIRED", "받은 금액을 입력해 주세요.", 422)
+        kind = expected_kind(expected.label)
+        row = cash.prepare_cash_record(
+            session,
+            principal,
+            CashInput(
+                member_id=expected.member_id,
+                amount_krw=amount,
+                period_month=payload.period_month,
+                date_precision="month" if payload.occurred_on is None else "day",
+                occurred_on=payload.occurred_on,
+                account_id=(
+                    payload.account_id
+                    if "account_id" in payload.model_fields_set
+                    else _previous_account(session, principal, expected, kind, payload)
+                ),
+                # The name ties the record to this expected income; see match_receipts.
+                note=expected.label,
+            ),
+            kind=kind,
+        )
+        return IdempotentResult(row.id, "cash_record", row.version)
+
+    return cash._finish(
+        session,
+        principal,
+        run_idempotent(
+            session,
+            principal,
+            "income.expected.receive",
+            key,
+            {
+                "id": str(record_id),
+                "body": payload.model_dump(mode="json", exclude_unset=True),
+            },
+            execute,
+        ),
     )
 
 

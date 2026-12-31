@@ -1,211 +1,172 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import {
-  BarChart3,
-  ChevronLeft,
-  ChevronRight,
-  CreditCard,
-  HeartPulse,
-  TrendingUp,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import type { components } from "@sallimbook/api-client";
 import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
+import { DualBarChart, TrendLineChart } from "../../shared/Charts";
 import {
   addKrw,
   currentMonthSeoul,
   formatKrw,
   formatKrwSigned,
+  formatMonthShortKo,
   parseKrwBigInt,
 } from "../../shared/format";
-import { DualBarChart, ShareBar, TrendLineChart } from "../../shared/Charts";
-import { ErrorBanner, PageSkeleton } from "../../shared/Skeleton";
+import { ErrorBanner, ListSkeleton } from "../../shared/Skeleton";
+import { Amount, Fact, Facts, PageHeader, Section } from "../../shared/ui";
+
+type Report = components["schemas"]["AnnualReportResponse"];
 
 export function AnnualReportPage() {
-  const defaultYear = Number(currentMonthSeoul().slice(0, 4)) || 2026;
-  const [year, setYear] = useState(defaultYear);
-
+  const thisYear = Number(currentMonthSeoul().slice(0, 4));
+  const [year, setYear] = useState(thisYear);
   const query = useQuery({
     queryKey: ["annual-report", year],
     queryFn: () =>
-      apiCall(() =>
-        apiClient.GET("/api/v1/reports/annual", {
-          params: { query: { year } },
-        }),
-      ),
+      apiCall(() => apiClient.GET("/api/v1/reports/annual", { params: { query: { year } } })),
   });
-
   const report = query.data;
-  const netChangeBig = parseKrwBigInt(report?.net_assets_change_krw);
-  const netPoints = (report?.months ?? []).map((m) => ({
-    label: m.month,
-    valueKrw: m.net_assets_krw ?? null,
-  }));
-
-  const flowItems = (report?.months ?? []).map((m) => ({
-    label: m.month,
-    primaryKrw: m.actual_income_krw,
-    secondaryKrw: addKrw([m.planned_spending_krw, m.planned_loan_krw, m.planned_transfer_krw]),
-  }));
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--accent-text)]">
-            <BarChart3 className="h-4 w-4" />
-            연간 가계 결산 리포트
-          </div>
-          <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-[var(--text)]">
-            {year}년 우리 집 결산
-          </h1>
-        </div>
-
-        <div className="flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-1 py-1">
-          <button
-            type="button"
-            aria-label="이전 연도"
-            onClick={() => setYear((y) => Math.max(2000, y - 1))}
-            className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-[var(--surface-subtle)]"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <span className="min-w-[4.5rem] text-center text-sm font-bold tabular-nums">
-            {year}년
-          </span>
-          <button
-            type="button"
-            aria-label="다음 연도"
-            disabled={year >= defaultYear}
-            onClick={() => setYear((y) => Math.min(defaultYear, y + 1))}
-            className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-[var(--surface-subtle)] disabled:opacity-40"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        </div>
+    <>
+      <PageHeader title="연간 리포트" back="/more" />
+      <div className="-ml-2.5 flex items-center pb-1">
+        <button
+          type="button"
+          aria-label="이전 연도"
+          disabled={year <= 2000}
+          onClick={() => setYear((y) => y - 1)}
+          className="sb-icon-btn"
+        >
+          <ChevronLeft className="h-5 w-5" />
+        </button>
+        <span className="min-w-16 text-center font-semibold tabular-nums">{year}년</span>
+        <button
+          type="button"
+          aria-label="다음 연도"
+          disabled={year >= thisYear}
+          onClick={() => setYear((y) => y + 1)}
+          className="sb-icon-btn"
+        >
+          <ChevronRight className="h-5 w-5" />
+        </button>
       </div>
-
-      {query.isLoading && <PageSkeleton />}
       {query.isError && (
         <ErrorBanner message={errorMessageKo(query.error)} onRetry={() => void query.refetch()} />
       )}
+      {report ? <YearInReview report={report} /> : !query.isError && <ListSkeleton />}
+    </>
+  );
+}
 
-      {report && (
-        <>
-          {/* KPI Row */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="sb-card p-4">
-              <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-                <span>연간 순자산 변화</span>
-                <TrendingUp className="h-4 w-4 text-[var(--accent)]" />
-              </div>
-              <p
-                className={`mt-1.5 text-xl font-extrabold tabular-nums ${
-                  netChangeBig > 0n
-                    ? "text-[var(--positive)]"
-                    : netChangeBig < 0n
-                      ? "text-[var(--danger)]"
-                      : "text-[var(--text)]"
-                }`}
-              >
-                {report.net_assets_change_krw !== null
-                  ? formatKrwSigned(report.net_assets_change_krw)
-                  : "데이터 부족"}
-              </p>
-              <p className="mt-1 text-xs text-[var(--text-muted)] tabular-nums">
-                말일 기준 {formatKrw(report.end_net_assets_krw)}
-              </p>
-            </div>
-
-            <div className="sb-card p-4">
-              <span className="text-xs text-[var(--text-muted)]">연간 실제 수입</span>
-              <p className="mt-1.5 text-xl font-extrabold text-[var(--text)] tabular-nums">
-                {formatKrw(report.total_actual_income_krw)}
-              </p>
-              <p className="mt-1 text-xs text-[var(--text-muted)] tabular-nums">
-                상여 수령 {formatKrw(report.total_bonus_received_krw)} 포함
-              </p>
-            </div>
-
-            <div className="sb-card p-4">
-              <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-                <span>연간 의료비 & 보험 회수</span>
-                <HeartPulse className="h-4 w-4 text-[var(--accent)]" />
-              </div>
-              <p className="mt-1.5 text-xl font-extrabold text-[var(--text)] tabular-nums">
-                {report.medical.recovery_percent !== null
-                  ? `회수율 ${report.medical.recovery_percent}%`
-                  : formatKrw(report.medical.net_medical_krw)}
-              </p>
-              <p className="mt-1 text-xs text-[var(--text-muted)] tabular-nums">
-                지출 {formatKrw(report.medical.net_medical_krw)} · 수령{" "}
-                {formatKrw(report.medical.net_received_krw)}
-              </p>
-            </div>
-
-            <div className="sb-card p-4">
-              <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-                <span>연간 카드 연회비 합계</span>
-                <CreditCard className="h-4 w-4 text-[var(--accent)]" />
-              </div>
-              <p className="mt-1.5 text-xl font-extrabold text-[var(--text)] tabular-nums">
-                {formatKrw(report.annual_card_fees_krw)}
-              </p>
-              <p className="mt-1 text-xs text-[var(--text-muted)]">활성 카드 연회비 기준</p>
-            </div>
-          </div>
-
-          {/* 12-Month Net Worth Chart */}
-          <section className="sb-card p-5 space-y-3">
-            <h2 className="text-base font-bold text-[var(--text)]">{year}년 월별 순자산 추이</h2>
-            <TrendLineChart
-              points={netPoints}
-              ariaLabel={`${year}년 월별 순자산 추이`}
-              primaryLabel="순자산"
-            />
-          </section>
-
-          {/* 12-Month Income vs Plan Chart */}
-          <section className="sb-card p-5 space-y-3">
-            <h2 className="text-base font-bold text-[var(--text)]">월별 실제 수입 vs 계획 지출</h2>
-            <DualBarChart
-              items={flowItems}
-              primaryLabel="실제 수입"
-              secondaryLabel="계획 지출·대출·저축"
-              ariaLabel={`${year}년 월별 수입 대비 계획 지출`}
-            />
-          </section>
-
-          {/* Per-Owner Net Worth Breakdown */}
-          {report.owners.length > 0 && (
-            <section className="sb-card p-5 space-y-4">
-              <h2 className="text-base font-bold text-[var(--text)]">가족·소유자별 순자산 비중</h2>
-              <ShareBar
-                items={report.owners.map((o) => ({
-                  label: o.display_name,
-                  valueKrw: o.net_assets_krw,
-                }))}
-              />
-              <div className="divide-y divide-[var(--border)]/70">
-                {report.owners.map((o) => (
-                  <div
-                    key={`${o.ownership_kind}-${o.owner_member_id ?? "joint"}`}
-                    className="flex items-center justify-between gap-3 py-2.5 text-sm"
-                  >
-                    <div>
-                      <span className="font-semibold text-[var(--text)]">{o.display_name}</span>
-                      <span className="ml-2 text-xs text-[var(--text-muted)]">
-                        {o.included_count}개 항목
-                      </span>
-                    </div>
-                    <strong className="font-bold text-[var(--text)] tabular-nums">
-                      {formatKrw(o.net_assets_krw)}
-                    </strong>
-                  </div>
-                ))}
-              </div>
-            </section>
+function YearInReview({ report }: { report: Report }) {
+  const { year, medical } = report;
+  const monthEnd = (month: string) => `${formatMonthShortKo(month, `${year}-01`)} 말`;
+  // The change is counted from the first month of the year that has an amount.
+  const known = report.months.filter((m) => m.net_assets_krw !== null);
+  return (
+    <div className="grid items-start gap-3.5 lg:grid-cols-2">
+      <Section title="순자산">
+        <Facts>
+          {known.length > 1 ? (
+            <Fact label={`${monthEnd(known[0]!.month)}보다`}>
+              <span className="text-lg font-bold">
+                {formatKrwSigned(report.net_assets_change_krw)}
+              </span>
+            </Fact>
+          ) : (
+            <Fact label="올해 변화">
+              <span className="font-normal text-[var(--text-muted)]">두 달 넘게 적으면 보여요</span>
+            </Fact>
           )}
-        </>
+        </Facts>
+        <div className="pt-3 pb-2.5">
+          <TrendLineChart
+            points={report.months.map((m) => ({ label: m.month, valueKrw: m.net_assets_krw }))}
+            ariaLabel={`${year}년 월별 순자산 추이`}
+          />
+        </div>
+      </Section>
+
+      <Section title="수입과 계획한 지출">
+        <Facts>
+          <Fact label="받은 수입">{formatKrw(report.total_actual_income_krw)}</Fact>
+          <Fact label="그중 상여">{formatKrw(report.total_bonus_received_krw)}</Fact>
+          <Fact label="계획한 소비">{formatKrw(report.annual_planned_spending_krw)}</Fact>
+          <Fact label="계획한 대출 상환">{formatKrw(report.annual_planned_loan_krw)}</Fact>
+          <Fact label="계획한 저축">{formatKrw(report.annual_planned_transfer_krw)}</Fact>
+        </Facts>
+        <div className="pt-3 pb-2.5">
+          <DualBarChart
+            items={report.months.map((m) => ({
+              label: m.month,
+              primaryKrw: m.actual_income_krw,
+              secondaryKrw: addKrw([
+                m.planned_spending_krw,
+                m.planned_loan_krw,
+                m.planned_transfer_krw,
+              ]),
+            }))}
+            primaryLabel="받은 수입"
+            secondaryLabel="계획한 지출"
+            ariaLabel={`${year}년 월별 받은 수입과 계획한 지출`}
+          />
+        </div>
+      </Section>
+
+      <Section title="의료비와 보험금">
+        <Facts>
+          <Fact label="낸 의료비">{formatKrw(medical.net_medical_krw)}</Fact>
+          <Fact label="받은 보험금">{formatKrw(medical.net_received_krw)}</Fact>
+          {medical.recovery_percent !== null && (
+            <Fact label="보험으로 돌려받은 비율">{medical.recovery_percent}%</Fact>
+          )}
+          <Fact label="카드 연회비">{formatKrw(report.annual_card_fees_krw)}</Fact>
+        </Facts>
+      </Section>
+
+      {report.owners.length > 0 && (
+        <Section title={`명의별 순자산, ${monthEnd(report.as_of_month)}`}>
+          <OwnerShares owners={report.owners} />
+        </Section>
       )}
     </div>
+  );
+}
+
+function OwnerShares({ owners }: { owners: Report["owners"] }) {
+  const largestFirst = owners
+    .map((owner) => ({ ...owner, amount: parseKrwBigInt(owner.net_assets_krw) }))
+    .sort((a, b) => (b.amount > a.amount ? 1 : b.amount < a.amount ? -1 : 0));
+  const total = largestFirst.reduce((sum, { amount }) => sum + amount, 0n);
+  // Shares only read as parts of a whole while nobody is below zero.
+  const comparable = total > 0n && largestFirst.every(({ amount }) => amount >= 0n);
+  return (
+    <ul className="sb-rows">
+      {largestFirst.map((owner) => {
+        const percent = comparable ? Number((owner.amount * 1000n) / total) / 10 : 0;
+        return (
+          <li key={owner.owner_member_id ?? owner.ownership_kind} className="py-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="font-medium">{owner.display_name}</span>
+              <Amount krw={owner.net_assets_krw} />
+            </div>
+            {comparable && (
+              <div className="mt-1.5 flex items-center gap-2.5">
+                <span aria-hidden className="h-1.5 flex-1 overflow-hidden rounded-full">
+                  <span
+                    className="block h-full rounded-full bg-[var(--flow-spending)]"
+                    style={{ width: `${percent}%` }}
+                  />
+                </span>
+                <span className="w-12 text-right text-xs text-[var(--text-muted)] tabular-nums">
+                  {percent.toFixed(1)}%
+                </span>
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }

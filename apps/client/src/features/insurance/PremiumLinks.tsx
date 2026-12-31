@@ -130,7 +130,7 @@ function LinkEditor({ policy }: { policy: Schema["PolicyResponse"] }) {
             </Link>
             <button
               type="button"
-              className="sb-btn-ghost shrink-0 text-xs"
+              className="sb-btn-ghost shrink-0"
               disabled={save.disabled || (!link.active && policy.status !== "active")}
               onClick={() => save.mutate(link)}
             >

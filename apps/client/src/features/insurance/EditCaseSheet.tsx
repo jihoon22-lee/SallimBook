@@ -148,7 +148,7 @@ export function EditCaseSheet({
           </p>
         ) : null}
         <div className="space-y-1">
-          <label htmlFor="eic-title" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eic-title" className="sb-label">
             사건 이름 *
           </label>
           <input
@@ -161,7 +161,7 @@ export function EditCaseSheet({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="eic-who" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eic-who" className="sb-label">
             진료 대상자
           </label>
           <OwnerSelect
@@ -175,10 +175,7 @@ export function EditCaseSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label
-              htmlFor="eic-start"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="eic-start" className="sb-label">
               시작일 *
             </label>
             <input
@@ -191,7 +188,7 @@ export function EditCaseSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="eic-end" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="eic-end" className="sb-label">
               종료일 {treatmentState === "ended" ? "*" : "(치료 종료 시)"}
             </label>
             <input
@@ -208,7 +205,7 @@ export function EditCaseSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="eic-tr" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="eic-tr" className="sb-label">
               치료 상태
             </label>
             <select
@@ -227,7 +224,7 @@ export function EditCaseSheet({
             </select>
           </div>
           <div className="space-y-1">
-            <label htmlFor="eic-fin" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="eic-fin" className="sb-label">
               정산 상태
             </label>
             <select
@@ -243,7 +240,7 @@ export function EditCaseSheet({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="eic-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="eic-note" className="sb-label">
             진단·메모 (선택)
           </label>
           <input
@@ -262,7 +259,7 @@ export function EditCaseSheet({
               type="button"
               disabled={deleteMutation.disabled || !ready || saveMutation.isPending}
               onClick={() => deleteMutation.mutate()}
-              className="sb-btn-danger !min-h-9 !px-3 text-xs"
+              className="sb-btn-danger sb-btn-sm"
             >
               정말 삭제
             </button>
@@ -270,7 +267,7 @@ export function EditCaseSheet({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+              className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
             >
               <Trash2 className="h-3.5 w-3.5" /> 삭제
             </button>

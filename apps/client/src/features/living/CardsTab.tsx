@@ -16,7 +16,7 @@ import {
   newIdempotencyKey,
 } from "../../platform/api";
 import { PageSkeleton, ErrorBanner, EmptyState, Badge } from "../../shared/Skeleton";
-import { Plus, CreditCard } from "lucide-react";
+import { Plus } from "lucide-react";
 import { CARD_TYPE_KO } from "./moneyLabels";
 import {
   formatMaskedCardPan,
@@ -80,7 +80,7 @@ export function CardsTab({
         <button
           type="button"
           onClick={() => setCreateOpen(true)}
-          className="sb-btn-primary !min-h-10 shrink-0 text-xs"
+          className="sb-btn-primary shrink-0"
         >
           <Plus className="h-4 w-4" />
           카드 추가
@@ -89,7 +89,6 @@ export function CardsTab({
 
       {cards.length === 0 ? (
         <EmptyState
-          icon={<CreditCard className="h-6 w-6" />}
           title="등록된 카드가 없어요"
           description="부부가 함께 쓰는 신용·체크카드를 등록해 두면 결제일과 카드번호를 바로 찾을 수 있어요."
         />
@@ -285,10 +284,7 @@ function CreateCardSheet({
       >
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label
-              htmlFor="c-issuer"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="c-issuer" className="sb-label">
               카드사 *
             </label>
             <input
@@ -301,7 +297,7 @@ function CreateCardSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="c-type" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="c-type" className="sb-label">
               종류
             </label>
             <select
@@ -318,7 +314,7 @@ function CreateCardSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="c-name" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="c-name" className="sb-label">
               카드 이름 *
             </label>
             <input
@@ -331,7 +327,7 @@ function CreateCardSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="c-alias" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="c-alias" className="sb-label">
               별칭 (선택)
             </label>
             <input
@@ -345,7 +341,7 @@ function CreateCardSheet({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="c-owner" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="c-owner" className="sb-label">
             명의자
           </label>
           <OwnerSelect
@@ -359,7 +355,7 @@ function CreateCardSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="c-day" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="c-day" className="sb-label">
               결제일 (선택)
             </label>
             <input
@@ -373,7 +369,7 @@ function CreateCardSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="c-fee" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="c-fee" className="sb-label">
               연회비 (원)
             </label>
             <input
@@ -395,9 +391,7 @@ function CreateCardSheet({
         />
         {/* Optional Card Number / Expiry / CVC right at creation */}
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 p-3.5 space-y-3">
-          <p className="text-xs font-semibold text-[var(--text-secondary)]">
-            카드번호·유효기간·CVC (선택 · 서버 암호화 저장)
-          </p>
+          <p className="sb-label">카드번호·유효기간·CVC (선택 · 서버 암호화 저장)</p>
           <input
             id="c-pan"
             aria-label="카드번호"

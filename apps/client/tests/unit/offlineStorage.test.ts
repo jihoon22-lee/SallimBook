@@ -170,3 +170,24 @@ test("blocked storage and aborted reads do not block login or logout", async () 
     assert.deepEqual((await loadAllCachedQueries("house")).entries, []);
   }
 });
+
+test("the saved home summary leaves out the insurer's note and still opens an older copy", async (t) => {
+  const { restore } = withDatabase();
+  t.after(restore);
+  const attention = [
+    { kind: "claim_documents", title: "합성 사건 청구 서류", detail: "합성 보완 메모" },
+    { kind: "replacement", title: "합성 필터 교체", detail: "합성 정수기, 재고 1개" },
+  ];
+  await saveCachedQuery("new", ["overview", "2026-12"], { month: "2026-12", attention }, "house");
+  await saveCachedQuery("old", ["overview", "2026-11"], { month: "2026-11" }, "house");
+  const { entries } = await loadAllCachedQueries("house");
+  assert.deepEqual(
+    entries.map((entry) => entry.data),
+    [
+      { month: "2026-12", attention: [{ ...attention[0], detail: null }, attention[1]] },
+      { month: "2026-11" },
+    ],
+  );
+  // The screen in use keeps showing the note.
+  assert.equal(attention[0]!.detail, "합성 보완 메모");
+});

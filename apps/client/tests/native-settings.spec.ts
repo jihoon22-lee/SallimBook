@@ -250,7 +250,7 @@ test("Android reads saved data only after a verified lock and a network failure,
   await expect(balance).toHaveCount(0);
   expect(await calls()).not.toContain("getSession");
   await simulate("lost");
-  await expect(page.getByText(/오프라인 읽기 전용 모드예요/).first()).toBeVisible();
+  await expect(page.getByText(/연결이 끊겨 보기만 할 수 있어요/).first()).toBeVisible();
   await expect(balance).toBeVisible();
   await simulate("expired");
   await expect(page).toHaveURL(/\/login$/);

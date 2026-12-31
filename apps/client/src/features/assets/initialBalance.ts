@@ -1,5 +1,5 @@
 import { apiCall, apiClient, newIdempotencyKey } from "../../platform/api";
-import { sanitizeKrwInput } from "../../shared/format";
+import { formatMonthShortKo, sanitizeKrwInput } from "../../shared/format";
 import type { ToastOptions } from "../../shared/ToastProvider";
 
 /** Creation has already committed. Never retry creation to recover an optional balance. */
@@ -22,7 +22,7 @@ export async function saveInitialBalance(
     // Adding an asset isn't consent to reopen an already confirmed statement.
     if (prior?.state === "confirmed") {
       return {
-        message: registered + " 마감된 달의 잔액은 월말 업데이트에서 정정해 주세요.",
+        message: `${registered} 마감한 달이라 금액은 저장하지 않았어요. 목록에서 금액을 눌러 적어 주세요.`,
         tone: "info",
         durationMs: 8000,
       };
@@ -50,10 +50,10 @@ export async function saveInitialBalance(
         },
       }),
     );
-    return { message: registered + " " + month + " 잔액을 저장했어요." };
+    return { message: `${registered} ${formatMonthShortKo(month)} 금액도 저장했어요.` };
   } catch {
     return {
-      message: registered + " 잔액 저장 여부를 확인할 수 없어요. 월말 업데이트에서 확인해 주세요.",
+      message: `${registered} 금액이 저장됐는지는 확인하지 못했어요. 목록에서 확인해 주세요.`,
       tone: "info",
       durationMs: 8000,
     };

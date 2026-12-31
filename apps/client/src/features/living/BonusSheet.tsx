@@ -157,7 +157,7 @@ export function BonusSheet({
       >
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="bn-who" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="bn-who" className="sb-label">
               구성원
             </label>
             <select
@@ -174,7 +174,7 @@ export function BonusSheet({
             </select>
           </div>
           <div className="space-y-1">
-            <label htmlFor="bn-kind" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="bn-kind" className="sb-label">
               구분
             </label>
             <select
@@ -194,7 +194,7 @@ export function BonusSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="bn-year" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="bn-year" className="sb-label">
               성과 연도 *
             </label>
             <input
@@ -209,7 +209,7 @@ export function BonusSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="bn-pm" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="bn-pm" className="sb-label">
               지급월 {received ? "*" : "(선택)"}
             </label>
             <input
@@ -225,7 +225,7 @@ export function BonusSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label htmlFor="bn-net" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="bn-net" className="sb-label">
               실수령액 (원) {received ? "*" : ""}
             </label>
             <input
@@ -239,10 +239,7 @@ export function BonusSheet({
             />
           </div>
           <div className="space-y-1">
-            <label
-              htmlFor="bn-gross"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="bn-gross" className="sb-label">
               세전 금액 (선택)
             </label>
             <input
@@ -258,10 +255,7 @@ export function BonusSheet({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label
-              htmlFor="bn-grant"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
-            >
+            <label htmlFor="bn-grant" className="sb-label">
               주식 지급액 (원 · 선택)
             </label>
             <input
@@ -273,7 +267,7 @@ export function BonusSheet({
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="bn-rate" className="text-xs font-semibold text-[var(--text-secondary)]">
+            <label htmlFor="bn-rate" className="sb-label">
               지급률 (% · 선택)
             </label>
             <input
@@ -292,7 +286,7 @@ export function BonusSheet({
         </p>
 
         <div className="space-y-1">
-          <label htmlFor="bn-note" className="text-xs font-semibold text-[var(--text-secondary)]">
+          <label htmlFor="bn-note" className="sb-label">
             메모 (선택)
           </label>
           <input
@@ -320,7 +314,7 @@ export function BonusSheet({
                 type="button"
                 disabled={mutation.disabled}
                 onClick={() => mutation.mutate(false)}
-                className="sb-btn-danger !min-h-9 !px-3 text-xs"
+                className="sb-btn-danger sb-btn-sm"
               >
                 정말 삭제
               </button>
@@ -328,7 +322,7 @@ export function BonusSheet({
               <button
                 type="button"
                 onClick={() => setConfirmRemove(true)}
-                className="sb-btn-ghost !min-h-9 !px-2.5 text-xs text-[var(--danger)]"
+                className="sb-btn-ghost sb-btn-sm text-[var(--danger)]"
               >
                 <Trash2 className="h-3.5 w-3.5" /> 삭제
               </button>

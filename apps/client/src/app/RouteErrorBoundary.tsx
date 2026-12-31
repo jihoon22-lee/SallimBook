@@ -1,6 +1,5 @@
 import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
-import { AlertCircle, Home, RefreshCw } from "lucide-react";
 
 interface RouteErrorBoundaryProps {
   resetKey: string;
@@ -42,21 +41,13 @@ export class RouteErrorBoundary extends Component<
       return this.props.children;
     }
     return (
-      <div role="alert" className="sb-card mx-auto my-8 max-w-md space-y-4 p-6 text-center">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--danger-soft)] text-[var(--danger)]">
-          <AlertCircle className="h-6 w-6" />
-        </div>
-        <div className="space-y-1">
-          <h2 className="text-base font-bold text-[var(--text)]">
-            화면을 불러오는 중 문제가 생겼어요
-          </h2>
-          <p className="text-xs text-[var(--text-muted)]">
-            잠시 후 다시 시도하거나 홈으로 이동해 주세요.
-          </p>
-        </div>
-        <div className="flex items-center justify-center gap-2">
-          <button type="button" onClick={this.handleRetry} className="sb-btn-secondary text-xs">
-            <RefreshCw className="h-3.5 w-3.5" />
+      <div role="alert" className="mx-auto max-w-md px-6 py-20 text-center">
+        <h2 className="text-lg font-bold">화면을 불러오는 중 문제가 생겼어요</h2>
+        <p className="mt-1 text-[var(--text-muted)]">
+          잠시 후 다시 시도하거나 홈으로 이동해 주세요.
+        </p>
+        <div className="mt-5 flex justify-center gap-2">
+          <button type="button" onClick={this.handleRetry} className="sb-btn-primary">
             다시 시도
           </button>
           <button
@@ -65,9 +56,8 @@ export class RouteErrorBoundary extends Component<
               this.setState({ hasError: false });
               this.props.onGoHome();
             }}
-            className="sb-btn-primary text-xs"
+            className="sb-btn-secondary"
           >
-            <Home className="h-3.5 w-3.5" />
             홈으로 이동
           </button>
         </div>

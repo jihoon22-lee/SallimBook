@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import { allPages } from "../../shared/pages";
 import { apiCall, apiClient, errorMessageKo } from "../../platform/api";
 import { PageSkeleton, ErrorBanner, EmptyState } from "../../shared/Skeleton";
-import { ShieldCheck } from "lucide-react";
 import { formatDateKo, formatKrw } from "../../shared/format";
 
 export function PayoutsTab() {
@@ -30,7 +29,6 @@ export function PayoutsTab() {
   if (items.length === 0) {
     return (
       <EmptyState
-        icon={<ShieldCheck className="h-6 w-6" />}
         title="아직 수령한 보험금 기록이 없어요"
         description="보험 사건 상세에서 청구별로 보험금 수령을 바로 기록할 수 있어요."
       />

@@ -5,16 +5,26 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event as sql_event
 from sqlalchemy import update
 from sqlalchemy.orm import Session
-from test_accounts import make_actor
-from test_income import headers
+from test_accounts import account_payload, asset_payload, make_actor
+from test_accounts import key_file as key_file
+from test_cards import payload as card_payload
+from test_documents import document_app as document_app
+from test_documents import pending, upload
+from test_income import headers, income_payload
+from test_insurance_core import case_payload, policy_payload
 from test_name_search import PATHS, application, create
+from test_review_regressions import batch, entry, plan
+from test_v2_features import client as client
 
 from sallimbook.audit.activity import TARGETS, project_activity
 from sallimbook.audit.router import router
 from sallimbook.audit.schemas import AuditEventResponse
 from sallimbook.core.audit import AuditEvent
+from sallimbook.core.errors import DomainError
+from sallimbook.documents import service as documents
 
 
 def application_with_activity(engine):
@@ -248,13 +258,19 @@ def test_medical_activity_links_use_case_names_and_never_medical_prose(db_engine
         assert "cash_record" not in rows  # Domain events already identify the same medical money.
         for kind in ("medical_node", "medical_expense", "medical_refund", "payout_allocation"):
             assert rows[kind]["target_name"] == case["title"]
+        assert rows["insurance_case"]["target_path"] == f"/insurance/cases/{case['id']}"
+        assert rows["medical_refund"]["entity_id"] == refund["id"]
+        for kind, focus in {
+            "medical_node": node["id"],
+            "medical_expense": expense["id"],
+            "medical_refund": expense["id"],  # The case screen shows it on the refunded expense.
+            "payout_allocation": rows["payout_allocation"]["entity_id"],
+        }.items():
+            assert rows[kind]["target_path"] == f"/insurance/cases/{case['id']}?focus={focus}", kind
         assert (
-            rows["medical_node"]["target_path"]
-            == f"/insurance/cases/{case['id']}/nodes/{node['id']}"
+            rows["insurance_policy"]["target_path"]
+            == f"/insurance?tab=policies&focus={policy['id']}"
         )
-        assert rows["medical_expense"]["target_path"] == f"/insurance/expenses/{expense['id']}"
-        assert rows["medical_refund"]["target_path"] == f"/insurance/refunds/{refund['id']}"
-        assert rows["payout_allocation"]["target_path"] == f"/insurance/payouts/{payout['id']}"
 
 
 @pytest.mark.database
@@ -273,12 +289,399 @@ def test_shared_stock_and_replacement_activity_keep_actual_sku_and_link(db_engin
         rows = response.json()["items"]
         item = next(row for row in rows if row["entity_type"] == "consumable_replacement")
         assert item["target_name"] == stock["name"]
-        assert (
-            item["target_path"]
-            == f"/appliance-consumables/{link['id']}/replacements/{replacement['replacement_id']}"
+        assert item["entity_id"] == replacement["replacement_id"]
+        assert item["target_path"] == f"/homecare?tab=due&focus={link['id']}"
+        # The stock a replacement used is part of it; only the receipt is a movement of its own.
+        movements = [row for row in rows if row["entity_type"] == "stock_movement"]
+        assert len(movements) == 1 and movements[0]["target_name"] == stock["name"]
+        assert movements[0]["target_path"] == f"/homecare?tab=stock&focus={stock['id']}"
+
+
+def activity(client, actor, limit=200, **filters):
+    """The whole activity list, read page by page."""
+    rows, cursor = [], None
+    while True:
+        response = client.get(
+            "/api/v1/activity-events",
+            headers=actor.headers,
+            params={"limit": limit, **filters} | ({"cursor": cursor} if cursor else {}),
         )
-        movement = next(row for row in rows if row["entity_type"] == "stock_movement")
-        assert movement["target_name"] == stock["name"]
-        assert (
-            movement["target_path"] == f"/consumables/{stock['id']}/stock/{movement['entity_id']}"
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert len(page["items"]) <= limit
+        rows += page["items"]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return rows
+        assert len(page["items"]) == limit
+
+
+@pytest.mark.database
+def test_every_save_of_the_app_is_one_line_on_the_screen_that_shows_it(client, db_engine):
+    actor = make_actor(db_engine)
+    lines = []
+
+    def save(path, body, kind, name, target, *, version=None, related=0):
+        """Post one record; the line it leaves is `target` with the new record's own id."""
+        response = client.post("/api/v1/" + path, headers=headers(actor, None, version), json=body)
+        assert response.status_code in (200, 201), (path, response.text)
+        row = response.json()
+        lines.append((kind, name, target.format(id=row.get("id")), related))
+        return row
+
+    member = {"member_id": str(actor.member_id)}
+    account = save(
+        "accounts",
+        account_payload(account_number=None),
+        "financial_account",  # The asset created with it is the same save.
+        "합성 금융 자산",
+        "/assets?focus={id}",
+    )
+    save("assets", asset_payload(name="합성 전세금"), "asset", "합성 전세금", "/assets?focus={id}")
+    month = batch(client, actor, "2026-01", [entry(account["asset"], "100")])
+    assert month.status_code == 200, month.text
+    lines.append(("asset_month", "2026년 1월 자산", "/assets?tab=monthly&month=2026-01", 0))
+    save("cards", card_payload(actor), "card", "생활비", "/living?tab=cards&focus={id}")
+    rule = save(
+        "expense-plans",
+        plan(title="합성 관리비"),
+        "recurring_rule",
+        "합성 관리비",
+        "/living?tab=plans&focus={id}",
+    )
+    save(
+        f"expense-plans/{rule['id']}/paid-check",
+        {"month": "2026-01"},
+        "expense_plan_check",
+        "2026년 1월 합성 관리비",
+        f"/living?tab=calendar&month=2026-01&focus={rule['id']}",
+    )
+    save(
+        "income",
+        income_payload(actor),
+        "cash_record",
+        "2026년 1월 급여",
+        "/living?tab=income&month=2026-01&focus={id}",
+    )
+    expected = save(
+        "income-planning/expected",
+        member | {"label": "합성 부수입", "amount_krw": "70000"},
+        "expected_income",
+        "합성 부수입",
+        "/living?tab=income&focus={id}",
+    )
+    save(
+        f"income-planning/expected/{expected['id']}/receive",
+        {"period_month": "2026-02"},
+        "cash_record",
+        "2026년 2월 기타 수입",
+        "/living?tab=income&month=2026-02&focus={id}",
+    )
+    save(
+        "income-planning/bonuses",
+        member
+        | {
+            "performance_year": 2025,
+            "award_kind": "tai_h2",
+            "payment_month": "2026-01",
+            "net_cash_krw": "300000",
+            "received": True,
+        },
+        "bonus_award",  # The cash it brought is the same save.
+        "2025년 TAI 하반기",
+        "/living?tab=income&focus={id}",
+    )
+    device = save(
+        "appliances",
+        {"name": "합성 정수기"},
+        "appliance",
+        "합성 정수기",
+        "/homecare?tab=appliances&focus={id}",
+    )
+    stock = save(
+        "consumables",
+        {"name": "합성 필터", "unit": "개"},
+        "consumable",
+        "합성 필터",
+        "/homecare?tab=stock&focus={id}",
+    )
+    save(
+        "appliance-consumables",
+        {"appliance_id": device["id"], "consumable_id": stock["id"], "interval_unit": "manual"},
+        "appliance_consumable",
+        "합성 필터",
+        "/homecare?tab=due&focus={id}",
+    )
+    order = save(
+        "consumable-orders",
+        {"consumable_id": stock["id"], "quantity": 2},
+        "consumable_order",
+        "합성 필터",
+        "/homecare?tab=orders&focus={id}",
+    )
+    ordered = save(
+        f"consumable-orders/{order['id']}/submit",
+        {"ordered_on": "2026-01-02"},
+        "consumable_order",
+        "합성 필터",
+        f"/homecare?tab=orders&focus={order['id']}",
+        version=order["version"],
+    )
+    save(
+        f"consumable-orders/{order['id']}/receive",
+        {"received_on": "2026-01-03", "stock_version": stock["version"]},
+        "consumable_order",  # The stock it added is the same save.
+        "합성 필터",
+        f"/homecare?tab=orders&focus={order['id']}",
+        version=ordered["version"],
+    )
+    policy = save(
+        "insurance/policies",
+        policy_payload(),
+        "insurance_policy",
+        "합성 보험상품",
+        "/insurance?tab=policies&focus={id}",
+    )
+    save(
+        f"insurance/policies/{policy['id']}/coverages",
+        {"name": "합성 통원 보장", "benefit_type": "reimbursement"},
+        "insurance_coverage",
+        "합성 보험상품",
+        f"/insurance?tab=policies&focus={policy['id']}",
+    )
+    case = save(
+        "insurance/cases",
+        case_payload(actor),
+        "insurance_case",
+        "합성 사건",
+        "/insurance/cases/{id}",
+    )
+    screen = f"/insurance/cases/{case['id']}?focus="
+    visit = save(
+        f"insurance/cases/{case['id']}/quick-visit",
+        {
+            "occurred_on": "2026-01-05",
+            "hospital_name": "합성 병원",
+            "hospital_amount_krw": "30000",
+            "pharmacy_name": "합성 약국",
+            "pharmacy_amount_krw": "5000",
+        },
+        "medical_node",  # The visit, the pharmacy and both costs are the same save.
+        "합성 사건",
+        screen,
+        related=1,
+    )
+    claim = save(
+        "insurance/claims",
+        {
+            "case_id": case["id"],
+            "policy_id": policy["id"],
+            "expense_ids": [visit["hospital_expense_id"]],
+        },
+        "insurance_claim",
+        "합성 사건",
+        screen + "{id}",
+    )
+    payout = save(
+        "insurance/payouts",
+        {
+            "amount_krw": "20000",
+            "occurred_on": "2026-01-20",
+            "allocations": [
+                {
+                    "case_id": case["id"],
+                    "claim_id": claim["id"],
+                    "policy_id": policy["id"],
+                    "amount_krw": "20000",
+                    "benefit_type": "reimbursement",
+                }
+            ],
+        },
+        "insurance_payout",  # Its allocation and cash are the same save.
+        "2026년 1월 보험금",
+        "/insurance?tab=payouts&focus={id}",
+    )
+    detail = client.get(f"/api/v1/insurance/payouts/{payout['id']}", headers=actor.headers).json()
+    save(
+        f"insurance/payouts/{payout['id']}/returns",
+        {
+            "amount_krw": "1000",
+            "occurred_on": "2026-02-03",
+            "original_allocation_id": detail["allocations"][0]["id"],
+            "reason": "합성 반환",
+        },
+        "insurance_return",
+        "2026년 2월 보험금 반환",
+        f"/insurance?tab=payouts&focus={payout['id']}",
+        version=detail["version"],
+    )
+    save(
+        "household/people",
+        {"display_name": "합성 아이", "relation": "child"},
+        "household_person",
+        "합성 아이",
+        "/settings",
+    )
+
+    rows = activity(client, actor)
+    shown = [
+        (row["entity_type"], row["target_name"], row["target_path"], row["related_count"])
+        for row in reversed(rows)
+    ]
+    # The visit opens on either of the two records it added.
+    index = lines.index(("medical_node", "합성 사건", screen, 1))
+    nodes = (visit["hospital_node_id"], visit["pharmacy_node_id"])
+    assert shown[index][2] in {screen + node for node in nodes}
+    lines[index] = shown[index]
+    assert shown == lines
+    # Every save above wrote its events at one moment, so nothing is split over two lines.
+    assert activity(client, actor, 1) == activity(client, actor, 7) == rows
+    # All names and screens are read together, however many lines and kinds there are.
+    statements = []
+    sql_event.listen(
+        db_engine, "before_cursor_execute", lambda *arguments: statements.append(arguments[2])
+    )
+    queries = []
+    for limit in (1, 200):
+        statements.clear()
+        page = client.get(
+            "/api/v1/activity-events", headers=actor.headers, params={"limit": limit}
+        ).json()
+        assert len(page["items"]) == min(limit, len(rows))
+        queries.append(len(statements))
+    assert queries[0] == queries[1]
+    log = client.get("/api/v1/audit-events?limit=200", headers=actor.headers).json()["items"]
+    assert len(log) > len(rows) and {row["id"] for row in rows} < {row["id"] for row in log}
+
+
+@pytest.mark.database
+def test_pages_of_saves_neither_skip_nor_repeat_when_several_share_a_moment(db_engine):
+    actor = make_actor(db_engine)
+    spouse = make_actor(db_engine, actor.household_id)
+    start = datetime(2026, 1, 5, tzinfo=UTC)
+    # Each save: its author, second and events; the first kind named here leads its line.
+    saves = [
+        (actor, 0, {"financial_account": 1, "asset": 1}),
+        (actor, 1, {"card": 1}),
+        (spouse, 1, {"recurring_rule": 5}),
+        (actor, 2, {"medical_node": 2, "medical_expense": 3}),
+        (spouse, 2, {"consumable_order": 1, "stock_movement": 1, "consumable": 1}),
+        (spouse, 3, {"expense_plan_check": 1}),
+        (actor, 4, {"insurance_payout": 1, "payout_allocation": 4}),
+    ]
+    with Session(db_engine) as session:
+        for author, second, kinds in saves:
+            for kind, count in reversed(kinds.items()):
+                for _ in range(count):
+                    session.add(
+                        AuditEvent(
+                            household_id=author.household_id,
+                            actor_id=author.user_id,
+                            entity_type=kind,
+                            entity_id=uuid4(),
+                            action="create",
+                            after_version=1,
+                            safe_diff={"changed_fields": []},
+                            occurred_at=start + timedelta(seconds=second),
+                        )
+                    )
+        session.commit()
+
+    def summary(rows):
+        return sorted(
+            (row["occurred_at"], row["actor_member_id"], row["entity_type"], row["related_count"])
+            for row in rows
         )
+
+    def expected(*wanted):
+        return sorted(
+            (
+                (start + timedelta(seconds=second)).isoformat().replace("+00:00", "Z"),
+                str(author.member_id),
+                next(iter(kinds)),
+                next(iter(kinds.values())) - 1,
+            )
+            for author, second, kinds in wanted
+        )
+
+    app = application_with_activity(db_engine)
+    with TestClient(app, base_url="https://testserver") as client:
+        rows = activity(client, actor)
+        assert summary(rows) == expected(*saves)
+        assert [row["occurred_at"] for row in rows] == sorted(
+            (row["occurred_at"] for row in rows), reverse=True
+        )
+        for limit in (1, 2, 3, 6):
+            assert activity(client, spouse, limit) == rows, limit
+        # A filter narrows the events first, so a line is led by an event that matches it.
+        for limit in (1, 200):
+            mine = activity(client, spouse, limit, actor_member_id=str(actor.member_id))
+            assert summary(mine) == expected(*(save for save in saves if save[0] is actor))
+        costs = activity(client, actor, 1, entity_type="medical_expense")
+        assert summary(costs) == expected((actor, 2, {"medical_expense": 3}))
+        # The audit log keeps every event.
+        log = client.get("/api/v1/audit-events?limit=200", headers=actor.headers).json()["items"]
+        assert sum(row["entity_type"] in TARGETS for row in log) == sum(
+            sum(kinds.values()) for _, _, kinds in saves
+        )
+
+
+@pytest.mark.database
+def test_a_file_is_one_line_once_it_is_kept_and_opens_the_item_it_belongs_to(
+    document_app, db_engine, monkeypatch
+):
+    actor = make_actor(db_engine)
+    spouse = make_actor(db_engine, actor.household_id)
+    document_app.include_router(router)
+
+    def files(client):
+        return [
+            (row["action"], row["entity_id"], row["target_name"], row["target_path"])
+            for row in activity(client, actor)
+            if row["entity_type"].startswith("document")
+        ]
+
+    with TestClient(document_app) as client:
+        device = client.post(
+            "/api/v1/appliances", headers=actor.headers, json={"name": "합성 보일러"}
+        ).json()
+        target = {"kind": "appliance", "id": device["id"]}
+        screen = f"/homecare?tab=appliances&focus={device['id']}"
+        kept = pending(client, actor, target=target)
+        assert files(client) == []  # Nothing to open until the content is stored.
+        assert upload(client, actor, kept).status_code == 200
+        path = f"/api/v1/documents/{kept['id']}"
+        assert client.get(path + "/download", headers=spouse.headers).status_code == 200
+        stored = ("complete", kept["id"], "합성 의료.pdf", screen)
+        assert files(client) == [stored]
+
+        def refuse(*args, **kwargs):
+            raise DomainError("DOCUMENT_REJECTED", "합성 거절", 422)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(documents, "validate_document", refuse)
+            refused = pending(client, actor, target=target)
+            assert upload(client, actor, refused).status_code == 422
+        withdrawn = pending(client, actor, target=target)
+        assert (
+            client.post(
+                f"/api/v1/documents/{withdrawn['id']}/delete",
+                headers=headers(actor, version=withdrawn["version"]),
+                json={"reason": "합성 올리기 취소"},
+            ).status_code
+            == 200
+        )
+        assert files(client) == [stored]
+
+        current = client.get(path, headers=actor.headers).json()
+        removed = client.post(
+            path + "/delete",
+            headers=headers(spouse, version=current["version"]),
+            json={"reason": "합성 정리"},
+        )
+        assert removed.status_code == 200, removed.text
+        # Both lines still open the item the file was attached to.
+        assert files(client) == [("delete", *stored[1:]), stored]
+        # The audit log still has the refused and the withdrawn file.
+        log = client.get("/api/v1/audit-events?limit=200", headers=actor.headers).json()["items"]
+        assert {refused["id"], withdrawn["id"]} <= {row["entity_id"] for row in log}
