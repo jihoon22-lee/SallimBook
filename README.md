@@ -3,7 +3,7 @@
 **부부가 함께 관리하는 우리 집 자산·지출·보험·생활 기록.**  
 Android 앱을 중심으로, PC 웹에서도 완전히 동일한 React 기반 화면과 데이터를 다룹니다.
 
-기준 버전 **v2.1.2** · 최근 개편: **2026-12** ([v2 전면 개편 ADR](docs/adr/v2-pragmatic-household-architecture.md))
+기준 버전 **v2.2.0** · 최근 개편: **2026-12** ([v2 전면 개편 ADR](docs/adr/v2-pragmatic-household-architecture.md))
 
 ---
 
@@ -37,7 +37,7 @@ Android 앱을 중심으로, PC 웹에서도 완전히 동일한 React 기반 �
 |---|---|
 | **프론트엔드** | React 19, TypeScript 5.9, Vite 8, **Tailwind CSS v4**, **TanStack Query** + IndexedDB 읽기 전용 캐시, Lucide Icons, 동적 서브셋 Pretendard, OpenAPI 생성 클라이언트(`@sallimbook/api-client`) |
 | **Android** | Capacitor 8 + 슬림 Kotlin 네이티브 모듈 (Android Keystore 토큰, 6-스레드 병렬 제네릭 `apiRequest` 프록시, 선택형 DayNight 앱 잠금, 민감 클립보드, 로컬 알림, 홈 위젯, Release R8 축소) |
-| **백엔드** | Python 3.14, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 18, Pillow, pypdf |
+| **백엔드** | Python 3.14, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 18, Pillow·pillow-heif, pypdf |
 | **운영** | Docker Compose (4-컨테이너: `db`, `api`, `web`, `proxy`) + Caddy (2MB API / 55MB 업로드 제한) + 암호화 백업·복원 |
 | **검증** | pytest + PG18 DB 통합 테스트, Python unittest, ESLint/Prettier/TypeScript, Playwright (Desktop + Pixel 7 모바일), Kotlin JVM 유닛 테스트 & Android Gradle 빌드 |
 

@@ -36,7 +36,7 @@
 
 ClamAV·Tesseract 별도 컨테이너 없이 API 프로세스 내부([validation.py](../services/api/src/sallimbook/documents/validation.py))에서 안전하게 검증합니다.
 
-- **이미지 (JPEG/PNG/WebP/HEIC, 최대 15 MiB)**: 서버에서 15 MiB 상한을 강제하고 디코딩 검증 후 EXIF/GPS/메타데이터를 제거해 재인코딩합니다. 형식은 파일 이름이 아니라 디코딩 결과로 판단합니다. HEIC는 JPEG로 바꿔 저장하며, 해독은 메모리와 시간을 제한한 별도 프로세스([pictures.py](../services/api/src/sallimbook/documents/pictures.py))에서만 합니다. Android 앱은 `FileProvider` 임시 파일을 통해 카메라 영수증 촬영을 지원합니다.
+- **이미지 (JPEG/PNG/WebP/HEIC, 최대 15 MiB)**: 서버에서 15 MiB 상한을 강제하고 디코딩 검증 후 EXIF/GPS/메타데이터를 제거해 재인코딩합니다. 형식은 파일 이름이 아니라 디코딩 결과로 판단합니다. HEIC는 JPEG로 바꿔 저장하며, 해독은 메모리와 시간을 제한한 별도 프로세스([pictures.py](../services/api/src/sallimbook/documents/pictures.py))에서만 합니다. Android의 `촬영`은 카메라 권한 없이 기기의 카메라 앱을 엽니다. 찍은 사진은 앱 전용 저장소에 잠시 두고, 10분이 지난 것은 앱을 다시 볼 때 지웁니다.
 - **PDF (최대 50 MiB, 페이지 수 제한 없음)**: `pypdf`로 파싱하여 `/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile` 및 JS 기반 `/OpenAction`이 포함된 문서만 차단합니다. 편집·인쇄만 제한한 PDF는 비밀번호 없이 열어 같은 검사를 한 뒤 원본을 보관하고, 열 때 비밀번호가 필요한 PDF는 이유를 알리고 받지 않습니다.
 - **저장·할당량·정리**: 모든 문서는 비공개 저장소에 암호화 저장(가계 할당량 1 GiB, 전역 4 GiB)되며 가계 권한(`household_id`) 검증을 통과한 lock-free 다운로드 요청으로만 스트리밍합니다. 고아·삭제 파일은 매일 04:00 KST `document-cleanup` 예약 작업이 정리합니다.
 

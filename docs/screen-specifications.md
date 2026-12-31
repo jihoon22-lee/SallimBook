@@ -68,7 +68,7 @@
 - **연간 리포트 ([AnnualReportPage.tsx](../apps/client/src/features/reports/AnnualReportPage.tsx))**: 고른 해의 순자산 변화(그해 처음 적은 달과 비교), 받은 수입과 계획한 지출, 의료비와 받은 보험금, 명의별 순자산.
 - **최근 활동 (`/activity`)**: 날짜별로 묶고 `이전 활동 더 보기`로 이어 봅니다.
 - [데이터 점검](../apps/client/src/features/household/DataReviewPage.tsx) (`/more/review`): 지난달보다 오래된 금액, 이름이 같은 자산·대출, 종료된 결제수단, 수량이 겹칠 수 있는 주문을 모으고, 덜 받은 보험금이 있는 사건으로 이어 줍니다. 기록은 사용자가 직접 고칩니다.
-- **설정 ([SettingsPage.tsx](../apps/client/src/features/household/SettingsPage.tsx))**: 가족 추가와 수정, 목록에서 빼기와 다시 넣기, 배우자 연결 코드, 화면 색, 비밀번호, 패스키, 로그인한 기기, 전체 자료 ZIP, 로그아웃. Android에서는 앱 잠금(처음에는 꺼짐, 1/3/5분 유예)과 매일 오전 9시 알림을 켤 수 있습니다.
+- **설정 ([SettingsPage.tsx](../apps/client/src/features/household/SettingsPage.tsx))**: 가족 추가와 수정, 목록에서 빼기와 다시 넣기, 배우자 연결 코드, 화면 색, 비밀번호, 패스키, 로그인한 기기, 전체 자료 ZIP, 로그아웃. Android에서는 앱 잠금(처음에는 꺼짐, 1분~1시간 유예)과 매일 오전 9시 알림을 켤 수 있습니다.
 
 ### 전체 검색 ([GlobalSearchModal.tsx](../apps/client/src/shared/GlobalSearchModal.tsx))
 자산, 계좌, 카드, 지출 계획, 보험 계약과 사건, 가전과 소모품을 이름으로 찾고, 누르면 그 항목이 열립니다. 화살표 단추로 결과를 오가고, 결과가 하나면 Enter로 바로 엽니다.
