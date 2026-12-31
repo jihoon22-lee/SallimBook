@@ -423,10 +423,12 @@ def test_a_script_is_found_where_the_reader_leaves_it_out(opens, objects, compre
 
 def test_a_script_is_found_in_packed_objects_the_reader_overlooks():
     again = b"[3 0 R /Fit] /OpenAction "
+    # An object starts where its stream says, even in the middle of what looks like a string.
+    in_a_string = {4: _object_stream(5, b"(/Launch ", skip=1)}
     for pdf in (
         _raw_pdf(again + b"5 0 R", {4: _object_stream(5, _SCRIPT)}, [5], generation=1),
-        # An object starts where the stream says, even in the middle of what looks like a string.
-        _raw_pdf(again + b"<< /S 5 0 R >>", {4: _object_stream(5, b"(/Launch ", skip=1)}, [5]),
+        _raw_pdf(again + b"<< /S 5 0 R >>", in_a_string, [5]),
+        _raw_pdf(again + b"<< /S% synthetic\n+5 0 R >>", in_a_string, [5]),
     ):
         assert _refused(pdf, "application/pdf") == "DOCUMENT_MALWARE"
 

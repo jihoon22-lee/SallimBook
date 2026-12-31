@@ -88,7 +88,7 @@ _SCRIPTED_MEDIA = frozenset({b"/Rendition", b"/JS"})
 _NAME = re.compile(rb"/[^\s\0()<>\[\]{}/%]*+")
 _ESCAPED = re.compile(rb"#([0-9A-Fa-f]{2})")
 _UNBROKEN = re.compile(rb"[^\s\0()<>\[\]{}]*+")
-_THEN_A_NUMBER = re.compile(rb"(?:[\s\0]|%[^\r\n]*)*+\d")
+_THEN_A_NUMBER = re.compile(rb"(?:[\s\0]|%[^\r\n]*)*+[+-]*+\d")
 
 
 class _Objects:
