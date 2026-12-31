@@ -933,6 +933,7 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     const second = page.getByRole("button", { name: "정수기 필터 1개 살 목록에 담기" });
     await first.click();
     await expect(second).toBeDisabled();
+    await expect.poll(() => bought).toEqual(["a"]);
     answer();
     await expect(first).toHaveCount(0);
     await second.click();
