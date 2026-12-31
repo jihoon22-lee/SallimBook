@@ -253,8 +253,8 @@ def create_metadata(client, actor, path, body):
     return response.json()
 
 
-def new_case(client, actor):
-    return create_metadata(client, actor, "/cases", case_payload(actor))
+def new_case(client, actor, **changes):
+    return create_metadata(client, actor, "/cases", case_payload(actor, **changes))
 
 
 def new_node(client, actor, case, **changes):
@@ -1432,6 +1432,34 @@ class TestInsuranceEventCorrections:
                 f"policy_id={policies[0]['id']}&claim_id={claims[1]['id']}",
             ):
                 assert read(client, actor, "/payouts?" + filters)["items"] == []
+
+    def test_payouts_name_each_case_once_in_lists_and_detail(self, app, actors):
+        actor = actors[0]
+        with TestClient(app) as client:
+            later = new_case(client, actor, title="합성 나중 사건", start_on="2026-02-01")
+            first = new_case(client, actor, title="합성 먼저 사건", start_on="2026-01-01")
+            payout = new_payout(
+                client,
+                actor,
+                [
+                    allocation(later["id"], "300"),
+                    allocation(first["id"], "200"),
+                    allocation(later["id"], "100", benefit_type="fixed"),
+                ],
+            )
+            single = new_payout(client, actor, [allocation(later["id"], "50")])
+            both = [
+                {"id": first["id"], "title": "합성 먼저 사건"},
+                {"id": later["id"], "title": "합성 나중 사건"},
+            ]
+            assert payout["cases"] == both
+            # A case filter picks the payouts, not which of their cases are named.
+            for query in ("", f"?case_id={later['id']}"):
+                listed = read(client, actor, "/payouts" + query)["items"]
+                assert {row["id"]: row["cases"] for row in listed} == {
+                    payout["id"]: both,
+                    single["id"]: both[1:],
+                }
 
 
 @pytest.mark.database
