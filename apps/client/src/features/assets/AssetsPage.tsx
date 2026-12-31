@@ -15,7 +15,6 @@ import {
   type OwnerFilterValue,
 } from "../../shared/OwnerFilterBar";
 import { HeaderAction, MonthStepper, PageHeader, Row, Rows, Tabs } from "../../shared/ui";
-import { useAuth } from "../auth/AuthProvider";
 import { CreateAccountSheet } from "./AccountSheets";
 import { CreateAssetSheet } from "./AssetSheets";
 import { holdingsNote } from "./holdings";
@@ -39,7 +38,6 @@ export function AssetsPage() {
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilterValue>("all");
   const [adding, setAdding] = useState<"choose" | "account" | "asset" | null>(null);
   const [added, setAdded] = useState<string | null>(null);
-  const { member } = useAuth();
   const { month } = useMonth();
   const { data: people } = useHouseholdPeople();
   const showEveryone = useCallback(() => setOwnerFilter("all"), []);
@@ -70,7 +68,6 @@ export function AssetsPage() {
         people={people}
         value={ownerFilter}
         onChange={setOwnerFilter}
-        currentMemberId={member?.member_id}
         aside={
           tab === "holdings" ? (
             <HoldingsNote ownerFilter={ownerFilter} />

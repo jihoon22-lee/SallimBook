@@ -15,6 +15,16 @@ export async function invalidateFinancial(
   ]);
 }
 
+/** After a plan is added, changed or ended. */
+export function invalidatePlans(qc: QueryClient): Promise<void> {
+  return invalidateFinancial(qc, [
+    ["expense-plans"],
+    ["expense-calendar"],
+    ["insurance", "summary"],
+    ["insurance", "premium-links"],
+  ]);
+}
+
 export async function invalidateInsurance(
   qc: QueryClient,
   extraKeys: ReadonlyArray<readonly unknown[]> = [],

@@ -16,12 +16,15 @@ export function useLinkTarget(): LinkTarget | null {
   const { setMonth } = useMonth();
   const focus = params.get("focus");
   const month = params.get("month");
-  const [target, setTarget] = useState<LinkTarget | null>(null);
+  const tab = params.get("tab");
+  const [target, setTarget] = useState<(LinkTarget & { tab: string | null }) | null>(null);
+  // Each tab opens its item when it is first shown, so a tab opened later must start without one.
+  if (target && target.tab !== tab) setTarget(null);
 
   useLayoutEffect(() => {
     if (!focus && !month) return;
     if (month) setMonth(month);
-    if (focus) setTarget({ id: focus });
+    if (focus) setTarget({ id: focus, tab });
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -31,7 +34,7 @@ export function useLinkTarget(): LinkTarget | null {
       },
       { replace: true },
     );
-  }, [focus, month, setMonth, setParams]);
+  }, [focus, month, tab, setMonth, setParams]);
 
   return target;
 }

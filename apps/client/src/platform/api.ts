@@ -617,7 +617,7 @@ export function errorMessageKo(error: unknown): string {
     case "VERSION_CONFLICT":
     case "REVISION_CONFLICT":
     case "VALUE_CONFLICT":
-      return "배우자가 방금 내용을 수정했어요. 최신 내용을 불러온 뒤 다시 저장해 주세요.";
+      return "그사이 다른 기기에서 내용이 바뀌었어요. 창을 닫았다 다시 열면 최신 내용이 보여요.";
     case "VALIDATION_ERROR": {
       if (
         err.message &&
@@ -655,7 +655,9 @@ export function errorMessageKo(error: unknown): string {
     case "CONSUMABLE_IN_USE":
     case "INSURANCE_CASE_IN_USE":
     case "INSURANCE_POLICY_IN_USE":
-      return "연결된 기록이 있어 삭제할 수 없어요. 보관(종료) 처리로 정리해 보세요.";
+      return "연결된 기록이 있어 삭제할 수 없어요. 보관하거나 사용을 종료하면 목록에서 빠져요.";
+    case "RULE_IN_USE":
+      return "납부 기록이나 보험 연결이 있어 삭제할 수 없어요. 종료하면 앞으로는 나오지 않고 지난 기록은 남아요.";
     case "MONTH_CONFIRMED":
       return "이미 마감된 달이에요. 수정하려면 마감을 잠시 열어 주세요.";
     case "REAUTHENTICATION_REQUIRED":

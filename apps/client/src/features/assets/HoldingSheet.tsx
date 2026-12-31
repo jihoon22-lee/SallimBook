@@ -138,7 +138,7 @@ export function HoldingSheet({
 }
 
 function AccountNumber({ account, onAdd }: { account: Account; onAdd: () => void }) {
-  const number = useReveal(() => loadAccountNumber(account.id));
+  const number = useReveal(() => loadAccountNumber(account.id), account.version);
   const copy = useCopyAccountNumber();
   if (!account.has_number)
     return (
@@ -150,7 +150,7 @@ function AccountNumber({ account, onAdd }: { account: Account; onAdd: () => void
     );
   return (
     <Fact label="계좌번호">
-      <span className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+      <span className="flex flex-wrap items-center justify-end gap-x-5 gap-y-2">
         <span>{number.value ?? `•••• ${accountTail(account.masked_number) ?? ""}`}</span>
         <button
           type="button"

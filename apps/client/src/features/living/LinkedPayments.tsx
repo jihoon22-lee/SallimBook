@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { todaySeoul } from "../../shared/format";
+import { addKrw, formatKrw, todaySeoul } from "../../shared/format";
 import { cardsOptions, expensePlansOptions } from "../../shared/queries";
 import { Amount, Row, Rows } from "../../shared/ui";
-import { planCadence, planNow } from "./plans";
+import { planCadence, planNow, planOrder } from "./plans";
 
 /** Plans paid from one account or card, or paying back one loan. */
 export function LinkedPlans({
@@ -18,11 +18,22 @@ export function LinkedPlans({
   const today = todaySeoul();
   const linked = (plans.data?.items ?? [])
     .flatMap((plan) => planNow(plan, today) ?? [])
-    .filter(({ terms }) => terms[by] === id);
+    .filter(({ terms }) => terms[by] === id)
+    .sort((a, b) => planOrder(a.terms) - planOrder(b.terms));
   if (linked.length === 0) return null;
+  const monthly = linked.flatMap(({ terms, pending }) =>
+    pending || terms.monthly_equivalent_krw === null ? [] : terms.monthly_equivalent_krw,
+  );
   return (
     <section className="mt-5">
-      <h3 className="font-semibold text-[var(--text)]">{title}</h3>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h3 className="font-semibold text-[var(--text)]">{title}</h3>
+        {monthly.length > 1 && (
+          <p className="text-[var(--text-secondary)] tabular-nums">
+            한 달 {formatKrw(addKrw(monthly))}
+          </p>
+        )}
+      </div>
       <Rows>
         {linked.map(({ plan, terms, pending }) => (
           <Row

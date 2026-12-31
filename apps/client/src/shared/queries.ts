@@ -54,6 +54,19 @@ export const cardsOptions = queryOptions({
     ),
 });
 
+/** Includes cards that are no longer in use. */
+export const allCardsOptions = queryOptions({
+  queryKey: ["cards", "all"] as const,
+  queryFn: () =>
+    allPages((cursor) =>
+      apiCall(() =>
+        apiClient.GET("/api/v1/cards", {
+          params: { query: { cursor, status: "all", limit: 100 } },
+        }),
+      ),
+    ),
+});
+
 export const expensePlansOptions = queryOptions({
   queryKey: ["expense-plans"] as const,
   queryFn: () =>
@@ -65,6 +78,17 @@ export const expensePlansOptions = queryOptions({
       ),
     ),
 });
+
+/** Every payment due in one month, with whether it has been marked as paid. */
+export function calendarOptions(month: string) {
+  return queryOptions({
+    queryKey: ["expense-calendar", month] as const,
+    queryFn: () =>
+      apiCall(() =>
+        apiClient.GET("/api/v1/expense-plans/calendar", { params: { query: { month } } }),
+      ),
+  });
+}
 
 /** One month's amounts, or null when nothing has been written for that month yet. */
 export function assetMonthOptions(month: string) {
