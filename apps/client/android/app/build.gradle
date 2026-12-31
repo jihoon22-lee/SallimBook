@@ -13,8 +13,8 @@ android {
         applicationId "io.github.jihoon22lee.sallimbook"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 29
-        versionName "2.2.0"
+        versionCode 30
+        versionName "2.2.1"
         buildConfigField "String", "SALLIMBOOK_API_ORIGIN", groovy.json.JsonOutput.toJson(
             providers.gradleProperty("sallimbookApiOrigin").getOrElse("")
         )
