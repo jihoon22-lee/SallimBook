@@ -360,8 +360,9 @@ def _raw_pdf(opens: bytes, objects=None, compressed=None, *, generation=0) -> by
     return bytes(data)
 
 
-def _object_stream(number: int, content: bytes, *, count: int = 1, start: int = 0) -> bytes:
-    head = b"%d %d " % (number, start)
+def _object_stream(number: int, content: bytes, *, count: int = 1, skip: int = 0) -> bytes:
+    """An object stream with one object. A reader has to `skip` so much before it starts."""
+    head = b"%d %d " % (number, skip)
     packed = zlib.compress(head + content)
     return (
         b"<< /Type /ObjStm /N %d /First %d /Filter /FlateDecode /Length %d >>\nstream\n"
@@ -425,7 +426,7 @@ def test_a_script_is_found_in_packed_objects_the_reader_overlooks():
     for pdf in (
         _raw_pdf(again + b"5 0 R", {4: _object_stream(5, _SCRIPT)}, [5], generation=1),
         # An object starts where the stream says, even in the middle of what looks like a string.
-        _raw_pdf(again + b"<< /S 5 0 R >>", {4: _object_stream(5, b"(/Launch ", start=1)}, [5]),
+        _raw_pdf(again + b"<< /S 5 0 R >>", {4: _object_stream(5, b"(/Launch ", skip=1)}, [5]),
     ):
         assert _refused(pdf, "application/pdf") == "DOCUMENT_MALWARE"
 

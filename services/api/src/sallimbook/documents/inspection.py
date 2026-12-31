@@ -88,6 +88,7 @@ _SCRIPTED_MEDIA = frozenset({b"/Rendition", b"/JS"})
 _NAME = re.compile(rb"/[^\s\0()<>\[\]{}/%]*+")
 _ESCAPED = re.compile(rb"#([0-9A-Fa-f]{2})")
 _UNBROKEN = re.compile(rb"[^\s\0()<>\[\]{}]*+")
+_THEN_A_NUMBER = re.compile(rb"(?:[\s\0]|%[^\r\n]*)*+\d")
 
 
 class _Objects:
@@ -154,14 +155,10 @@ def _is_active(reader, objects: _Objects) -> bool:
     return False
 
 
-def _in_a_string(text: bytes, at: int, starts: list[int]) -> bool:
-    """Whether the name at `at` belongs to a string, such as a link, that no object starts in."""
+def _in_a_string(text: bytes, at: int) -> bool:
+    """Whether the name at `at` is a part of a string, such as a link."""
     opened = text.rfind(b"(", 0, at)
-    return (
-        opened >= 0
-        and _UNBROKEN.fullmatch(text, opened + 1, at) is not None
-        and not any(opened < start <= at for start in starts)
-    )
+    return opened >= 0 and _UNBROKEN.fullmatch(text, opened + 1, at) is not None
 
 
 def _mentions_active(reader, objects: _Objects, data: bytes) -> bool:
@@ -172,22 +169,26 @@ def _mentions_active(reader, objects: _Objects, data: bytes) -> bool:
     """
     from pypdf.generic import IndirectObject
 
-    def packed():
-        for number in {number for number, _ in reader.xref_objStm.values()}:
-            for stream in objects.read(IndirectObject(number, 0, reader)):
-                text, first = stream.get_data(), stream["/First"]
-                # The numbers in front say where each object starts.
-                yield text, [first + int(start) for start in re.findall(rb"\d+", text[:first])]
-
-    unseen = set(_ACTIVE_WORDS | _SCRIPTED_MEDIA)
-    for text, starts in chain([(data, [])], packed()):
+    packed = (
+        stream.get_data()
+        for number in {number for number, _ in reader.xref_objStm.values()}
+        for stream in objects.read(IndirectObject(number, 0, reader))
+    )
+    unseen, in_strings, elsewhere = set(_ACTIVE_WORDS | _SCRIPTED_MEDIA), False, False
+    for text in chain([data], packed):
         for found in _NAME.finditer(text):
             name = _ESCAPED.sub(lambda code: bytes([int(code[1], 16)]), found[0])
-            if name in unseen and not _in_a_string(text, found.start(), starts):
+            if name == b"/S" and _THEN_A_NUMBER.match(text, found.end()):
+                elsewhere = True
+            elif name in unseen and _in_a_string(text, found.start()):
+                in_strings = True
+            elif name in unseen:
                 unseen.remove(name)
                 if name in _ACTIVE_WORDS or unseen.isdisjoint(_SCRIPTED_MEDIA):
                     return True
-    return False
+    # An action can have its name in an object of its own, and a packed object starts wherever
+    # its stream says. Only then may a word in a string be more than text.
+    return in_strings and elsewhere
 
 
 def count_pages(data: bytes) -> int:
