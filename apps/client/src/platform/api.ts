@@ -644,7 +644,7 @@ export function errorMessageKo(error: unknown): string {
     case "DOCUMENT_PASSWORD_REQUIRED":
       return "열 때 비밀번호가 필요한 PDF예요. 비밀번호를 푼 파일로 올려 주세요.";
     case "DOCUMENT_MALWARE":
-      return "스크립트나 다른 파일이 들어 있는 PDF는 안전을 위해 올릴 수 없어요.";
+      return "스크립트가 들어 있는 PDF는 안전을 위해 올릴 수 없어요. 인쇄 메뉴에서 PDF로 저장한 파일은 올릴 수 있어요.";
     case "DOCUMENT_UNSAFE":
       return "PDF를 읽지 못했어요. 파일이 손상되지 않았는지 확인해 주세요.";
     case "DOCUMENT_IMAGE_UNSUPPORTED":

@@ -413,7 +413,7 @@ test.describe("SallimBook v2 Overhaul E2E", () => {
     await expect(page.getByText(/열 때 비밀번호가 필요한 PDF예요/)).toBeVisible();
     refusal = "DOCUMENT_MALWARE";
     await attach("약관.pdf", "application/pdf", "%PDF-1.7");
-    await expect(page.getByText(/스크립트나 다른 파일이 들어 있는 PDF/)).toBeVisible();
+    await expect(page.getByText(/스크립트가 들어 있는 PDF는/)).toBeVisible();
   });
 
   test("Income: one tap records what was expected and one takes it back", async ({ page }) => {

@@ -2,7 +2,9 @@
 
 import base64
 import io
+import subprocess
 import sys
+import zlib
 
 import pytest
 from PIL import Image
@@ -10,15 +12,13 @@ from pypdf import PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, TextStringObject
 
 from sallimbook.core.errors import DomainError
-from sallimbook.documents import pictures, validation
+from sallimbook.documents import inspection, validation
 from sallimbook.documents.models import MAX_DOCUMENT_BYTES
-from sallimbook.documents.pictures import MAX_IMAGE_PIXELS
 from sallimbook.documents.schemas import DocumentCreate
-from sallimbook.documents.validation import _pdf_has_active_script, validate_document
+from sallimbook.documents.validation import validate_document
 
 # A drawn 96x64 picture: red top left, grey elsewhere, camera name "SyntheticPhone", and stored
-# with "turn right to view" the way a phone held upright does. It is kept as bytes because making
-# one here would load the HEIC library into this process, which the API must never do.
+# with "turn right to view" the way a phone held upright does.
 HEIC_PHOTO = base64.b64decode("""
 AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAZ9tZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAA
 AAAAAAAAAAAAADRpbG9jAAAAAERAAAIAAQAAAAABwwABAAAAAAAAAEEAAgAAAAACBAABAAAAAAAAAEAAAAA4aWlu
@@ -132,32 +132,97 @@ def test_heic_photos_become_upright_pictures_without_camera_data():
         assert min(picture.convert("RGB").getpixel((4, 4))) > 200
 
 
-def test_heic_is_read_in_a_limited_process_of_its_own(monkeypatch):
-    run, calls = pictures.subprocess.run, []
+def _refused(data: bytes, mime: str) -> str:
+    with pytest.raises(DomainError) as refused:
+        validate_document(data, mime)
+    return refused.value.code
+
+
+def test_every_attachment_is_read_in_a_process_of_its_own(monkeypatch):
+    run, calls = subprocess.run, []
 
     def watched(command, **options):
         calls.append(options)
         return run(command, **options)
 
-    monkeypatch.setattr(pictures.subprocess, "run", watched)
+    monkeypatch.setattr(validation.subprocess, "run", watched)
     validate_document(HEIC_PHOTO, "image/jpeg")
-    assert [(call["env"], call["cwd"]) for call in calls] == [({}, "/")]
-    # The library never loaded beside the keys and sessions this process stands for.
-    assert not {"pillow_heif", "_pillow_heif"} & sys.modules.keys()
+    validate_document(_make_image("PNG"), "image/png")
+    validate_document(_make_pdf(), "application/pdf")
+    # Nothing of the API's surroundings goes along: no settings, no working directory.
+    assert [(call["env"], call["cwd"]) for call in calls] == [({"MALLOC_ARENA_MAX": "1"}, "/")] * 3
+    # The libraries that read attachments never load beside the keys and sessions of the API.
+    loaded = "import sallimbook.documents.router, sys; print(*sys.modules)"
+    modules = run([sys.executable, "-c", loaded], capture_output=True, text=True, check=True)
+    assert "sallimbook.documents.validation" in modules.stdout.split()
+    assert not {"PIL", "pillow_heif", "pypdf"} & set(modules.stdout.split())
 
-    # Whatever happens to that process, the upload is refused and this one goes on.
-    for broken in (HEIC_PHOTO[:-100], HEIC_PHOTO[:40], b"\0\0\0\x18ftypheic" + b"\0" * 400):
-        with pytest.raises(DomainError) as exc:
-            validate_document(broken, "image/jpeg")
-        assert exc.value.code == "DOCUMENT_IMAGE_UNSUPPORTED"
-    monkeypatch.setattr(validation, "MAX_IMAGE_BYTES", 10)
-    with pytest.raises(DomainError) as large:
-        validation._clean_image(HEIC_PHOTO, "image/jpeg")
-    assert large.value.code == "DOCUMENT_TOO_LARGE"
-    monkeypatch.setattr(pictures, "HEIC_SECONDS", 0.01)
-    with pytest.raises(DomainError) as slow:
-        validation._clean_image(HEIC_PHOTO, "image/jpeg")
-    assert slow.value.code == "DOCUMENT_IMAGE_UNSUPPORTED"
+
+@pytest.mark.parametrize(
+    ("answer", "kept"),
+    [
+        ("JPEG + (b'reached' if reach() else b'nothing')", b"\xff\xd8\xffnothing"),
+        ("b'<html>' + JPEG", None),
+        ("JPEG + bytes(limit)", None),
+        ("os.abort()", None),
+    ],
+)
+def test_a_reader_taken_over_by_a_file_gets_nowhere(answer, kept, monkeypatch, tmp_path):
+    (tmp_path / "secret").write_text("synthetic")
+    taken_over = tmp_path / "taken_over.py"
+    taken_over.write_text(f"""
+import importlib.util, os, socket, sys
+spec = importlib.util.spec_from_file_location("inspection", {inspection.__file__!r})
+sys.modules["inspection"] = reader = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(reader)
+JPEG = b"\\xff\\xd8\\xff"
+
+def reach():
+    for attempt in (
+        lambda: open({str(tmp_path / "secret")!r}),
+        lambda: open(f"/proc/{{os.getppid()}}/environ"),
+        lambda: os.listdir("/"),
+        socket.socket,
+    ):
+        try:
+            attempt()
+        except OSError:
+            continue
+        return True
+    return False
+
+reader.clean_picture = lambda data, mime_type, limit: {answer}
+reader.main(sys.argv[1], int(sys.argv[2]))
+""")
+    monkeypatch.setattr(inspection, "__file__", str(taken_over))
+    if kept is None:
+        assert _refused(b"photo", "image/jpeg") == "DOCUMENT_IMAGE_UNSUPPORTED"
+    else:
+        assert validate_document(b"photo", "image/jpeg").cleaned_bytes == kept
+
+
+def test_an_attachment_that_cannot_be_read_costs_only_its_own_process(monkeypatch):
+    photo, scan = HEIC_PHOTO, _make_image("PNG")
+    for broken in (
+        photo[:-100],
+        photo[:40],
+        b"\0\0\0\x18ftypheic" + b"\0" * 400,
+        scan[:60],
+        scan[:40] + b"\0" * 20 + scan[60:],
+        _make_image("JPEG")[:200],
+        _make_image("WEBP")[:40],
+    ):
+        assert _refused(broken, "image/jpeg") == "DOCUMENT_IMAGE_UNSUPPORTED"
+    monkeypatch.setattr(inspection, "SECONDS", 0.01)
+    assert _refused(photo, "image/jpeg") == "DOCUMENT_IMAGE_UNSUPPORTED"
+    assert _refused(_make_pdf(), "application/pdf") == "DOCUMENT_UNSAFE"
+
+    def no_room(*_, **__):
+        raise OSError
+
+    # Not the file's fault: it can be sent again.
+    monkeypatch.setattr(validation.subprocess, "run", no_room)
+    assert _refused(photo, "image/jpeg") == "DOCUMENT_SCAN_UNAVAILABLE"
 
 
 def test_the_first_picture_of_a_multi_picture_jpeg_is_kept():
@@ -169,6 +234,15 @@ def test_the_first_picture_of_a_multi_picture_jpeg_is_kept():
         assert opened.format == "MPO"
     picture = _opened(validate_document(buf.getvalue(), "image/jpeg"))
     assert picture.format == "JPEG" and min(picture.getpixel((5, 5))) > 240
+
+
+@pytest.mark.parametrize("declared", ["JPEG", "PNG", "WEBP"])
+def test_notes_written_into_a_picture_stay_behind(declared):
+    commented = io.BytesIO()
+    Image.new("RGB", (40, 30), "white").save(commented, format="JPEG", comment=b"SyntheticPlace")
+    assert b"SyntheticPlace" in commented.getvalue()
+    result = validate_document(commented.getvalue(), f"image/{declared.lower()}")
+    assert b"SyntheticPlace" not in result.cleaned_bytes
 
 
 def test_see_through_parts_become_white_paper_in_a_jpeg():
@@ -252,32 +326,117 @@ def test_pdf_allows_large_page_counts_and_blocks_active_scripts():
     assert exc_aa.value.code == "DOCUMENT_MALWARE"
 
 
-def test_pdf_scanner_fails_closed_on_step_limit_and_broken_indirect_object():
-    from pypdf import PdfReader
-    from pypdf.generic import IndirectObject
-
-    reader = PdfReader(io.BytesIO(_make_pdf(pages=5)))
-    with pytest.raises(DomainError) as exc_limit:
-        _pdf_has_active_script(reader, max_steps=2)
-    assert exc_limit.value.code == "DOCUMENT_UNSAFE"
-
-    class _BrokenIndirect(IndirectObject):
-        def get_object(self):
-            raise RuntimeError("corrupt xref")
-
-    class _FakeReader:
-        trailer = DictionaryObject({NameObject("/Bad"): _BrokenIndirect(99, 0, reader)})
-
-    with pytest.raises(DomainError) as exc_broken:
-        _pdf_has_active_script(_FakeReader())
-    assert exc_broken.value.code == "DOCUMENT_UNSAFE"
+_SCRIPT = b"<< /S /JavaScript /JS (app.alert\\(1\\)) >>"
 
 
-def test_image_pixel_limit_is_configured_globally_once():
-    assert Image.MAX_IMAGE_PIXELS == MAX_IMAGE_PIXELS
-    validated = validate_document(_make_image("PNG"), "image/png")
-    assert validated.page_count == 1
-    assert Image.MAX_IMAGE_PIXELS == MAX_IMAGE_PIXELS
+def _raw_pdf(opens: bytes, objects=None, compressed=None) -> bytes:
+    """A one-page PDF written by hand that says what it `opens` with.
+
+    `compressed` lists the objects that are in the object stream with the number 4.
+    """
+    body = {
+        1: b"<< /Type /Catalog /Pages 2 0 R /OpenAction " + opens + b" >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+    }
+    body.update(objects or {})
+    data, rows = bytearray(b"%PDF-1.7\n"), {number: (2, 4, 0) for number in compressed or ()}
+    for number, content in sorted(body.items()):
+        rows[number] = (1, len(data), 0)
+        data += b"%d 0 obj\n%s\nendobj\n" % (number, content)
+    last, start = max(rows) + 1, len(data)
+    rows[last] = (1, start, 0)
+    table = b"".join(
+        bytes([kind]) + where.to_bytes(4) + index.to_bytes(2)
+        for kind, where, index in (rows.get(n, (0, 0, 0)) for n in range(last + 1))
+    )
+    data += b"%d 0 obj\n<< /Type /XRef /Size %d /W [1 4 2] /Root 1 0 R /Length %d >>\n" % (
+        last,
+        last + 1,
+        len(table),
+    )
+    data += b"stream\n%s\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n" % (table, start)
+    return bytes(data)
+
+
+def _object_stream(number: int, content: bytes, *, count: int = 1) -> bytes:
+    head = b"%d 0 " % number
+    packed = zlib.compress(head + content)
+    return (
+        b"<< /Type /ObjStm /N %d /First %d /Filter /FlateDecode /Length %d >>\nstream\n"
+        % (count, len(head), len(packed))
+        + packed
+        + b"\nendstream"
+    )
+
+
+def test_an_opening_action_that_only_turns_to_a_page_is_fine():
+    for opens in (b"[3 0 R /Fit]", b"<< /S /GoTo /D [3 0 R /Fit] >>", b"5 0 R", b"null"):
+        pdf = _raw_pdf(opens, {5: b"<< /S /GoTo /D [3 0 R /Fit] >>"})
+        assert validate_document(pdf, "application/pdf").page_count == 1
+    packed = _raw_pdf(b"5 0 R", {4: _object_stream(5, b"[3 0 R /Fit]")}, compressed=[5])
+    assert validate_document(packed, "application/pdf").page_count == 1
+
+
+@pytest.mark.parametrize(
+    ("opens", "objects", "compressed"),
+    [
+        (b"5 0 R", {5: _SCRIPT}, []),
+        (b"5 0 R", {4: _object_stream(5, _SCRIPT)}, [5]),
+        # Viewers go by the number: another generation leads to the same object.
+        (b"5 1 R", {5: _SCRIPT}, []),
+        (b"<< /S 5 0 R /F (synthetic) >>", {5: b"/Launch"}, []),
+        (b"<< /S 5 1 R /F (synthetic) >>", {5: b"/Launch"}, []),
+        (b"<< /S /GoTo /D [3 0 R /Fit] /Next [5 0 R] >>", {5: _SCRIPT}, []),
+        (b"<< /S /L#61unch /F (synthetic) >>", {}, []),
+    ],
+)
+def test_a_script_is_found_however_the_pdf_refers_to_it(opens, objects, compressed):
+    assert _refused(_raw_pdf(opens, objects, compressed), "application/pdf") == "DOCUMENT_MALWARE"
+
+
+def test_a_pdf_with_something_unreadable_inside_is_refused():
+    for pdf in (
+        # The table names an object that its stream does not give out: a viewer might find it.
+        _raw_pdf(b"5 0 R", {4: _object_stream(5, _SCRIPT, count=0)}, compressed=[5]),
+        _raw_pdf(b"5 0 R", {4: b"<< /Type /ObjStm /N 1 /First 4 >>"}, compressed=[5]),
+        # A stream whose length is written in itself.
+        _raw_pdf(b"5 0 R", {5: b"<< /Length 5 0 R >>\nstream\nx\nendstream"}),
+        _make_pdf()[:200],
+    ):
+        assert _refused(pdf, "application/pdf") == "DOCUMENT_UNSAFE"
+
+
+def test_references_to_nothing_do_not_hold_up_a_pdf(monkeypatch):
+    # Looking through the whole file for each of them would take minutes.
+    nowhere = b" ".join(b"%d 0 R" % number for number in range(1000, 21000))
+    padding = b"<< /Length 20000000 >>\nstream\n" + b"0" * 20_000_000 + b"\nendstream"
+    pdf = _raw_pdf(b"[5 0 R 6 0 R]", {5: b"[" + nowhere + b"]", 6: padding})
+    monkeypatch.setattr(inspection, "SECONDS", 30)
+    assert validate_document(pdf, "application/pdf").page_count == 1
+
+
+_LARGE_HEIC = """
+import sys
+from PIL import Image
+from pillow_heif import from_pillow
+
+upright = Image.Exif()
+upright[274] = 6
+photo = from_pillow(Image.new("RGB", (8160, 6120), "white"))
+photo.info["exif"] = upright.tobytes()
+photo.save(sys.stdout.buffer, quality=30)
+"""
+
+
+def test_a_50_megapixel_photo_fits_and_an_enormous_picture_does_not():
+    command = [sys.executable, "-c", _LARGE_HEIC]
+    photo = subprocess.run(command, capture_output=True, check=True).stdout
+    assert _opened(validate_document(photo, "image/jpeg")).size == (6120, 8160)
+
+    enormous = io.BytesIO()
+    Image.new("1", (9100, 9100)).save(enormous, format="PNG")
+    assert _refused(enormous.getvalue(), "image/png") == "DOCUMENT_IMAGE_UNSUPPORTED"
 
 
 @pytest.mark.parametrize(("mode", "fmt", "output"), [("CMYK", "JPEG", "RGB"), ("P", "PNG", "RGBA")])
